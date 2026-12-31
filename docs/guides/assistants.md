@@ -58,7 +58,9 @@ Any MCP client that can sign in (OAuth 2.1) works with the same address. Clients
 - The [numbers behind your heatmaps](../features/heatmaps.md#in-the-api-and-for-assistants), if you can see heatmaps
   there: how far people scroll, and where they click. It gets no pictures of your pages and no recordings.
 - **Names, emails and single visitors**, only if you tick that box: who visited, who paid, and what each of them did.
-  Without it, the assistant gets payments without the buyer, and `[email]` in place of any email address.
+  Without it, the assistant gets payments without the buyer, and `[email]` in place of any email address. It also gets
+  [errors on your pages](../features/site-health.md#errors-on-your-pages) without their message and file, because a name can be in there.
+  OpenRev can't recognize names in page addresses, campaign names and public posts, so they can still be in there.
 - **Written answers**, only if you tick that box: what people wrote in your [forms](../features/forms.md), word for word.
   Viewers also need the owner's permission to read single answers.
 - To change a box, disconnect the assistant and connect it again. An assistant without one says that it isn't allowed,

@@ -11,7 +11,7 @@ import { placeOf } from "../src/shared/tests";
 const CHROME = [process.env.CHROME_PATH, "/opt/pw-browsers/chromium", "/usr/bin/google-chrome", "/usr/bin/chromium", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find(
   (path) => path && existsSync(path),
 );
-const build = (file: string, consent = false) =>
+const build = (file: string, consent = false, cookieless = false) =>
   buildSync({
     entryPoints: [`src/tracker/${file}.ts`],
     bundle: true,
@@ -20,7 +20,7 @@ const build = (file: string, consent = false) =>
     target: ["es2017"],
     minify: true,
     legalComments: "none",
-    define: file === "script" ? { __HASH_MODE__: "false", __COOKIELESS__: "false", __CONSENT__: String(consent) } : {},
+    define: file === "script" ? { __HASH_MODE__: "false", __COOKIELESS__: String(cookieless), __CONSENT__: String(consent) } : {},
   }).outputFiles![0].text;
 
 it("stays small", () => {
@@ -50,7 +50,7 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
         return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ok: true, load: ["tests"] }));
       }
       if (files[path]) return void res.writeHead(200, { "Content-Type": "text/javascript" }).end(files[path]);
-      const script = path === "/consent" ? "script.consent" : "script";
+      const script = path === "/consent" ? "script.consent" : path === "/cookieless" ? "script.cookieless" : "script";
       res.writeHead(200, { "Content-Type": "text/html" }).end(`<!doctype html><title>Shop</title><main>${v.body}</main><script src="/js/${script}.js" data-website-id="site" data-allow-localhost="true"></script>`);
     });
   });
@@ -94,6 +94,7 @@ describe.skipIf(!CHROME && !process.env.CI)("which tests a visitor saw", { timeo
   beforeAll(async () => {
     files["/js/script.js"] = build("script");
     files["/js/script.consent.js"] = build("script", true);
+    files["/js/script.cookieless.js"] = build("script", false, true);
     files["/js/script.tests.js"] = build("tests");
     browser = await chromium.launch({ executablePath: CHROME, args: ["--no-sandbox"] });
   }, 60_000);
@@ -174,6 +175,35 @@ describe.skipIf(!CHROME && !process.env.CI)("which tests a visitor saw", { timeo
     await v.open("/consent");
     await v.arrived(2);
     expect(v.sent()[1].visitorId).toBeNull();
+    expect(v.sent()[1].sessionId).not.toBe(v.sent()[0].sessionId);
+  });
+
+  test.concurrent("counts each visit without cookies, whatever cookie is left from before", async ({ v }) => {
+    await v.open("/cookieless", `${SEEN} document.cookie = "openrev_visitor_id=visitor-from-before";`);
+    await v.arrived();
+    await v.page.evaluate("sessionStorage.openrev_session_id_t = 1");
+    await v.open("/cookieless");
+    await v.arrived(2);
+    const [one, two] = v.sent();
+    expect([one.visitorId, two.visitorId]).toEqual([null, null]);
+    expect(two.sessionId).not.toBe(one.sessionId);
+  });
+
+  test.concurrent("waits for the first pageview of a new visit in an open tab", async ({ v }) => {
+    await v.open("/cookieless", SEEN);
+    await v.arrived();
+    // They look at another tab for an hour and come back. The visit starts after 3 seconds.
+    await v.page.evaluate(`{
+      const look = (state) => { Object.defineProperty(document, "visibilityState", { value: state, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); };
+      look("hidden");
+      const now = Date.now;
+      Date.now = () => now() + 3600000;
+      look("visible");
+    }`);
+    await v.page.waitForFunction("window.openrev.pages.length === 2", undefined, { timeout: 8000 });
+    await v.page.evaluate(NOTE);
+    await v.arrived(2);
+    expect(v.sent()[1].ago).toBeGreaterThanOrEqual(1000);
     expect(v.sent()[1].sessionId).not.toBe(v.sent()[0].sessionId);
   });
 

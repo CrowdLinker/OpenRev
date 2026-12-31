@@ -27,7 +27,7 @@ const TABLES = [
   "failed_payments", "replay_recordings", "heat_views", "heat_pictures", "form_responses", "form_answers", "error_visits", "error_days", "test_visitors",
 ];
 /** A test's visitors have no website of their own. */
-const ROWS: Record<string, string> = { test_visitors: "SELECT v.unit AS visitor_id, v.goal_at FROM test_visitors v JOIN tests t ON t.id = v.test_id WHERE t.site_id = ?" };
+const ROWS: Record<string, string> = { test_visitors: "SELECT CASE WHEN v.unit NOT LIKE 'session-%' THEN v.unit END AS visitor_id, CASE WHEN v.unit LIKE 'session-%' THEN v.unit END AS session_id, v.goal_at FROM test_visitors v JOIN tests t ON t.id = v.test_id WHERE t.site_id = ?" };
 
 /**
  * Someone is erased while something of theirs is being stored: at every step of storing it, the whole erase runs. And
@@ -108,6 +108,7 @@ describe.each(split([
     "a click on a link": () => send({ type: "outbound", url: "https://other.example/" }),
     "an error on a page": () => send({ type: "errors", errors: [{ kind: "error", message: "No cart for Jane", file: "https://example.com/shop.js", line: 7 }] }),
     "a test that they saw": () => send({ type: "tests", tests: { new: null } }),
+    "a test that a visit without cookies saw": () => send({ type: "tests", tests: { new: null }, visitorId: null }),
     "a success page": () => send({ type: "payment", ref: "cs_jane" }),
     "a success page with an email": () => send({ type: "payment", email: JANE }),
     "identify in the browser": () => send({ type: "identify", userId: "usr-jane", email: JANE, props: { name: "Jane Doe" } }),
@@ -135,7 +136,7 @@ describe.each(split([
   const SAME = ["a form that's shown", "identify on a server*"];
 
   /** What one call stores. */
-  const ONE = ["a test that they saw"];
+  const ONE = ["a test that they saw", "a test that a visit without cookies saw"];
 
   /** Runs `first`, and at its database call number `step` all of `second`. False when it has fewer calls. */
   const during = async (first: () => Promise<unknown>, second: () => Promise<unknown>, step: number) => {

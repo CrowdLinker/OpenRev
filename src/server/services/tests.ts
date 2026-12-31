@@ -19,6 +19,7 @@ import type { Database, Statement } from "../db/types";
 import { randomId, randomToken } from "../lib/ids";
 import { sanitizeGoalName } from "../lib/validate";
 import { changeSettings, type Site, type StoredTest } from "./sites";
+import { TEST_GRACE } from "./test-recording";
 
 /**
  * Tests and flags: what the owner makes, and what websites get of it. shared/tests.ts calculates who gets which version,
@@ -251,7 +252,7 @@ export async function deleteTest(db: Database, siteId: string, id: string, now =
 
 /** How a test that's on is stored in the settings. */
 function stored(test: Test): StoredTest {
-  const live = test.kind === "test" && test.status === "live";
+  const live = test.kind === "test" && (test.status === "live" || test.status === "ended");
   const { pages, not, goal, share } = test.config;
   return {
     id: test.id,
@@ -264,11 +265,14 @@ function stored(test: Test): StoredTest {
   };
 }
 
+/** Over for less than a day: websites don't get it any more, but goals still count for who saw it. */
+const leaves = (t: Test, now: number) => t.kind === "test" && t.status === "ended" && t.end_reason === "time" && now < t.ends_at! + TEST_GRACE;
+
 /** Writes what's on into the website's settings. Then it looks once more: a change meanwhile may have found nothing to write yet. */
 export async function publishTests(db: Database, siteId: string, now = Date.now()): Promise<void> {
   let written = "";
   for (let attempt = 0; attempt < 20; attempt++) {
-    const live = (await listTests(db, siteId, now)).filter(isOn).map(stored);
+    const live = (await listTests(db, siteId, now)).filter((t) => isOn(t) || leaves(t, now)).map(stored);
     if (JSON.stringify(live) === written) return;
     const saved = await changeSettings(db, siteId, ({ tests: _before, ...rest }) => (live.length ? { ...rest, tests: { live } } : rest));
     if (saved === null) return;

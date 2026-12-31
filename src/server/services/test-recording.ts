@@ -50,14 +50,15 @@ export async function recordSeen(rt: Runtime, site: Site, by: { visitorId?: unkn
   if (!seen || typeof seen !== "object" || Array.isArray(seen)) return no("invalid_tests");
   const { sessionId } = by;
   if (!isUnit(sessionId)) return no("no_visit");
-  const visitorId = !site.settings.cookieless && isUnit(by.visitorId) ? by.visitorId : null;
+  const visitorId = !site.settings.cookieless && isUnit(by.visitorId) && !forADay(by.visitorId) ? by.visitorId : null;
   const unit = visitorId ?? sessionId;
   const said = new Map(Object.entries(seen).slice(0, MAX_KEYS).filter(([key]) => isTestKey(key)));
-  const tests = running(site, now).filter((t) => said.has(t.key));
+  const first = now - (typeof ago === "number" && ago > 0 ? Math.min(Math.round(ago), MAX_AGO) : 0);
+  // By when they saw it: the news of the last ones comes after the end.
+  const tests = running(site, first).filter((t) => said.has(t.key));
   // Only those that the browser changes can be late. A server has its version before the page.
   const late = latePaths.length ? testsOn(site, latePaths, now).filter((t) => t.changes) : [];
   if (!tests.length && !late.length) return no("no_test");
-  const first = now - (typeof ago === "number" && ago > 0 ? Math.min(Math.round(ago), MAX_AGO) : 0);
 
   // Right after a visitor consented, their visit may not be theirs yet. Then their id is the visit's.
   const theirs = visitorId && visitorId !== sessionId;
@@ -70,13 +71,14 @@ export async function recordSeen(rt: Runtime, site: Site, by: { visitorId?: unkn
     return { test: t, at: t.versions.findIndex(([name]) => name === version), wrong: typeof said.get(t.key) === "string" && said.get(t.key) !== version };
   });
   const insert = ({ test, at }: (typeof noted)[number]): Statement => {
-    // They may have reached the goal before this arrived.
-    const goal = test.goal ? "(SELECT MIN(e.ts) FROM events e WHERE e.session_id = ? AND e.site_id = ? AND e.type = 'goal' AND e.name = ? AND e.ts >= ?)" : "NULL";
+    // They may have reached the goal before this arrived, a server's news in another visit too.
+    const visits = theirs ? "IN (SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ?)" : "= ?";
+    const goal = test.goal ? `(SELECT MIN(e.ts) FROM events e WHERE e.session_id ${visits} AND e.site_id = ? AND e.type = 'goal' AND e.name = ? AND e.ts >= ?)` : "NULL";
     return {
       sql: `INSERT INTO test_visitors (test_id, unit, version, first_at, goal_at)
             SELECT t.id, ?, CAST(? AS INTEGER), CAST(? AS BIGINT), ${goal} FROM tests t WHERE t.id = ? AND t.site_id = ? AND t.status = 'live' AND ${visit}${before}
-            ON CONFLICT (test_id, unit) DO NOTHING`,
-      params: [unit, at, first, ...(test.goal ? [sessionId, site.id, test.goal, first] : []), test.id, site.id, ...visitParams, ...(theirs ? [site.id, visitorId] : [])],
+            ON CONFLICT (test_id, unit) DO UPDATE SET first_at = excluded.first_at, goal_at = COALESCE(excluded.goal_at, test_visitors.goal_at) WHERE excluded.first_at < test_visitors.first_at`,
+      params: [unit, at, first, ...(test.goal ? [...(theirs ? [site.id, visitorId] : [sessionId]), site.id, test.goal, first] : []), test.id, site.id, ...visitParams, ...(theirs ? [site.id, visitorId] : [])],
     };
   };
   const lateIn = (test: StoredTest): Statement => ({ sql: `UPDATE tests SET late = late + 1 WHERE id = ? AND site_id = ? AND status = 'live' AND ${visit}`, params: [test.id, site.id, ...visitParams] });
@@ -96,22 +98,44 @@ export function goalReached(site: Site, goal: { name: string; visitorId: string;
     .map((t) =>
       // Without cookies only this visit: it's the only one known to be theirs, and the next may have the other version.
       site.settings.cookieless || forADay(goal.visitorId)
-        ? { sql: "UPDATE test_visitors SET goal_at = ? WHERE test_id = ? AND unit = ? AND goal_at IS NULL AND first_at <= ?", params: [goal.ts, t.id, goal.sessionId, goal.ts] }
+        ? { sql: "UPDATE test_visitors SET goal_at = ? WHERE test_id = ? AND unit = ? AND (goal_at IS NULL OR goal_at > ?) AND first_at <= ?", params: [goal.ts, t.id, goal.sessionId, goal.ts, goal.ts] }
         : {
-            sql: `UPDATE test_visitors SET goal_at = ? WHERE test_id = ? AND unit IN (SELECT ? UNION ALL SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ?) AND goal_at IS NULL AND first_at <= ?`,
-            params: [goal.ts, t.id, goal.visitorId, site.id, goal.visitorId, goal.ts],
+            sql: `UPDATE test_visitors SET goal_at = ? WHERE test_id = ? AND unit IN (SELECT ? UNION ALL SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ?) AND (goal_at IS NULL OR goal_at > ?) AND first_at <= ?`,
+            params: [goal.ts, t.id, goal.visitorId, site.id, goal.visitorId, goal.ts, goal.ts],
           },
     );
 }
 
-/** The same from a website's server, which knows the visitor or, without cookies, the visit. */
-export async function recordServerSeen(rt: Runtime, site: Site, seen: { key: string; version: string | null; visitorId: string | null; sessionId: string | null }): Promise<IngestResult> {
+/**
+ * After a visit became a visitor's who consented. Both may have been counted, when the visitor was here before: the first
+ * version they saw counts, with the goal of either. To run once the visit is theirs, or it changes nothing.
+ */
+export function joinSeen(site: Site, visitorId: string): Statement[] {
+  const theirs = "(SELECT ? UNION ALL SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ?)";
+  const units = [visitorId, site.id, visitorId];
+  return running(site, 0).flatMap((t) => [
+    {
+      sql: `UPDATE test_visitors SET goal_at = (SELECT MIN(o.goal_at) FROM test_visitors o WHERE o.test_id = ? AND o.unit IN ${theirs})
+            WHERE test_id = ? AND unit IN ${theirs}`,
+      params: [t.id, ...units, t.id, ...units],
+    },
+    {
+      sql: `DELETE FROM test_visitors WHERE test_id = ? AND unit IN ${theirs} AND EXISTS (SELECT 1 FROM test_visitors o WHERE o.test_id = ? AND o.unit IN ${theirs}
+            AND (o.first_at < test_visitors.first_at OR (o.first_at = test_visitors.first_at AND o.unit < test_visitors.unit)))`,
+      params: [t.id, ...units, t.id, ...units],
+    },
+  ]);
+}
+
+/** The same as recordSeen from a website's server, which knows the visitor or, without cookies, the visit. */
+export async function recordServerSeen(rt: Runtime, site: Site, seen: { key: string; version: string | null; visitorId: string | null; sessionId: string | null; timestamp?: number | null }): Promise<IngestResult> {
+  const now = Date.now();
   let { sessionId } = seen;
   // As for a goal from a server: it belongs to their last visit.
   if (seen.visitorId && !site.settings.cookieless) {
     sessionId = (await rt.db.first<{ id: string }>("SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ? ORDER BY started_at DESC LIMIT 1", [site.id, seen.visitorId]))?.id ?? null;
   }
-  const result = await recordSeen(rt, site, { visitorId: seen.visitorId, sessionId }, { tests: { [seen.key]: seen.version } });
+  const result = await recordSeen(rt, site, { visitorId: seen.visitorId, sessionId }, { tests: { [seen.key]: seen.version }, ago: seen.timestamp ? now - seen.timestamp : 0 }, now);
   if (!result.ok || (await rt.db.first("SELECT 1 AS found FROM sessions WHERE id = ? AND site_id = ?", [sessionId!, site.id]))) return result;
   return { ok: false, reason: "no_visit" };
 }

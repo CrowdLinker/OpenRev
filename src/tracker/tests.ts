@@ -10,13 +10,14 @@
  * It sends { type: "tests", tests: { "pricing-headline": "new" }, ago, late }, once per test and visit. To know that on
  * the next page, it keeps the test's key and where the visitor stands in it (0 to 9,999) in the tab. That's no id.
  */
-import { isTestKey, isUnit, placeOf } from "../shared/tests";
+import { isTestKey, placeOf } from "../shared/tests";
 import { optedOut } from "./page";
 
 interface OptionalApi {
   send: (type: string, data: Record<string, unknown>) => void;
   pages: [string, number, string, string][];
   check?: () => void;
+  getVisitorId: () => string | null;
   /** How many of the pages were viewed before consent was withdrawn. */
   dropped?: number;
   /** Set when this runs, so that a page that loads it twice doesn't send everything twice. */
@@ -41,6 +42,7 @@ const ATTRIBUTE = "data-openrev-test";
   let timer: ReturnType<typeof setTimeout> | undefined;
   let first = true;
   let told = false;
+  let visit: string | undefined;
 
   function look() {
     timer = undefined;
@@ -60,8 +62,11 @@ const ATTRIBUTE = "data-openrev-test";
       /* the browser keeps nothing, or something else is there */
     }
     const page = api!.pages[api!.pages.length - 1];
-    const cookie = /(?:^|; )openrev_visitor_id=([^;]+)/.exec(document.cookie);
-    const unit = cookie && isUnit(cookie[1]) ? cookie[1] : page[2];
+    // A new visit in an open tab: its first pageview has to be there before this.
+    if (!first && page[2] !== visit && performance.now() - page[1] < 1000) return soon(1000);
+    const age = first || page[2] !== visit ? Math.round(performance.now() - page[1]) : 0;
+    visit = page[2];
+    const unit = api!.getVisitorId() || visit;
     const news: Record<string, string | null> = {};
     let any = false;
     for (const key in seen) {
@@ -75,7 +80,7 @@ const ATTRIBUTE = "data-openrev-test";
     if (any || late) {
       told = told || !!late;
       // What was there from the start was seen when the page was, and maybe already did its work.
-      api!.send("tests", { tests: news, ago: first ? Math.round(performance.now() - page[1]) : 0, late, referrer: undefined });
+      api!.send("tests", { tests: news, ago: age, late, referrer: undefined });
       try {
         sessionStorage.setItem(STORE, JSON.stringify(sent));
       } catch {
@@ -85,9 +90,9 @@ const ATTRIBUTE = "data-openrev-test";
     first = false;
   }
 
-  const soon = () => (timer = timer || setTimeout(look, 200));
+  const soon = (ms = 200) => void (timer = timer || setTimeout(look, ms));
   window.addEventListener("openrev", (e) => (e as CustomEvent).detail.type === "test" && soon());
   look();
   // A single-page app, or a part of the page that comes later.
-  new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: [ATTRIBUTE] });
+  new MutationObserver(() => soon()).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: [ATTRIBUTE] });
 })();
