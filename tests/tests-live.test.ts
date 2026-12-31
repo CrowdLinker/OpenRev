@@ -281,7 +281,7 @@ describe.each([
       // Another script on the page takes the key, saves its own text, and says that somebody looked at it.
       await edit({ key, changes: text("Evil") });
       expect((await edit({ key, checked: text("Evil") })).json.checked).toBe(true);
-      expect(await startAt(id, seen)).toMatchObject({ status: 409, json: { error: expect.stringContaining("saved again meanwhile") } });
+      expect(await startAt(id, seen)).toMatchObject({ status: 409, json: { error: expect.stringContaining("changed meanwhile") } });
       expect((await startAt(id)).status).toBe(409);
       expect(await live()).toEqual([]);
       await edit({ key, changes: text("New") });
