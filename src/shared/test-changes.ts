@@ -84,23 +84,31 @@ export function cleanChanges(input: unknown): Changes {
   only(input, ["parts"], "The changes");
   if (!Array.isArray(input.parts) || !input.parts.length) throw new ChangeError("Change at least one part of the page");
   if (input.parts.length > MAX_PARTS) throw new ChangeError(`A test can change at most ${MAX_PARTS} parts`);
-  return {
-    parts: input.parts.map((part: unknown, i): PartChange => {
-      const what = `Change ${i + 1}`;
-      if (!isObject(part)) throw new ChangeError(`${what} must be an object`);
-      const { is, at, n } = part;
-      if (is !== "text" && is !== "picture" && is !== "hide" && is !== "show") throw new ChangeError(`${what} must be a text, a picture, or a part to hide or show`);
-      only(part, is === "text" ? ["is", "at", "was", "to", "n"] : is === "picture" ? ["is", "at", "was", "to"] : ["is", "at", "was"], what);
-      if (!Array.isArray(at) || !at.length || at.length > MAX_PLACES || !at.every(isPlace)) throw new ChangeError(`${what} has a place that can't be changed`);
-      if ((is === "hide" || is === "show") && at.some((place) => !place.includes(">") && place === "body")) throw new ChangeError(`${what} can't be the whole page`);
-      const places = [...new Set(at as string[])];
-      if (is === "picture") return { is, at: places, was: address(part.was, `${what}: the old address`), to: address(part.to, `${what}: the new address`) };
-      if (is !== "text") return { is, at: places, was: words(part.was, START, `${what}: the start of its text`) };
-      const [was, to] = [words(part.was, MAX_TEXT, `${what}: the old text`), words(part.to, MAX_TEXT, `${what}: the new text`)];
-      // Without a text there's nothing to find again.
-      if (!was || !to) throw new ChangeError(`${what} needs a text. To take a text away, hide it`);
-      if (n !== undefined && !(Number.isInteger(n) && Number(n) >= 0 && Number(n) < 100)) throw new ChangeError(`${what} has a wrong number`);
-      return { is, at: places, was, to, ...(n ? { n: Number(n) } : {}) };
-    }),
-  };
+  const parts = input.parts.map((part: unknown, i): PartChange => {
+    const what = `Change ${i + 1}`;
+    if (!isObject(part)) throw new ChangeError(`${what} must be an object`);
+    const { is, at, n } = part;
+    if (is !== "text" && is !== "picture" && is !== "hide" && is !== "show") throw new ChangeError(`${what} must be a text, a picture, or a part to hide or show`);
+    only(part, is === "text" ? ["is", "at", "was", "to", "n"] : is === "picture" ? ["is", "at", "was", "to"] : ["is", "at", "was"], what);
+    if (!Array.isArray(at) || !at.length || at.length > MAX_PLACES || !at.every(isPlace)) throw new ChangeError(`${what} has a place that can't be changed`);
+    if ((is === "hide" || is === "show") && at.some((place) => !place.includes(">") && place === "body")) throw new ChangeError(`${what} can't be the whole page`);
+    const places = [...new Set(at as string[])];
+    if (is === "picture") return { is, at: places, was: address(part.was, `${what}: the old address`), to: address(part.to, `${what}: the new address`) };
+    if (is !== "text") return { is, at: places, was: words(part.was, START, `${what}: the start of its text`) };
+    const [was, to] = [words(part.was, MAX_TEXT, `${what}: the old text`), words(part.to, MAX_TEXT, `${what}: the new text`)];
+    // Without a text there's nothing to find again.
+    if (!was || !to) throw new ChangeError(`${what} needs a text. To take a text away, hide it`);
+    if (n !== undefined && !(Number.isInteger(n) && Number(n) >= 0 && Number(n) < 100)) throw new ChangeError(`${what} has a wrong number`);
+    return { is, at: places, was, to, ...(n ? { n: Number(n) } : {}) };
+  });
+  // One of them would never be seen.
+  const taken = new Set<string>();
+  parts.forEach((part, i) => {
+    for (const place of part.at) {
+      const what = `${part.is === "show" ? "hide" : part.is} ${place} ${part.n ?? 0}`;
+      if (taken.has(what)) throw new ChangeError(`Change ${i + 1} is for a part that another change is for already`);
+      taken.add(what);
+    }
+  });
+  return { parts };
 }

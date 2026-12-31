@@ -30,7 +30,7 @@ const tracker = (consent = false, cookieless = false) => build("script", { __HAS
 
 it("stays small", () => {
   // Raise it only on purpose: a page waits for this file.
-  expect(gzipSync(build("tests-head"), { level: 9 }).length).toBeLessThanOrEqual(4100);
+  expect(gzipSync(build("tests-head"), { level: 9 }).length).toBeLessThanOrEqual(4150);
 });
 
 const OLD = "Old headline";
@@ -574,6 +574,23 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     await v.page.evaluate(`history.pushState(null, "", "/b"); document.querySelector("section").textContent = "Prices"`);
     await v.wait(200);
     expect([await display(v), await v.seen()]).toEqual(["block", YES]);
+  });
+
+  test.concurrent("two changes for one element: each has to be right", async ({ v }) => {
+    const hide = (was: string): PartChange => ({ is: "hide", at: [offer], was });
+    for (const [parts, seen] of [
+      [[hide("Winter"), hide("Spring")], []],
+      [[text(), text({ was: "Another", to: "x" })], []],
+      [[hide("Winter"), text()], YES],
+    ] as [PartChange[], unknown][]) {
+      v.tests = [live({ parts })];
+      await v.open({ body: `<section>Winter</section>${PAGE}` });
+      await v.ready();
+      // Another look, now that the first change is there.
+      await v.page.evaluate(`document.querySelector("p").textContent = "x"`);
+      await v.wait(100);
+      expect(await v.seen()).toEqual(seen);
+    }
   });
 
   test.concurrent("what's hidden stays hidden, what was closed stays closed, and leaving the page puts it all back", async ({ v }) => {

@@ -32,10 +32,10 @@ interface Running {
   /** What puts the page back, for a single-page website that goes on to another page. */
   undo: (() => void)[];
   left: number;
-  /** Texts and pictures as this test changed them: what's there now, and what was. */
-  known: WeakMap<Node, [now: string, was: string]>;
-  /** Elements to hide or show that were what the owner had seen. */
-  met: WeakSet<Node>;
+  /** Texts and pictures as this test changed them: what's there now, what was, and by which change. */
+  known: WeakMap<Node, [now: string, was: string, part: PartChange]>;
+  /** Elements to hide or show that were what the owner had seen, and the change that found them. */
+  met: WeakMap<Node, PartChange>;
 }
 
 (function () {
@@ -148,6 +148,11 @@ interface Running {
   /** Whether a part is there as the owner saw it. Then this puts the change in place. */
   function match(run: Running, part: PartChange, place: string): (() => void) | null {
     const { known, met, undo } = run;
+    /** This change was made here, and it's still there. */
+    const isMine = (node: Node, now: string) => {
+      const mine = known.get(node);
+      return !!mine && mine[0] === now && mine[2] === part;
+    };
     const el = find(place);
     if (!el) return null;
     const to = part.to || "";
@@ -155,19 +160,19 @@ interface Running {
       const node = Array.from(el.childNodes).filter((n) => n.nodeType === 3 && squash((n as Text).data))[part.n || 0] as Text | undefined;
       if (!node) return null;
       const old = node.data;
-      if ((known.get(node) || [])[0] === old) return () => {};
+      if (isMine(node, old)) return () => {};
       if (!isWas(squash(old), part)) return null;
       // Only the characters: the text itself stays, because the page may still hold on to it.
       const next = old.replace(/\S(?:[\s\S]*\S)?/, () => to);
       return () => {
-        known.set(node, [next, old]);
+        known.set(node, [next, old, part]);
         node.data = next;
         undo.push(() => node.data === next && (node.data = old));
       };
     }
     if (part.is === "picture") {
       const src = el.getAttribute("src") || "";
-      if (el.localName !== "img" || (src !== part.was && (known.get(el) || [])[0] !== src)) return null;
+      if (el.localName !== "img" || (src !== part.was && !isMine(el, src))) return null;
       const next = pictureAddress(to, part.was, location.href);
       if (!next) return null;
       const box = el.parentElement;
@@ -181,7 +186,7 @@ interface Running {
           undo.push(() => one.setAttribute("srcset", set));
         }
         if (src === next) return;
-        known.set(el, [next, src]);
+        known.set(el, [next, src, part]);
         el.setAttribute("src", next);
         undo.push(() => el.getAttribute("src") === next && el.setAttribute("src", part.was));
       };
@@ -189,12 +194,13 @@ interface Running {
     const { style } = el as HTMLElement;
     const display = part.is === "hide" ? "none" : "block";
     const [old, priority] = [style.display, style.getPropertyPriority("display")];
-    if (old === display && priority && met.has(el)) return () => {};
-    if (met.has(el)) {
+    const mine = met.get(el) === part;
+    if (old === display && priority && mine) return () => {};
+    if (mine) {
       // Closed by the visitor, or by the page: it stays closed.
       if (part.is === "show" && run.on) return null;
     } else if (!isWas(startOf(el, run), part)) return null;
-    met.add(el);
+    met.set(el, part);
     return () => {
       style.setProperty("display", display, "important");
       undo.push(() => style.setProperty("display", old, priority));
@@ -303,7 +309,7 @@ interface Running {
       // Someone who came to the second page by themselves isn't part of the test.
       if (page !== null && (!isOwnPath(page) || pathOf(url.pathname) === paths()[0] || sent || !mayJump(test.key))) continue;
       const { version, counted } = pickVersion({ ...test, needs: (test.needs || []).filter((need) => KNOWN.indexOf(need) < 0) }, t!.unit, Date.now());
-      const run: Running = { test, version, counted, on: version !== test.otherwise, parts: "parts" in changes ? changes.parts : [], undo: [], left: MAX_CHANGES, known: new WeakMap(), met: new WeakSet() };
+      const run: Running = { test, version, counted, on: version !== test.otherwise, parts: "parts" in changes ? changes.parts : [], undo: [], left: MAX_CHANGES, known: new WeakMap(), met: new WeakMap() };
       if (page !== null && run.on) {
         if (leave(run, url)) return true;
         run.on = run.counted = false;

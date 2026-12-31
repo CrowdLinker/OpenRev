@@ -21,6 +21,10 @@ describe("the changes of a test", () => {
     for (const input of [null, [], "x", {}, { parts: [] }, { parts: {} }, { parts: [null] }, { page: "/b", parts: [text()] }, { parts: [text()], script: "x" }]) refused(input);
     for (const part of [text({ is: "html" }), text({ href: "/x" }), text({ to: "" }), text({ was: " " }), text({ to: 1 }), text({ to: "x".repeat(1001) }), text({ n: -1 }), text({ n: 1.5 }), text({ at: [] }), text({ at: "body" }), text({ at: Array(11).fill(AT[0]) })]) refused({ parts: [part] });
     refused({ parts: Array(21).fill(text()) });
+    // Two changes for the same part.
+    refused({ parts: [text(), text({ to: "Newer" })] });
+    refused({ parts: [{ is: "hide", at: AT, was: "x" }, { is: "show", at: [...AT, "#a"], was: "x" }] });
+    expect(cleanChanges({ parts: [text(), text({ n: 1 }), { is: "hide", at: AT, was: "x" }] })).toBeTruthy();
     refused({ parts: [{ is: "hide", at: ["body"], was: "" }] });
     refused({ parts: [{ is: "hide", at: AT, was: "x".repeat(61) }] });
     for (const to of ["javascript:alert(1)", "data:image/png;base64,AA", "http://example.com/a.png", "//evil.example/a.png", "/\\evil.example/a.png", "https:///x", "/a b.png"]) refused({ parts: [{ is: "picture", at: AT, was: "/a.png", to }] });
