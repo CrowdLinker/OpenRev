@@ -1,10 +1,12 @@
 import type { ApiKeyAuth, Runtime } from "../context";
 import type { Database, Statement } from "../db/types";
-import { appFromDocument, documentUrl, isLoopback, OAuthError, READ, PEOPLE, ANSWERS, EXTRAS, redirectAllowed, sameResource, verifierMatches, type AppDetails } from "../lib/assistants";
+import { appFromDocument, documentUrl, isLoopback, OAuthError, READ, PEOPLE, ANSWERS, EXTRAS, TESTS, redirectAllowed, sameResource, verifierMatches, type AppDetails } from "../lib/assistants";
 import { sha256Hex } from "../lib/crypto";
 import { randomToken, uuid } from "../lib/ids";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
-import { proxySitesFor, seesRevenue } from "./sites";
+import type { TestLimits } from "../lib/test-limits";
+import { stopProgramTests } from "./tests";
+import { proxySitesFor, roleAtLeast, seesRevenue, type Role } from "./sites";
 
 /**
  * Assistants (ChatGPT, Claude...) that people connect to the MCP server by signing in. The app sends the person to the
@@ -152,19 +154,21 @@ export interface GrantableSite {
   domain: string;
   /** Whether the person sees revenue there: a connection never sees more than they do. */
   revenue: boolean;
+  /** Whether they may start tests there themselves: only then can they let an assistant do it. */
+  admin: boolean;
 }
 
 /** The websites a person can let an assistant read: the ones their own account token reaches. */
 export async function grantableSites(rt: Runtime, userId: string): Promise<GrantableSite[]> {
   if (proxyAuthEnabled(rt.config)) {
     const sites = await proxySitesFor(rt.db, userId, "s.id, s.name, s.domain");
-    return sites.map(({ row, access }) => ({ id: String(row.id), name: String(row.name), domain: String(row.domain), revenue: access.canSeeRevenue }));
+    return sites.map(({ row, access }) => ({ id: String(row.id), name: String(row.name), domain: String(row.domain), revenue: access.canSeeRevenue, admin: roleAtLeast(access.role, "admin") }));
   }
   const rows = await rt.db.all<{ id: string; name: string; domain: string; role: string; can_see_revenue: number }>(
     "SELECT s.id, s.name, s.domain, m.role, m.can_see_revenue FROM sites s JOIN site_members m ON m.site_id = s.id WHERE m.user_id = ? ORDER BY s.created_at",
     [userId],
   );
-  return rows.map(({ role, can_see_revenue, ...site }) => ({ ...site, revenue: seesRevenue(role, can_see_revenue) }));
+  return rows.map(({ role, can_see_revenue, ...site }) => ({ ...site, revenue: seesRevenue(role, can_see_revenue), admin: roleAtLeast(role as Role, "admin") }));
 }
 
 /** How the person who allows an app is signed in: with this session token, or through the sign-in proxy. */
@@ -180,7 +184,7 @@ export type SignedInBy = { session: string } | "proxy";
  */
 export async function allowApp(
   db: Database,
-  input: { userId: string; by: SignedInBy; app: App; redirectUri: string; challenge: string; resource: string; sites: Pick<GrantableSite, "id" | "revenue">[]; /** What was ticked besides READ. */ extras?: readonly string[] },
+  input: { userId: string; by: SignedInBy; app: App; redirectUri: string; challenge: string; resource: string; sites: Pick<GrantableSite, "id" | "revenue">[]; /** What was ticked besides READ. */ extras?: readonly string[]; /** On which of the websites it may start tests, and within which limits. */ tests?: { sites: string[]; limits: TestLimits } },
   now = Date.now(),
 ): Promise<string | null> {
   const { userId, by, app, redirectUri } = input;
@@ -200,7 +204,7 @@ export async function allowApp(
     {
       sql: `INSERT INTO assistants (id, user_id, client_id, name, host, scope, resource, created_at)
             SELECT ?, ?, ?, ?, ?, ?, ?, CAST(? AS BIGINT) WHERE ${signedIn.sql}`,
-      params: [id, userId, app.id, app.name, isLoopback(new URL(redirectUri)) ? "" : new URL(redirectUri).host, [READ, ...EXTRAS.filter((e) => input.extras?.includes(e))].join(" "), input.resource, now, ...(signedIn.params ?? [])],
+      params: [id, userId, app.id, app.name, isLoopback(new URL(redirectUri)) ? "" : new URL(redirectUri).host, [READ, ...EXTRAS.filter((e) => input.extras?.includes(e)), ...(input.tests?.sites.length ? [TESTS] : [])].join(" "), input.resource, now, ...(signedIn.params ?? [])],
     },
     {
       sql: "INSERT INTO assistant_codes (id, assistant_id, redirect_uri, challenge, expires_at) SELECT ?, id, ?, ?, CAST(? AS BIGINT) FROM assistants WHERE id = ?",
@@ -220,6 +224,11 @@ export async function allowApp(
       });
     }
   }
+  const testing = input.tests?.sites ?? [];
+  for (let i = 0; i < testing.length; i += 90) {
+    const some = testing.slice(i, i + 90);
+    statements.push({ sql: `UPDATE assistant_sites SET tests = ? WHERE assistant_id = ? AND site_id IN (${some.map(() => "?").join(", ")})`, params: [JSON.stringify(input.tests!.limits), id, ...some] });
+  }
   const [, added] = await db.batch(statements);
   return added.changes ? code : null;
 }
@@ -234,8 +243,10 @@ export interface ConnectedAssistant {
   ended_at: number | null;
   /** Who ended it: the app, or OpenRev because its code or refresh token was used twice, so someone may have copied it. */
   ended_by: "app" | "openrev" | null;
-  /** The websites it can read now. */
-  sites: GrantableSite[];
+  /** The websites it can read now, and what it may do with tests there. */
+  sites: (GrantableSite & { tests: TestLimits | null })[];
+  /** How many of its tests run now. They go on when it's disconnected. */
+  running: number;
   /** Whether it can read names, emails and single visitors, and what visitors wrote in forms. */
   people: boolean;
   answers: boolean;
@@ -243,22 +254,50 @@ export interface ConnectedAssistant {
 
 /** A person's connected assistants, newest first. */
 export async function listAssistants(rt: Runtime, userId: string): Promise<ConnectedAssistant[]> {
-  const rows = await rt.db.all<Omit<ConnectedAssistant, "sites" | "people" | "answers"> & { scope: string }>(
-    "SELECT id, name, host, scope, connected_at, last_used_at, ended_at, ended_by FROM assistants WHERE user_id = ? AND connected_at IS NOT NULL ORDER BY connected_at DESC, id",
+  const rows = await rt.db.all<Omit<ConnectedAssistant, "sites" | "people" | "answers" | "running"> & { scope: string; client_id: string }>(
+    "SELECT id, client_id, name, host, scope, connected_at, last_used_at, ended_at, ended_by FROM assistants WHERE user_id = ? AND connected_at IS NOT NULL ORDER BY connected_at DESC, id",
     [userId],
   );
   if (!rows.length) return [];
-  const picked = await rt.db.all<{ assistant_id: string; site_id: string; revenue: number }>(
-    "SELECT s.assistant_id, s.site_id, s.revenue FROM assistant_sites s JOIN assistants a ON a.id = s.assistant_id WHERE a.user_id = ?",
+  const picked = await rt.db.all<{ assistant_id: string; site_id: string; revenue: number; tests: string | null }>(
+    "SELECT s.assistant_id, s.site_id, s.revenue, s.tests FROM assistant_sites s JOIN assistants a ON a.id = s.assistant_id WHERE a.user_id = ?",
     [userId],
   );
   const now = await grantableSites(rt, userId);
-  return rows.map(({ scope, ...row }) => {
+  const tests = rows.some((row) => row.scope.split(" ").includes(TESTS)) ? await runningTests(rt.db, now) : [];
+  return rows.map(({ scope, client_id, ...row }) => {
     const scopes = scope.split(" ");
-    const own = new Map(picked.filter((p) => p.assistant_id === row.id).map((p) => [p.site_id, Number(p.revenue) === 1]));
-    return { ...row, people: scopes.includes(PEOPLE), answers: scopes.includes(ANSWERS), sites: row.ended_at ? [] : now.filter((s) => own.has(s.id)).map((s) => ({ ...s, revenue: s.revenue && own.get(s.id)! })) };
+    const own = new Map(picked.filter((p) => p.assistant_id === row.id).map((p) => [p.site_id, p]));
+    return { ...row, people: scopes.includes(PEOPLE), answers: scopes.includes(ANSWERS), running: tests.filter((t) => t.app.client === client_id && t.app.user === userId).length, sites: row.ended_at ? [] : now.filter((s) => own.has(s.id)).map((s) => ({ ...s, revenue: s.revenue && Number(own.get(s.id)!.revenue) === 1, tests: s.admin ? limitsOf(own.get(s.id)!.tests) : null })) };
   });
 }
+
+const limitsOf = (stored: string | null): TestLimits | null => (stored ? (JSON.parse(stored) as TestLimits) : null);
+
+/** Takes the permission to start tests on a website away from every assistant, whoever connected it. */
+export const revokeTests = (db: Database, siteId: string) => db.run("UPDATE assistant_sites SET tests = NULL WHERE site_id = ? AND tests IS NOT NULL", [siteId]);
+
+/** The tests that assistants run on the websites where this person may stop them. */
+async function runningTests(db: Database, sites: GrantableSite[], now = Date.now()): Promise<{ site_id: string; app: { client: string; user: string } }[]> {
+  const own = new Set(sites.filter((s) => s.admin).map((s) => s.id));
+  const rows = await db.all<{ site_id: string; app: string }>("SELECT site_id, app FROM tests WHERE status = 'live' AND kind = 'test' AND ends_at > ? AND app IS NOT NULL", [now]);
+  return rows.filter((r) => own.has(r.site_id)).map((r) => ({ site_id: r.site_id, app: JSON.parse(r.app) }));
+}
+
+/** Stops the tests of one of a person's assistants, on every website where they may. It can't start another one meanwhile only if it's disconnected first. */
+export async function stopTestsOf(rt: Runtime, app: { client: string; user: string }): Promise<number> {
+  const running = (await runningTests(rt.db, await grantableSites(rt, app.user))).filter((t) => t.app.client === app.client && t.app.user === app.user);
+  let stopped = 0;
+  for (const id of new Set(running.map((t) => t.site_id))) stopped += await stopProgramTests(rt.db, id, app);
+  return stopped;
+}
+
+/** The app behind a person's connection. */
+export const appBehind = async (db: Database, id: string, userId: string): Promise<string | null> => (await db.first<{ client_id: string }>("SELECT client_id FROM assistants WHERE id = ? AND user_id = ?", [id, userId]))?.client_id ?? null;
+
+/** How many assistants may make or start tests on a website, whoever connected them. */
+export const testingAssistants = async (db: Database, siteId: string): Promise<number> =>
+  Number((await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM assistant_sites s JOIN assistants a ON a.id = s.assistant_id WHERE s.site_id = ? AND s.tests IS NOT NULL AND a.connected_at IS NOT NULL AND a.ended_at IS NULL", [siteId]))?.n ?? 0);
 
 /** Ends a connection: its tokens stop working at once. One that has ended already leaves the list. */
 export async function disconnectAssistant(db: Database, id: string, userId: string): Promise<boolean> {
@@ -422,12 +461,12 @@ export async function revokeToken(db: Database, token: string, clientId: string,
 /** Who an access token acts as, and what they allowed. Null unless it's valid now, for the server at `resource`. */
 export async function verifyAccessToken(db: Database, token: string, resource: string, now = Date.now()): Promise<ApiKeyAuth | null> {
   if (!/^ora_[a-f0-9]{64}$/.test(token)) return null;
-  const row = await db.first<{ id: string; user_id: string; scope: string; resource: string; last_used_at: number | null }>(
-    `SELECT a.id, a.user_id, a.scope, a.resource, a.last_used_at FROM assistant_tokens t ${LIVE} WHERE t.id = ? AND t.kind = 'access' AND t.expires_at > ?`,
+  const row = await db.first<{ id: string; user_id: string; client_id: string; name: string; scope: string; resource: string; last_used_at: number | null }>(
+    `SELECT a.id, a.user_id, a.client_id, a.name, a.scope, a.resource, a.last_used_at FROM assistant_tokens t ${LIVE} WHERE t.id = ? AND t.kind = 'access' AND t.expires_at > ?`,
     [await sha256Hex(token), now],
   );
   if (!row || !sameResource(row.resource, resource)) return null;
-  const sites = await db.all<{ site_id: string; revenue: number }>("SELECT site_id, revenue FROM assistant_sites WHERE assistant_id = ?", [row.id]);
+  const sites = await db.all<{ site_id: string; revenue: number; tests: string | null }>("SELECT site_id, revenue, tests FROM assistant_sites WHERE assistant_id = ?", [row.id]);
   if (!row.last_used_at || now - Number(row.last_used_at) > MINUTE) {
     await db.run("UPDATE assistants SET last_used_at = ? WHERE id = ?", [now, row.id]).catch(() => {});
   }
@@ -435,7 +474,12 @@ export async function verifyAccessToken(db: Database, token: string, resource: s
     id: row.id,
     userId: row.user_id,
     siteId: null,
-    connection: { scopes: row.scope.split(" "), sites: new Map(sites.map((s) => [s.site_id, Number(s.revenue) === 1])) },
+    connection: {
+      scopes: row.scope.split(" "),
+      sites: new Map(sites.map((s) => [s.site_id, Number(s.revenue) === 1])),
+      tests: new Map(sites.flatMap((s) => (s.tests ? [[s.site_id, limitsOf(s.tests)!]] : []))),
+      app: { client: row.client_id, name: row.name },
+    },
   };
 }
 
