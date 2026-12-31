@@ -371,6 +371,42 @@ it("reads in the scheduled job on Cloudflare's own D1", async () => {
   expect(JSON.parse((await row())!.problem!).code).toBe("too_many");
 }, 60_000);
 
+it("says at the click when no provider can be read, also on Cloudflare, and asks none", async () => {
+  const db = await d1Db();
+  open.push(db);
+  const rt = await testRuntime(db);
+  const app = createApp(() => rt);
+  const asked = vi.fn(async () => Response.json({ data: [], has_more: false }));
+  vi.stubGlobal("fetch", asked);
+  let cookie = "";
+  const call = async (path: string, body: unknown, method = "POST") => {
+    const res = await app.request(`http://openrev.test${path}`, { method, headers: { "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify(body) });
+    cookie = res.headers.get("set-cookie")?.split(";")[0] || cookie;
+    return (await res.json()) as Json;
+  };
+  await call("/api/auth/signup", { email: "owner@example.com", password: "password123", name: "Owner" });
+  const site = (await call("/api/sites", { domain: "shop.example", name: "Shop", timezone: "UTC", currency: "USD" })).site.id as string;
+  const path = `/api/sites/${site}/public-numbers`;
+  await call(path, { on: true }, "PATCH");
+  expect(await call(`${path}/read`, {})).toMatchObject({ waiting: false, problem: { code: "no_provider" }, may_look: false });
+
+  const connect = async (config: Record<string, string>) => {
+    await db.run("DELETE FROM integrations");
+    await db.run("INSERT INTO integrations (id, site_id, provider, config, enabled, created_at) VALUES ('i', ?, 'stripe', ?, 1, 1)", [site, await encryptConfig(rt, config)]);
+  };
+  await connect({ apiKey: "rk_test_x" });
+  expect(await call(`${path}/read`, {})).toMatchObject({ waiting: false, problem: { code: "no_provider" } });
+  await connect({ apiKey: "rk_live_x", productIds: "prod_1" });
+  expect(await call(`${path}/read`, {})).toMatchObject({ waiting: false, problem: { code: "products" } });
+
+  // One that can be read waits for the scheduled job.
+  await connect({ apiKey: "rk_live_x" });
+  expect(await call(`${path}/read`, {})).toMatchObject({ waiting: true });
+  expect(asked).not.toHaveBeenCalled();
+  await readDueNumbers(rt, Date.now());
+  expect(asked).toHaveBeenCalled();
+}, 60_000);
+
 describe("recent sales at the other providers", () => {
   const since = Date.parse("2026-01-01T00:00:00Z");
   it("reads Polar newest first, until the sales are too old", async () => {
