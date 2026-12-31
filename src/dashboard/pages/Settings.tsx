@@ -8,6 +8,7 @@ import { ImportHistory } from "../components/ImportHistory";
 import { SearchConsoleSettings } from "../components/SearchConsole";
 import { InstallSettings } from "../components/Installs";
 import { OpenCount, ShareLinks, TabPicker, type ShareLinkList } from "../components/ShareLinks";
+import { NoteEffectModal } from "../components/NoteEffect";
 import { MobileAppsSettings } from "../components/MobileApps";
 import { SocialSettings } from "../components/Social";
 import { checkoutFor } from "../../shared/checkout";
@@ -41,7 +42,7 @@ import { canEdit, useAuth, useGoalNames, useSite } from "../lib/context";
 import { dateTime, timeAgo } from "../lib/format";
 import { ReplaySettings } from "../components/ReplaySettings";
 import { WeeklyEmail } from "../components/WeeklyEmail";
-import { SHARE_SECTIONS, type Instance, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
+import { SHARE_SECTIONS, type Instance, type Note, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
 import { CURRENCIES, timezones } from "./NewSite";
 import { SellerReportSettings } from "./SellerReports";
 
@@ -373,9 +374,10 @@ function GeneralSettings({ site }: { site: Site }) {
 }
 
 function NotesSection({ site }: { site: Site }) {
+  const [opened, setOpened] = useState<Note[]>([]);
   const { data, reload } = useApi<{ notes: Row[] }>(`/api/sites/${site.id}/notes`);
   return (
-    <Section title="Chart notes" description="Annotations shown on the main chart. Add them from the dashboard with the “Note” button.">
+    <Section title="Chart notes" description="Annotations shown on the main chart. Add them from the dashboard with the “Note” button. Click one to see what changed after it.">
       {!data?.notes.length ? (
         <p className="text-sm text-zinc-500">No notes yet.</p>
       ) : (
@@ -383,9 +385,12 @@ function NotesSection({ site }: { site: Site }) {
           {data.notes.map((n) => (
             <div key={String(n.id)} className="flex items-center gap-3 py-2 text-sm">
               <span className="w-28 shrink-0 text-zinc-500">{dateTime(Number(n.ts), site.timezone)}</span>
-              <span className="flex-1">{n.text}</span>
+              <button className="min-w-0 flex-1 cursor-pointer break-words text-left hover:underline" title="Compare before and after" onClick={() => setOpened([n as Note])}>
+                {n.text}
+              </button>
               <button
                 className="text-zinc-400 hover:text-red-500"
+                aria-label="Delete the note"
                 onClick={async () => {
                   await api(`/api/sites/${site.id}/notes/${n.id}`, { method: "DELETE" });
                   reload();
@@ -397,6 +402,7 @@ function NotesSection({ site }: { site: Site }) {
           ))}
         </div>
       )}
+      <NoteEffectModal notes={opened} statsBase={`/api/sites/${site.id}/stats`} onClose={() => setOpened([])} />
     </Section>
   );
 }

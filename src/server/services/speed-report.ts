@@ -1,4 +1,5 @@
 import type { Database, SqlValue } from "../db/types";
+import { shareDistance, SURE } from "../lib/chance";
 import { SPEED_BINS, SPEED_COLUMNS, SPEED_INFO, SPEED_METRICS, type SpeedMetric } from "../lib/speed";
 import { localParts, planBuckets, startOfLocalDay, zonedTime } from "../lib/time";
 import { rangeNotes, rawWindow } from "./rollup-reports";
@@ -24,12 +25,6 @@ export type SpeedStats = Record<SpeedMetric, MetricStats | null>;
 
 /** Below this many loads, a percentile says little: one slow visitor moves it. */
 export const FEW_SAMPLES = 50;
-/**
- * To compare fast and slow visits: visits of each kind, and the conversions each kind would have if speed made no
- * difference. With fewer, one conversion more or less decides, and the test below would name a winner by chance.
- */
-export const MIN_VISITS = 100;
-export const MIN_EXPECTED = 5;
 /** A purchase belongs to a visit when it came during it or this soon after: checkouts are often on another website. */
 const CHECKOUT_MS = 3_600_000;
 /** Pages the report looks at: those with the most measured loads, and those that earn the most, whatever their traffic. */
@@ -96,12 +91,8 @@ export interface FastSlow {
 
 /** Compares two conversion rates; only a difference that chance gives less than once in a hundred times counts. */
 export function verdict(fast: VisitGroup, slow: VisitGroup): FastSlow["verdict"] {
-  const total = fast.conversions + slow.conversions;
-  const share = total / (fast.visits + slow.visits || 1);
-  if (Math.min(fast.visits, slow.visits) < MIN_VISITS || Math.min(fast.visits, slow.visits) * share < MIN_EXPECTED) return "too_little";
-  const error = Math.sqrt(share * (1 - share) * (1 / fast.visits + 1 / slow.visits));
-  const z = error ? (fast.conversion_rate - slow.conversion_rate) / error : 0;
-  return z > 2.58 ? "fast" : z < -2.58 ? "slow" : "none";
+  const z = shareDistance({ of: fast.visits, conversions: fast.conversions }, { of: slow.visits, conversions: slow.conversions });
+  return z === null ? "too_little" : z > SURE ? "fast" : z < -SURE ? "slow" : "none";
 }
 
 const SLOW = `CASE WHEN AVG(e.lcp) > ${FAST_LCP} THEN 1 ELSE 0 END AS slow`;

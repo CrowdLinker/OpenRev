@@ -17,6 +17,7 @@ import { retentionGroup, retentionReport } from "../services/customer-retention"
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { installGroup, installReport } from "../services/installs";
 import { tracedRevenue } from "../services/traced";
+import { noteEffect } from "../services/before-after";
 import { aiPages } from "../services/ai-pages";
 import { crawlerLists } from "../services/crawler-lists";
 import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers";
@@ -280,6 +281,13 @@ export function v1Routes() {
     });
     return ok(c, rows, { dimension: dim, currency: s.currency, range: rangeInfo(q) }, { purchaseConversion: dim !== "goal" });
   };
+  app.get("/notes/:noteId/effect", async (c) => {
+    const s = await site(c);
+    const effect = await noteEffect(c.get("rt").db, s, c.req.param("noteId"), { revenue: c.get("canSeeRevenue") });
+    if (!effect) fail(404, "Note not found");
+    return ok(c, effect, { currency: s.currency });
+  });
+
   // Registered before /analytics/:dimension, which would otherwise take "mrr".
   // Payments, lifetime value and MRR are revenue as a whole: refused to keys that can't see revenue.
   app.get("/analytics/mrr", async (c) => {

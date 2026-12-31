@@ -176,12 +176,15 @@ describe("Reports of a busy website through the API", () => {
 
   it("has reports with routes of their own take turns too", async () => {
     const { get, mcp } = await slowApp({ ms: 10 });
-    for (const path of ["/heatmaps", "/forms", "/analytics/retention", "/analytics/test-size"]) {
+    await finish(mcp(tool("add_note", { text: "Launch", date: "2026-05-20" })));
+    const listed = (await (await finish(mcp(tool("list_notes")))).res.json()) as { result: { content: { text: string }[] } };
+    const note_id = (JSON.parse(listed.result.content[0].text) as { notes: { id: string }[] }).notes[0].id;
+    for (const path of ["/heatmaps", "/forms", "/analytics/retention", "/analytics/test-size", `/notes/${note_id}/effect`]) {
       const { res } = await finish(get(path));
       expect([path, res.status, res.headers.get("Server-Timing")]).toEqual([path, 200, expect.stringMatching(/^db;dur=\d+$/)]);
     }
-    for (const name of ["get_heatmap", "list_forms", "get_retention", "get_test_size"]) {
-      const { res } = await finish(mcp(tool(name)));
+    for (const name of ["get_heatmap", "list_forms", "get_retention", "get_test_size", "list_notes", "get_note_effect"]) {
+      const { res } = await finish(mcp(tool(name, { note_id })));
       expect([name, res.headers.get("Server-Timing")]).toEqual([name, expect.stringMatching(/^db;dur=\d+$/)]);
       expect(((await res.json()) as { result: { isError?: boolean } }).result.isError).toBeUndefined();
     }

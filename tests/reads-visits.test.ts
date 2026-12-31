@@ -24,6 +24,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/alerts.ts": [["paid", "recent"], "the visit and journey of a sale, and traffic spikes of the last week"],
   "services/archive.ts": [["job"], "copies a day before it's deleted"],
   "services/badge.ts": [["recent"], "visitors today and online"],
+  "services/before-after.ts": [["totals"], "since when there are visits and the #1 goal (a day with totals counts too); the visitors around a note come from the reports in stats.ts, and its buyers from payments, which stay"],
   "services/by-hand.ts": [["paid"], "sources set by hand, kept with their payment"],
   "services/costs.ts": [["recent"], "guesses a cost's channel from the last 30 days"],
   "services/crawlers.ts": [["totals", "paid"], "visits and revenue from AI"],
