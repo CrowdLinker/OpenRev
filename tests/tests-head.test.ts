@@ -132,6 +132,7 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
         };
         look();
       });
+      v.context.setDefaultTimeout(6000);
       v.page = await v.context.newPage();
       v.page.on("pageerror", (e) => v.errors.push(e.message));
     }
@@ -268,6 +269,16 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     await v.wait(1000);
     expect(await v.texts()).toEqual([OLD]);
     expect(await v.seen()).toEqual([]);
+  });
+
+  test.concurrent("someone who leaves before the answer is still in the test", async ({ v }) => {
+    v.answer = 300;
+    await v.open();
+    await v.wait(100);
+    await v.open();
+    await v.wait(1000);
+    expect(await v.texts()).toEqual([NEW]);
+    expect(await v.seen()).toEqual(YES);
   });
 
   test.concurrent("a page that draws itself, draws again, and goes on to another page", async ({ v }) => {
