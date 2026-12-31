@@ -34,8 +34,8 @@ export function TestPage({ id }: { id: string }) {
   const { kind, status, config } = test;
   const flag = kind === "flag";
   const tz = site.timezone;
-  // Not when it did worse, or when nobody knows: whoever wants to go on makes a new test.
-  const canKeep = !flag && status === "ended" && !!report && report.state !== "harm" && report.verdict !== "original" && report.verdict !== "untrusted";
+  // Not before it's decided, when it did worse, or when nobody knows: whoever wants to go on makes a new test.
+  const canKeep = !flag && status === "ended" && !!report && report.state !== "harm" && report.state !== "waiting" && report.verdict !== "original" && report.verdict !== "untrusted";
 
   const act = async (what: Ask) => {
     setBusy(true);
