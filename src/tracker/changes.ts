@@ -116,15 +116,21 @@ function match(run: Changing, part: PartChange, place: string): (() => void) | n
   met.set(el, part);
   return () => {
     style.setProperty("display", display, "important");
+    // Safari doesn't report that a page removes a style that nobody has read as an attribute.
+    el.getAttribute("style");
     undo.push(() => style.setProperty("display", old, priority));
   };
 }
 
-/** Changes what's there. Whether every part was found, and was as the owner had seen it. */
-export function change(run: Changing): boolean {
+type Put = () => void;
+/** What's there of the parts, and how to change it. Changes nothing yet. */
+export function lookFor(run: Changing): Put[][] {
   run.arriving = false;
-  // First look at all of them, then change: one part can be inside another.
-  const found = run.parts.map((part) => part.at.map((place) => match(run, part, place)).filter((put): put is () => void => !!put));
+  return run.parts.map((part) => part.at.map((place) => match(run, part, place)).filter((put): put is Put => !!put));
+}
+
+/** Changes what's there. Whether every part was found, and was as the owner had seen it. */
+export function change(run: Changing, found = lookFor(run)): boolean {
   if (run.on && run.left > 0) {
     const before = run.undo.length;
     for (const places of found) for (const put of places) put();

@@ -10,7 +10,7 @@ import { onPage } from "../shared/forms";
 import { isOwnPath, type Changes, type PartChange } from "../shared/test-changes";
 import type { TestsHead } from "../shared/tests-line";
 import { isUnit, pickVersion, readPreview, type LiveTest } from "../shared/tests";
-import { change, changing, find, isReact, takeBack, watch, type Changing } from "./changes";
+import { change, lookFor, changing, find, isReact, takeBack, watch, type Changing } from "./changes";
 import { pathOf } from "./page";
 
 /** What this file can do, as in `needs` of a test. */
@@ -157,7 +157,7 @@ interface Running extends Changing {
     jumps[key] = [(jumps[key] || [0])[0] + 1, Date.now()];
     if (!keep(JUMPS, jumps) || !keep(JUMP, [key, run.counted ? run.version : null, pathOf(url.pathname)])) return false;
     // The browser will say that they came from here. The tracker needs to know where they really came from.
-    quietly(() => sessionStorage.setItem("openrev_from", location.href.split("#")[0] + " " + d.referrer));
+    quietly(() => sessionStorage.setItem("openrev_from", [location.href.split("#")[0], d.referrer, pathOf(url.pathname)].join(" ")));
     clearTimeout(t!.timer);
     d.documentElement.style.setProperty("opacity", "0", "important");
     t!.timer = w.setTimeout(t!.show, 3000);
@@ -209,27 +209,25 @@ interface Running extends Changing {
   /** With `early`, the next page may not be drawn yet: what the last one had is only put back when it is, or it would be seen. */
   function look(early?: boolean) {
     if (t!.late) {
-      // The time ran out while a text was still arriving: this visit gets the original.
-      left = running;
+      // The time ran out while a text was still arriving: this visit gets the original. Nothing is changed or counted yet.
       running = tests = [];
-      return putBack();
+      return;
     }
     if (address !== location.pathname + location.hash && choose()) return;
     if (!early) putBack();
-    let arriving = false;
-    for (const run of running) {
-      const found = change(run);
-      if (run.arriving) arriving = true;
+    // First look at all of them, then change: one part can be inside another, and the time can still run out.
+    const puts = running.map(lookFor);
+    if (waiting && running.some((run) => run.arriving)) return running.forEach((run) => (run.met = new WeakMap()));
+    running.forEach((run, i) => {
+      const found = change(run, puts[i]);
       if (found && run.counted) t!.saw!(run.test.key, run.version);
       if (preview && run.test.key === preview.key) {
         t!.found = found;
         if (found) t!.early ??= !run.parts.some((part) => part.at.some((place) => isReact(find(place))));
       }
-    }
-    if (waiting && !arriving) {
-      waiting = false;
-      t!.show();
-    }
+    });
+    if (waiting) t!.show();
+    waiting = false;
   }
 
   /** The owner looks at a version: that one, and the original of every other test. Nothing counts, and no id is made. */
