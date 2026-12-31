@@ -50,7 +50,7 @@ maven {
 }
 
 // app/build.gradle.kts, under dependencies
-implementation("io.github.crowdlinker:openrev-android:0.1.0")
+implementation("io.github.crowdlinker:openrev-android:0.1.1")
 
 // Your Application class, named in AndroidManifest.xml
 import android.app.Application
