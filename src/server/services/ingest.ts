@@ -17,7 +17,7 @@ import { attachVisitorToPayments, VISIT_EXISTS } from "./payments";
 import { lateGoalStatements } from "./rollups";
 import { recordSpeed } from "./speed";
 import { appAllowed, getSiteCached, hostAllowed, siteHosts, type Site } from "./sites";
-import { goalReached, recordSeen } from "./test-recording";
+import { goalReached, joinSeen, recordSeen } from "./test-recording";
 
 /** Avatar URLs are shown in the dashboard, so only keep plain https:// image links. */
 function imageUrl(value: unknown): string | null {
@@ -230,6 +230,7 @@ async function adoptConsentedVisitor(rt: Runtime, site: Site, body: IncomingEven
             WHERE site_id = ? AND id = ? AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND site_id = ? AND visitor_id = ?)`,
       params: [...IDENTITY_FIELDS.flatMap(() => [site.id, owner]), site.id, visitorId, sessionId, site.id, visitorId],
     },
+    ...joinSeen(site, visitorId),
     { sql: counts, params: [site.id, visitorId, owner] },
     {
       sql: `DELETE FROM visitors WHERE site_id = ? AND id = ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE site_id = ? AND visitor_id = ?)`,
@@ -461,7 +462,8 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       break;
     }
     case "outbound": {
-      const dest = clampString(body.url, 500);
+      // Without what follows `?` and `#`, as our script sends it: that can tell who someone is.
+      const dest = clampString(typeof body.url === "string" ? body.url.split(/[?#]/, 1)[0] : null, 500);
       if (!dest) return { ok: false, reason: "missing_url" };
       statements.push(eventInsert(site.id, sessionId, visitorId, now, "outbound", dest, path, hostname, null, eventId));
       break;

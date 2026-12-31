@@ -539,7 +539,8 @@ The properties sent with a goal, such as the plan of each `trial_started`. `data
 ```
 
 `version` is what you showed. It's optional, and compared with the version the visitor should have. On a website without
-cookies, send `openrev_session_id` instead of the visitor. The visitor must have a recorded visit, otherwise `422`. `404`
+cookies, send `openrev_session_id` instead of the visitor. The visitor must have a recorded visit, otherwise `422`: then
+send it again later with the `timestamp` of when you showed it, up to 30 minutes ago. Goals after that time count. `404`
 means that no test with this key is running.
 
 If the page can say it, that's easier: put `data-openrev-test="pricing-headline:new"` on the part that differs, and leave
