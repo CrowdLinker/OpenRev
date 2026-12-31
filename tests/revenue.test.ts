@@ -285,6 +285,8 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       `/api/v1/analytics/crawlers?${q}`,
       `/api/v1/analytics/social?${q}`,
       `/api/v1/analytics/speed?${q}`,
+      `/api/v1/heatmaps?${q}`,
+      `/api/v1/heatmaps?${q}&path=/pricing`,
       `/api/v1/visitors?${q}`,
       `/api/v1/visitors/visitor-rev-0001?${q}`,
       `/api/v1/goals?${q}`,

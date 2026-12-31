@@ -9,7 +9,7 @@ import { matchPath } from "../lib/validate";
 import { askForPicture, deleteAllPictures, deletePictures } from "./heat-pictures";
 import { isExcluded, normalizePath, SESSION_TIMEOUT, type IncomingEvent, type RequestMeta } from "./ingest";
 import { getInstanceValue, setInstanceValue } from "./instance";
-import { getSite, getSiteCached, hostAllowed, parseSettings, type Site, type SiteSettings } from "./sites";
+import { getSite, getSiteCached, hostAllowed, parseSettings, type Role, type Site, type SiteSettings } from "./sites";
 
 /**
  * Session replay: where recordings are kept, which visits are recorded, and when recordings go.
@@ -102,6 +102,9 @@ export const REPLAY_MAX = { monthlyLimit: 100_000, keepDays: 365 };
 export function replaySettings(settings: SiteSettings): ReplaySettings {
   return { ...REPLAY_DEFAULTS, ...settings.replay };
 }
+
+/** Whether a member may see recordings and heatmaps: owners and admins, and viewers when the owner lets them. */
+export const mayWatch = (role: Role, site: Site) => role !== "viewer" || replaySettings(site.settings).viewers;
 
 /** The settings after a change, or what's wrong with it. Keys it doesn't know are ignored. */
 export function changeReplaySettings(current: ReplaySettings, input: Record<string, unknown>): ReplaySettings | { error: string } {
