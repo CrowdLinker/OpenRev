@@ -1,3 +1,4 @@
+import type { TestLimits } from "./lib/test-limits";
 import type { Context } from "hono";
 import type { Database } from "./db/types";
 import { configuredPublicUrl, type BasePathConfig } from "./lib/base-path";
@@ -193,7 +194,15 @@ export interface ApiKeyAuth {
   userId: string;
   siteId: string | null;
   /** Set when the caller is an assistant someone connected by signing in, not an API key: what they allowed it. */
-  connection?: { scopes: string[]; /** Website id → whether they allowed revenue there. */ sites: Map<string, boolean> };
+  connection?: {
+    scopes: string[];
+    /** Website id → whether they allowed revenue there. */
+    sites: Map<string, boolean>;
+    /** Website id → what it may do with tests there, for the websites where it may. */
+    tests: Map<string, TestLimits>;
+    /** The app, which stays the same when the person connects it again. */
+    app: { client: string; name: string };
+  };
 }
 
 export interface ClientIp {

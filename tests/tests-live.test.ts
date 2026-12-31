@@ -6,7 +6,7 @@ import type { ResponseCache } from "../src/server/lib/share-cache";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { changeFormSettings } from "../src/server/services/forms";
 import { getSite, invalidateSite } from "../src/server/services/sites";
-import { startTest } from "../src/server/services/tests";
+import { getTest, startTest } from "../src/server/services/tests";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -22,6 +22,8 @@ describe.each([
   let app: ReturnType<typeof createApp>;
   const cookies: Record<string, string> = {};
 
+  /** Not in what the API answers: that a test did harm can be about sales. */
+  const why = async (id: string) => (await getTest(db, "site", id))?.end_reason;
   const call = async (as: string, method: string, path = "", body?: unknown, site = "site") => {
     const res = await app.request(`http://openrev.test/api/sites/${site}/tests${path}`, {
       method,
@@ -93,7 +95,8 @@ describe.each([
     expect((await call("owner", "PATCH", `/${id}`, { key: "other" })).json.error).toMatch(/key can't change/);
     expect((await call("owner", "PATCH", `/${id}`, { name: "Better name", about: "Why" })).json.test).toMatchObject({ name: "Better name", key: "pricing", config: { about: "Why" } });
     expect((await call("owner", "DELETE", `/${id}`)).json.error).toMatch(/Turn it off first/);
-    expect((await call("owner", "POST", `/${id}/stop`)).json.test).toMatchObject({ status: "ended", end_reason: "stopped" });
+    expect((await call("owner", "POST", `/${id}/stop`)).json.test).toMatchObject({ status: "ended" });
+    expect(await why(id)).toBe("stopped");
     expect(await live()).toEqual([]);
     expect((await start(id)).json.error).toMatch(/runs once/);
     expect((await call("owner", "DELETE", `/${id}`)).json.error).toMatch(/can't be deleted/);
@@ -109,16 +112,19 @@ describe.each([
     await db.run("UPDATE auth_sessions SET expires_at = expires_at + ?", [30 * DAY]);
     expect(await live()).toEqual([]);
     const over = (await call("owner", "GET", `/${id}`)).json.test;
-    expect(over).toMatchObject({ status: "ended", end_reason: "time", ended_at: over.ends_at });
+    expect(over).toMatchObject({ status: "ended", ended_at: over.ends_at });
+    expect(await why(id)).toBe("time");
     // Its pages are free again.
     const next = await make({ name: "Next", pages: ["/pricing"] });
     expect((await start(next.id)).status).toBe(200);
     // Goals of its last visitors count for another day.
     expect((await call("owner", "POST", `/${id}/keep`)).json.error).toMatch(/a day after its end/);
     vi.setSystemTime(Date.now() + DAY);
-    expect((await call("owner", "POST", `/${id}/keep`)).json.test).toMatchObject({ status: "kept", ended_at: over.ends_at, end_reason: "time", kept_at: Date.now() });
+    expect((await call("owner", "POST", `/${id}/keep`)).json.test).toMatchObject({ status: "kept", ended_at: over.ends_at, kept_at: Date.now() });
+    expect(await why(id)).toBe("time");
     expect((await live()).find((t: any) => t.key === "pricing")).toEqual({ key: "pricing", kind: "flag", versions: [["original", 0], ["new", 10_000]], otherwise: "original", pages: ["/pricing"], not: [] });
-    expect((await call("owner", "POST", `/${id}/stop`)).json.test).toMatchObject({ status: "ended", end_reason: "time", ended_at: over.ends_at });
+    expect((await call("owner", "POST", `/${id}/stop`)).json.test).toMatchObject({ status: "ended", ended_at: over.ends_at });
+    expect(await why(id)).toBe("time");
     expect(await live()).toHaveLength(1);
   });
 

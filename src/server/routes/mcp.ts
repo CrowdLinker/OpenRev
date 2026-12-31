@@ -1,7 +1,8 @@
 import { Hono, type Context } from "hono";
 import { VERSION, type AppEnv, type ApiKeyAuth, type Runtime } from "../context";
+import { TestError } from "../../shared/test-rules";
 import { DatabaseBusyError } from "../db/types";
-import { ANSWERS, EXTRA_NAMES, PEOPLE, WRITE, type EXTRAS } from "../lib/assistants";
+import { ANSWERS, EXTRA_NAMES, PEOPLE, TESTS, WRITE, type EXTRAS } from "../lib/assistants";
 import { uuid } from "../lib/ids";
 import { withoutEmails, withoutLinks } from "../lib/plain";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
@@ -34,6 +35,8 @@ import { COST_TOOLS, onConflictOf } from "./costs";
 import { formList, pageSize } from "./forms";
 import { totalsFor } from "./heatmaps";
 import { buildStatsQuery, rangeInfo, testSizeAnswer } from "./helpers";
+import { TestChanged } from "../services/tests";
+import { TEST_READS, TEST_TOOLS, TEST_WRITES, testTool } from "./test-tools";
 import { resolveDimension } from "./v1";
 
 /** Each batch entry can run a full stats query, so keep batches small. */
@@ -90,7 +93,7 @@ const TOOLS = [
   {
     name: "get_test_size",
     description:
-      "Whether an A/B test, with any tool, would give an answer on this website and how many weeks it takes, from the last 28 full days. Two versions with half of the visitors each, 95% confidence, 80% chance to find the improvement. `answer` and `advice` say it in words, `smallest_improvement` is the smallest one (in percent) that shows within 8 weeks. Use it before you suggest a test. Without a goal it's about purchases, never renewals. When `cookieless` is true, someone who comes back counts as a new visitor each day: say so. It only does the sums: OpenRev doesn't run tests.",
+      "Whether an A/B test, with any tool, would give an answer on this website and how many weeks it takes, from the last 28 full days. Two versions with half of the visitors each, 95% confidence, 80% chance to find the improvement. `answer` and `advice` say it in words, `smallest_improvement` is the smallest one (in percent) that shows within 8 weeks. Use it before you suggest a test. Without a goal it's about purchases, never renewals. When `cookieless` is true, someone who comes back counts as a new visitor each day: say so. It only does the sums, and starts nothing.",
     inputSchema: {
       type: "object",
       properties: {
@@ -239,6 +242,7 @@ const TOOLS = [
     },
   },
   ...COST_TOOLS(websiteProp, rangeProps),
+  ...TEST_TOOLS(websiteProp),
   { name: "list_notes", description: "The notes on the website's chart, such as launches and price changes, with their ids. Without a range: the latest 100, newest first.", inputSchema: { type: "object", properties: { ...websiteProp, period: rangeProps.period, from: rangeProps.from, to: rangeProps.to } } },
   {
     name: "get_note_effect",
@@ -263,6 +267,7 @@ const READ_ONLY = new Set([
   "get_page_speed",
   "get_timing",
   "get_test_size",
+  ...TEST_READS,
   "get_site_health",
   ...["list_notes", "get_note_effect"],
   "get_heatmap",
@@ -287,11 +292,15 @@ const PAYMENT_FIELDS = [
   ...["source", "channel", "referrer_domain", "utm_campaign", "country", "device", "match_method", "match_reason"],
 ];
 
-/** Whether the caller may use a tool at all. API keys may use every tool, within their creator's role. */
-const mayUse = (key: ApiKeyAuth, tool: string) => READ_ONLY.has(tool) || !key.connection || key.connection.scopes.includes(WRITE);
+/**
+ * Whether the caller may use a tool at all. API keys may use every tool, within their creator's role, but not the ones
+ * that change tests: those need limits, and a key has none.
+ */
+const mayUse = (key: ApiKeyAuth, tool: string) => (TEST_WRITES.has(tool) ? !!key.connection?.scopes.includes(TESTS) : mayUseOther(key, tool));
+const mayUseOther = (key: ApiKeyAuth, tool: string) => READ_ONLY.has(tool) || !key.connection || key.connection.scopes.includes(WRITE);
 
 /** Tools that can replace or delete what's there. */
-const DESTRUCTIVE = new Set(["add_costs", "delete_costs"]);
+const DESTRUCTIVE = new Set(["add_costs", "delete_costs", "start_test", "stop_test"]);
 
 const toolsFor = (key: ApiKeyAuth) =>
   TOOLS.filter((tool) => mayUse(key, tool.name)).map((tool) => ({
@@ -337,7 +346,8 @@ function queryArgs(args: Args): Record<string, string | undefined> {
 }
 
 async function callTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, pace: ReturnType<typeof reportPace>): Promise<unknown> {
-  if (!mayUse(key, name)) throw new Error(TOOLS.some((tool) => tool.name === name) ? `This assistant can only read, so it can't use ${name}` : `Unknown tool ${name}`);
+  // The tools for tests say themselves what's missing.
+  if (!mayUse(key, name) && !TEST_WRITES.has(name)) throw new Error(TOOLS.some((tool) => tool.name === name) ? `This assistant can only read, so it can't use ${name}` : `Unknown tool ${name}`);
   if (name === "list_websites") {
     if (key.connection) {
       const all = (await callTool(rt, { ...key, connection: undefined }, name, args, pace)) as { id: string }[];
@@ -353,6 +363,9 @@ async function callTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
   if (!canSeeRevenue && (REVENUE_TOOLS.has(name) || (name === "list_visitors" && args.customers_only))) throw new Error(REVENUE_HIDDEN);
   // On a busy website, reports take turns. What changes something doesn't wait.
   const on = READ_ONLY.has(name) ? pace.runtime(site) : rt;
+  // It leaves the money out itself.
+  const tests = await testTool(on, key, name, args, site, roleAtLeast(role, "admin"), canSeeRevenue);
+  if (tests !== undefined) return tests;
   const result = (await formTool(on, key, name, args, site, role, canSeeRevenue)) ?? (await siteTool(on, key, name, args, site, role, canSeeRevenue));
   if (canSeeRevenue) return result;
   // Without revenue the reports skip payments, and what's left of the revenue fields is removed here (lib/revenue.ts).
@@ -576,7 +589,9 @@ async function handleRpc(rt: Runtime, key: ApiKeyAuth, req: RpcRequest, pace: Re
         const clean = has(key, PEOPLE) ? undefined : (_: string, v: unknown) => (typeof v === "string" ? withoutEmails(v) : v);
         return reply({ content: [{ type: "text", text: JSON.stringify(result, clean, 2) }] });
       } catch (err) {
-        return reply({ content: [{ type: "text", text: errorText(err) }], isError: true });
+        // For programs: which kind of problem it is, next to the sentence.
+        const code = err instanceof DatabaseBusyError ? "busy" : err instanceof TestError || err instanceof TestChanged ? err.code : undefined;
+        return reply({ content: [{ type: "text", text: errorText(err) }], isError: true, ...(code ? { structuredContent: { error: { code, message: errorText(err) } } } : {}) });
       }
     }
     default:

@@ -44,6 +44,10 @@ If a firewall turns OpenRev away, the test's page says so, and OpenRev goes by t
 
 The same look comes before the new version is shown to everyone, and goes on for the first weeks after that.
 
+### Tests by an assistant
+
+An [assistant](../guides/assistants.md#let-an-assistant-run-ab-tests) can make and start tests too, if you allow it when you connect it. You choose the pages, how many at a time, and for how long. The list says which tests an assistant started, and one button stops them all.
+
 ## The result
 
 A day after the end, OpenRev decides once:

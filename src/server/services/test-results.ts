@@ -3,6 +3,7 @@ import type { Runtime } from "../context";
 import { queriesLeft, UNFINISHED } from "../db/query-budget";
 import type { Database, SqlValue } from "../db/types";
 import { decide, isHarm, LATE, moneyDifference, problemOf, rates, shareDifference, verdictText, type Difference, type Numbers, type Side, type Verdict } from "../lib/test-result";
+import { isStopReason, STOP_REASONS } from "../lib/test-limits";
 import { getSite, type Site } from "./sites";
 import { tellOwners } from "./test-emails";
 import { lookAtSecondPage, pageDue, type SecondPageState } from "./test-page";
@@ -160,7 +161,8 @@ export async function testReport(db: Database, site: Site, test: Test, revenue: 
     ...((running || test.status === "kept") && stored.page_unseen ? { unwatched: secondPageOf(test.config)! } : {}),
   };
   const say = (answer: string, advice: string) => ({ ...report, answer, advice });
-  if (hidden) return { ...say(state === "running" ? "Still running" : "Its result is about sales", "Only members who can see revenue get the result of a test on purchases."), hidden: true };
+  // That it stopped itself for harm would say how sales went, so it looks like any other stop.
+  if (hidden) return { ...say(state === "running" ? "Still running" : "Its result is about sales", "Only members who can see revenue get the result of a test on purchases."), ...(state === "harm" ? { state: "stopped" as const } : {}), early: false, hidden: true };
   if (state === "running" || state === "waiting") {
     const words: [string, string] = running
       ? ["Still running", "There's a result a day after its end. Looking every day and stopping at the first good one often picks a winner by chance."]
@@ -178,7 +180,7 @@ export async function testReport(db: Database, site: Site, test: Test, revenue: 
   else if (revenue) report.converting = true;
   // No difference: next to "it has no result", it would look like one.
   if (state === "gone") return say("Stopped: the second page is gone", `The new version is the page ${secondPageOf(test.config)}, but ${stored.gone ?? "it can't be opened"}. So the test stopped by itself, and everyone gets the original again. It has no result. To go on, bring the page back and make a new test.`);
-  if (state === "stopped") return say("Stopped before its end", "So it has no result: with fewer visitors than planned, a difference is often chance. To find out, make a new test and let it run.");
+  if (state === "stopped") return say("Stopped before its end", `${isStopReason(test.end_reason) ? `${test.app?.name ?? "An assistant"} stopped it. ${STOP_REASONS[test.end_reason]}. ` : ""}So it has no result: with fewer visitors than planned, a difference is often chance. To find out, make a new test and let it run.`);
   report.difference = shareDifference(a, b);
   if (known) report.money_difference = moneyDifference(a, b);
   if (state === "harm") {

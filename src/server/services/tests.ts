@@ -13,6 +13,7 @@ import {
   TEST_LIMITS,
   TEST_WEEKS,
   TestError,
+  type TestProblem,
   versionsOf,
   type TestConfig,
   type TestKind,
@@ -20,6 +21,7 @@ import {
 } from "../../shared/test-rules";
 import type { Database, Statement } from "../db/types";
 import { randomId, randomToken } from "../lib/ids";
+import { MAX_PROGRAM_DRAFTS, outsideLimits, type StopReason, type TestLimits } from "../lib/test-limits";
 import { sanitizeGoalName } from "../lib/validate";
 import { changeSettings, type Site, type StoredTest } from "./sites";
 import { TEST_GRACE } from "./test-recording";
@@ -56,11 +58,30 @@ export interface Test {
   late: number;
   /** What was decided (services/test-results.ts). It can tell of sales, so it's only shown through a report. */
   result: string | null;
+  /** The assistant that made or started it, or null: a person did. */
+  app: TestApp | null;
   created_at: number;
   updated_at: number;
 }
 
-type Row = Omit<Test, "config"> & { config: string };
+/** An assistant, and the person who connected it. It stays the same when they connect it again. */
+export interface TestApp {
+  client: string;
+  user: string;
+  name: string;
+  /** It said that it looked at the changes on a phone and a computer. Nobody else did. */
+  looked?: true;
+}
+
+/** An assistant that changes something, with its connection and what that allows on this website. */
+export interface Program extends TestApp {
+  connection: string;
+  limits: TestLimits;
+}
+const appOf = ({ client, user, name }: Program, looked = false): string => JSON.stringify({ client, user, name, ...(looked ? { looked } : {}) } satisfies TestApp);
+export const isOf = (test: Test, by: Pick<TestApp, "client" | "user">) => test.app?.client === by.client && test.app.user === by.user;
+
+type Row = Omit<Test, "config" | "app"> & { config: string; app: string | null };
 
 const time = (v: unknown) => (v == null ? null : Number(v));
 
@@ -83,6 +104,7 @@ function parseTest(row: Row, now: number): Test {
     wrong: Number(row.wrong),
     late: Number(row.late),
     result: row.result,
+    app: row.app ? (JSON.parse(row.app) as TestApp) : null,
     created_at: Number(row.created_at),
     updated_at: Number(row.updated_at),
   };
@@ -107,6 +129,7 @@ export async function getTest(db: Database, siteId: string, idOrKey: string, now
 
 /** Someone else changed it since it was read. */
 export class TestChanged extends Error {
+  readonly code = "changed";
   constructor(message = "It was changed meanwhile. Reload to see how it is now") {
     super(message);
   }
@@ -116,6 +139,8 @@ export class TestChanged extends Error {
 export interface TestAccess {
   revenue: boolean;
   userId?: string | null;
+  /** Set when an assistant does it. */
+  by?: Program;
 }
 const BUYERS_ONLY = "Only members who can see revenue can test on purchases. Pick a goal instead";
 
@@ -127,12 +152,23 @@ export async function createTest(db: Database, siteId: string, input: Record<str
   const key = input.key === undefined ? keyFrom(name) || `${kind}-${randomId(6).toLowerCase()}` : cleanTestKey(input.key);
   const config = cleanTest(kind, input, DEFAULT_TEST, sanitizeGoalName);
   if (kind === "test" && config.goal === null && !access.revenue) throw new TestError(BUYERS_ONLY);
+  if (access.by) {
+    if (kind !== "test") throw new TestError("An assistant can't make flags", "not_allowed");
+    if (!access.by.limits.create) throw new TestError("It may start tests, but not make them", "not_allowed");
+    const outside = outsideLimits(config, access.by.limits);
+    if (outside) throw outside;
+    // It asks again when an answer got lost.
+    const same = await getTest(db, siteId, key, now);
+    if (same && same.key === key && isOf(same, access.by) && same.name === name && JSON.stringify({ ...same.config, checked: null }) === JSON.stringify({ ...config, checked: null })) return same;
+    const drafts = (await listTests(db, siteId, now)).filter((t) => t.status === "draft" && isOf(t, access.by!)).length;
+    if (drafts >= MAX_PROGRAM_DRAFTS) throw new TestError(`It has ${drafts} drafts here already. Start one of them, or ask someone to delete some`);
+  }
   const id = randomId(12);
   const { changes } = await db.run(
-    `INSERT INTO tests (id, site_id, key, name, kind, status, config, preview, created_by, created_at, updated_at)
-     SELECT ?, ?, ?, ?, ?, 'draft', ?, ?, ?, CAST(? AS BIGINT), CAST(? AS BIGINT) WHERE (SELECT COUNT(*) FROM tests WHERE site_id = ?) < ${TEST_LIMITS.tests}
+    `INSERT INTO tests (id, site_id, key, name, kind, status, config, preview, app, created_by, created_at, updated_at)
+     SELECT ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, CAST(? AS BIGINT), CAST(? AS BIGINT) WHERE (SELECT COUNT(*) FROM tests WHERE site_id = ?) < ${TEST_LIMITS.tests}
      ON CONFLICT (site_id, key) DO NOTHING`,
-    [id, siteId, key, name, kind, JSON.stringify(config), randomToken(16), access.userId ?? null, now, now, siteId],
+    [id, siteId, key, name, kind, JSON.stringify(config), randomToken(16), access.by ? appOf(access.by) : null, access.userId ?? null, now, now, siteId],
   );
   const made = changes ? await getTest(db, siteId, id, now) : null;
   if (made) return made;
@@ -140,16 +176,19 @@ export async function createTest(db: Database, siteId: string, input: Record<str
   throw new TestError(`A website can have at most ${TEST_LIMITS.tests} tests and flags. Delete drafts you no longer need`);
 }
 
-/** Writes a change over the version that was read. */
-export async function changeTest(db: Database, siteId: string, before: Test, set: Record<string, string | number | null>, now: number): Promise<Test> {
+/** Writes a change over the version that was read. An assistant's change only counts while it still has its permission. */
+export async function changeTest(db: Database, siteId: string, before: Test, set: Record<string, string | number | null>, now: number, by?: Program): Promise<Test> {
   // Two changes in the same millisecond still differ.
   const columns = Object.entries({ ...set, updated_at: Math.max(now, before.updated_at + 1) });
-  const { changes } = await db.run(`UPDATE tests SET ${columns.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ? AND site_id = ? AND updated_at = ?`, [
-    ...columns.map(([, value]) => value),
-    before.id,
-    siteId,
-    before.updated_at,
-  ]);
+  const permission = "assistant_id = ? AND site_id = ? AND tests IS NOT NULL";
+  const allowed = by ? [by.connection, siteId] : [];
+  const update: Statement = {
+    sql: `UPDATE tests SET ${columns.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ? AND site_id = ? AND updated_at = ?${by ? ` AND EXISTS (SELECT 1 FROM assistant_sites WHERE ${permission})` : ""}`,
+    params: [...columns.map(([, value]) => value), before.id, siteId, before.updated_at, ...allowed],
+  };
+  // The first one changes nothing: it takes the permission's row. So whoever takes the permission away comes before this,
+  // and it stops here, or after it, and finds the test running.
+  const { changes } = (await db.batch([...(by ? [{ sql: `UPDATE assistant_sites SET tests = tests WHERE ${permission}`, params: allowed }] : []), update])).at(-1)!;
   const after = changes ? await getTest(db, siteId, before.id, now) : null;
   if (!after) throw new TestChanged();
   return after;
@@ -195,19 +234,28 @@ export async function markChecked(db: Database, siteId: string, id: string, chan
 const isOn = (test: Test) => test.status === "live" || test.status === "kept";
 
 /** Why a test can't start, or null. */
-function notReady(test: Test, others: Test[], retentionDays: number | undefined): string | null {
-  if (others.filter(isOn).length >= TEST_LIMITS.live) return `At most ${TEST_LIMITS.live} tests and flags can be on at the same time. Stop one first`;
+function notReady(test: Test, others: Test[], retentionDays: number | undefined, by?: Program): TestError | null {
+  const no = (why: string, code?: TestProblem) => new TestError(why, code);
+  if (by) {
+    if (test.kind !== "test") return no("An assistant can't turn on flags", "not_allowed");
+    if (!by.limits.start) return no("It may make tests, but not start them. Someone has to start this one in OpenRev", "not_allowed");
+    const outside = outsideLimits(test.config, by.limits);
+    if (outside) return outside;
+    const running = others.filter((t) => t.kind === "test" && t.status === "live" && isOf(t, by)).length;
+    if (running >= by.limits.live) return no(`It may run at most ${by.limits.live} ${by.limits.live === 1 ? "test" : "tests"} at the same time. Wait for one to end`, "too_many_live");
+  }
+  if (others.filter(isOn).length >= TEST_LIMITS.live) return no(`At most ${TEST_LIMITS.live} tests and flags can be on at the same time. Stop one first`, "too_many_live");
   if (test.kind === "flag") return null;
-  if (test.config.changes && test.config.checked === null) return "Look at the new version on your page first, on a phone and a computer";
+  if (test.config.changes && test.config.checked === null) return no("Look at the new version on your page first, on a phone and a computer", "not_checked");
   const longest = retentionDays && retentionDays > 0 ? Math.floor(retentionDays / 7) : TEST_WEEKS.max;
   if (test.config.weeks > longest) {
     const why = `This server deletes visits after ${retentionDays} days (RETENTION_DAYS)`;
-    return longest < TEST_WEEKS.min ? `${why}, and a test needs at least ${TEST_WEEKS.min} weeks` : `${why}, so a test can run for at most ${longest} weeks`;
+    return no(longest < TEST_WEEKS.min ? `${why}, and a test needs at least ${TEST_WEEKS.min} weeks` : `${why}, so a test can run for at most ${longest} weeks`);
   }
   for (const other of others) {
     if (other.kind !== "test" || other.status !== "live") continue;
     const page = sharedPage(test.config, other.config);
-    if (page) return `"${other.name}" already runs on ${page === "*" ? "the same pages" : page}. Two tests on a page would disturb each other: wait for it to end, or pick other pages`;
+    if (page) return no(`"${other.name}" already runs on ${page === "*" ? "the same pages" : page}. Two tests on a page would disturb each other: wait for it to end, or pick other pages`, "page_taken");
   }
   return null;
 }
@@ -226,21 +274,26 @@ async function lookFirst(test: Test, { lookAt }: LookAt): Promise<{ result?: str
 }
 
 /** Starts a draft, or turns a flag on. */
-export async function startTest(db: Database, siteId: string, id: string, opts: TestAccess & LookAt & { retentionDays?: number }, now = Date.now()): Promise<Test | null> {
-  const before = await getTest(db, siteId, id, now);
+export async function startTest(db: Database, siteId: string, id: string, opts: TestAccess & LookAt & { retentionDays?: number; /** The version of the draft it means. Another one doesn't start. */ updatedAt?: number; /** The assistant looked at the changes itself. */ looked?: boolean }, now = Date.now()): Promise<Test | null> {
+  let before = await getTest(db, siteId, id, now);
   if (!before) return null;
-  if (before.status !== "draft") throw new TestError(before.status === "live" ? "It's on already" : "A test runs once. Make a new one with another key, so that visitors are split again");
+  if (before.status !== "draft") throw new TestError(before.status === "live" ? "It's on already" : "A test runs once. Make a new one with another key, so that visitors are split again", "over");
+  if (opts.updatedAt !== undefined && opts.updatedAt !== before.updated_at) throw new TestChanged();
+  const { config } = before;
+  const looked = !!opts.by && !!opts.looked && !!before.config.changes && before.config.checked === null;
+  if (looked) before = { ...before, config: { ...before.config, checked: now } };
+  const test = before;
   if (before.kind === "test" && before.config.goal === null && !opts.revenue) throw new TestError(BUYERS_ONLY);
-  const others = async () => (await listTests(db, siteId, now)).filter((t) => t.id !== before.id);
-  const problem = notReady(before, await others(), opts.retentionDays);
-  if (problem) throw new TestError(problem);
-  const looked = await lookFirst(before, opts);
-  const started = await changeTest(db, siteId, before, { ...looked, status: "live", started_at: now, ends_at: before.kind === "test" ? now + before.config.weeks * WEEK : null, ended_at: null, end_reason: null }, now);
+  const others = async () => (await listTests(db, siteId, now)).filter((t) => t.id !== test.id);
+  const problem = notReady(before, await others(), opts.retentionDays, opts.by);
+  if (problem) throw problem;
+  const seen = await lookFirst(before, opts);
+  const started = await changeTest(db, siteId, before, { ...seen, status: "live", started_at: now, ends_at: before.kind === "test" ? now + before.config.weeks * WEEK : null, ended_at: null, end_reason: null, app: opts.by ? appOf(opts.by, looked) : null, ...(looked ? { config: JSON.stringify(before.config) } : {}) }, now, opts.by);
   // Another one may have started at this very moment. No visitor has seen this one yet.
-  const late = notReady(before, await others(), opts.retentionDays);
+  const late = notReady(before, await others(), opts.retentionDays, opts.by);
   if (late) {
-    await changeTest(db, siteId, started, { status: "draft", started_at: before.started_at, ends_at: null }, now);
-    throw new TestError(late);
+    await changeTest(db, siteId, started, { status: "draft", started_at: before.started_at, ends_at: null, app: before.app ? JSON.stringify(before.app) : null, config: JSON.stringify(config) }, now);
+    throw late;
   }
   await publishTests(db, siteId, now);
   return started;
@@ -255,6 +308,37 @@ export async function stopTest(db: Database, siteId: string, id: string, now = D
   const after = await changeTest(db, siteId, before, set, now);
   await publishTests(db, siteId, now);
   return after;
+}
+
+/**
+ * An assistant ends a test it started, and says why. It never gets a result: to know which version is better, the test has
+ * to run until its planned end.
+ */
+export async function stopOwnTest(db: Database, siteId: string, id: string, by: Program, why: StopReason, now = Date.now()): Promise<Test | null> {
+  const test = await getTest(db, siteId, id, now);
+  if (!test) return null;
+  if (!isOf(test, by)) throw new TestError("It may only stop tests it started itself", "not_yours");
+  if (!by.limits.start) throw new TestError("It may make tests, but not start or stop them", "not_allowed");
+  if (test.status !== "live") throw new TestError("It isn't running", "over");
+  return stopTest(db, siteId, test.id, now, why);
+}
+
+/** Stops every running test that an assistant started, or only those of one. */
+export async function stopProgramTests(db: Database, siteId: string, only?: Pick<TestApp, "client" | "user">, now = Date.now()): Promise<number> {
+  const running = (await listTests(db, siteId, now)).filter((t) => t.status === "live" && t.app && (!only || isOf(t, only)));
+  for (const { id } of running) {
+    // One that ends or is changed at this very moment is looked at again.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await stopTest(db, siteId, id, now);
+        break;
+      } catch (err) {
+        if (err instanceof TestError) break;
+        if (!(err instanceof TestChanged) || attempt === 5) throw err;
+      }
+    }
+  }
+  return running.length;
 }
 
 /** Shows the new version to everyone, once the test is over and until the owner has built it in. */

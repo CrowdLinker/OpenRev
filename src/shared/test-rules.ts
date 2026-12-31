@@ -34,8 +34,18 @@ export const TEST_LIMITS = {
   changes: 10_000,
 };
 
+/** Which kind of problem it is, for programs. `invalid`: something in the test itself. */
+export type TestProblem = "invalid" | "not_allowed" | "page_not_allowed" | "page_taken" | "too_many_live" | "not_checked" | "not_yours" | "over" | "changed";
+
 /** What someone can do about it: shown as it is. */
-export class TestError extends Error {}
+export class TestError extends Error {
+  constructor(
+    message: string,
+    readonly code: TestProblem = "invalid",
+  ) {
+    super(message);
+  }
+}
 
 export interface TestConfig {
   /** What's different in the new version, and why it should be better. */
