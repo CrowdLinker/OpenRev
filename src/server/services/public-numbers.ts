@@ -6,7 +6,7 @@ import { convertMinor, getRates } from "../lib/currency";
 import { DEFAULT_SETTINGS, MIN_CUSTOMERS, MIN_LINKED, scaleOf, type Look, type LookProblem, type NumberSettings } from "../lib/public-numbers";
 import { getProvider } from "../providers";
 import { KeyError } from "../providers/one-key";
-import type { ListedSale } from "../providers/types";
+import type { ListedSale, PaymentProvider, ProviderConfig } from "../providers/types";
 import { decryptConfig, UNREADABLE_CONFIG_ERROR, type IntegrationRow } from "./integrations";
 import { SET_BY_HAND } from "./match";
 import { providerMode } from "./seller-report-check";
@@ -102,16 +102,13 @@ export function repeatedNumbers(rows: Pick<NumbersRow, "site_id" | "look">[]): S
   return repeated;
 }
 
-/** The sales of the last 60 days at every provider that can list them. */
-async function readSales(rt: Runtime, connections: IntegrationRow[], since: number) {
-  const read = new Set<string>();
+/**
+ * The connections whose sales can be read, and the names of the others. Asks no provider, and throws when it's clear
+ * already that there will be no numbers.
+ */
+async function readable(rt: Runtime, connections: IntegrationRow[]) {
+  const ask: { provider: string; name: string; config: ProviderConfig; sales: NonNullable<PaymentProvider["recentSales"]> }[] = [];
   const leftOut: Look["leftOut"] = [];
-  const marks: string[] = [];
-  let chosen = false;
-  // By id: one account can be connected twice, and a sale made meanwhile moves the pages on.
-  const sales = new Map<string, ListedSale & { provider: string }>();
-  const until = Date.now() + LOOK_TIME;
-  let pages = rt.freePlan ? PAGES_FREE : PAGES;
   for (const row of connections) {
     const provider = getProvider(row.provider);
     const name = provider?.name ?? row.provider;
@@ -132,16 +129,42 @@ async function readSales(rt: Runtime, connections: IntegrationRow[], since: numb
     if (config.productIds?.trim() && !provider.recentSales.byProduct) {
       throw new LookError("products", `${name} counts only some products here, and OpenRev can't read public numbers for those yet.`);
     }
-    if (config.productIds?.trim()) chosen = true;
+    ask.push({ provider: row.provider, name, config, sales: provider.recentSales });
+  }
+  if (!ask.length) throw new LookError("no_provider", "No connected provider can be read. It needs Stripe, Polar or Paddle with an API key, and not in test mode.");
+  return { ask, leftOut };
+}
+
+/** Whether a look has to ask a provider. If not, it only says why there are no numbers, so it can run at once. */
+export async function asksProvider(rt: Runtime, siteId: string): Promise<boolean> {
+  try {
+    await readable(rt, await connectionsOf(rt, siteId));
+    return true;
+  } catch (err) {
+    if (err instanceof LookError) return false;
+    throw err;
+  }
+}
+
+/** The sales of the last 60 days at every provider that can list them. */
+async function readSales(rt: Runtime, connections: IntegrationRow[], since: number) {
+  const { ask, leftOut } = await readable(rt, connections);
+  const read = new Set<string>();
+  const marks: string[] = [];
+  // By id: one account can be connected twice, and a sale made meanwhile moves the pages on.
+  const sales = new Map<string, ListedSale & { provider: string }>();
+  const until = Date.now() + LOOK_TIME;
+  let pages = rt.freePlan ? PAGES_FREE : PAGES;
+  for (const { provider, name, config, sales: list } of ask) {
     const ids: string[] = [];
     let cursor: string | null = null;
     do {
       if (!pages-- || Date.now() > until) throw new LookError("too_many", "There are more sales than OpenRev reads in one go, so today's numbers couldn't be read.");
-      const page = await provider.recentSales.read(config, since, cursor);
+      const page = await list.read(config, since, cursor);
       for (const s of page.sales) {
         if (s.test || s.at < since) continue;
-        const id = `${row.provider} ${s.ids[0]}`;
-        sales.set(id, { ...s, provider: row.provider });
+        const id = `${provider} ${s.ids[0]}`;
+        sales.set(id, { ...s, provider });
         ids.push(id);
       }
       cursor = page.nextCursor;
@@ -149,8 +172,7 @@ async function readSales(rt: Runtime, connections: IntegrationRow[], since: numb
     read.add(name);
     marks.push(...(await marksOf(ids)));
   }
-  if (!read.size) throw new LookError("no_provider", "No connected provider can be read. It needs Stripe, Polar or Paddle with an API key, and not in test mode.");
-  return { read: [...read], leftOut, marks, chosen, sales: [...sales.values()] };
+  return { read: [...read], leftOut, marks, chosen: ask.some((a) => !!a.config.productIds?.trim()), sales: [...sales.values()] };
 }
 
 /** The channel of each stored payment since a time, by every id its provider may list it under. Not what a person set by hand. */
