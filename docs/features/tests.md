@@ -55,7 +55,7 @@ Members who can't see revenue see only the visitors of a test on purchases.
 
 ### Show the new version to everyone
 
-After a test, **Show the new version to everyone** does that until you've built it into your website. After 14 days the page reminds you. [Google asks websites](https://developers.google.com/search/docs/crawling-indexing/website-testing) to remove what belongs to a test soon after it's over, and may act on one that runs for much longer than it needs to. Your page also loads faster without it. OpenRev doesn't turn it off by itself.
+When the new version won, or there's no winner, **Show the new version to everyone** does that until you've built it into your website. After 14 days the page reminds you. [Google asks websites](https://developers.google.com/search/docs/crawling-indexing/website-testing) to remove what belongs to a test soon after it's over, and may act on one that runs for much longer than it needs to. Your page also loads faster without it. OpenRev doesn't turn it off by itself.
 
 ### When you can't trust it
 

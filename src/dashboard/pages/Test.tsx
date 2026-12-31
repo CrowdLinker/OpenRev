@@ -34,6 +34,8 @@ export function TestPage({ id }: { id: string }) {
   const { kind, status, config } = test;
   const flag = kind === "flag";
   const tz = site.timezone;
+  // Not when it did worse, or when nobody knows: whoever wants to go on makes a new test.
+  const canKeep = !flag && status === "ended" && !!report && report.state !== "harm" && report.verdict !== "original" && report.verdict !== "untrusted";
 
   const act = async (what: Ask) => {
     setBusy(true);
@@ -92,8 +94,7 @@ export function TestPage({ id }: { id: string }) {
               </Button>
             )}
             {(status === "live" || status === "kept") && <Button onClick={() => ask("stop")}>{words.stop.button}</Button>}
-            {/* After a stop for harm, whoever wants to go on makes a new test. */}
-            {!flag && status === "ended" && report?.state !== "harm" && (
+            {canKeep && (
               <Button variant={report?.verdict === "new" ? "primary" : "secondary"} onClick={() => ask("keep")}>
                 Show the new version to everyone
               </Button>
@@ -153,7 +154,7 @@ function Result({ report, test, tz }: { report: TestReport; test: TestItem; tz: 
   const total = going ? Math.round((test.ends_at! - test.started_at!) / DAY) : 1;
   const problems: string[] = [
     // Once it's decided, the answer says so.
-    ...(report.problem === "split" && report.verdict === null ? ["One version was counted for far more visitors than the other. Chance doesn't explain that, so the result can't be trusted. Often one version is slower, fails for some visitors, or isn't reported everywhere."] : []),
+    ...(report.problem === "split" && report.verdict === null ? ["One version was counted for far more visitors than the other. Chance doesn't explain that, so the result can't be trusted. Often one version is slower, fails for some visitors, sends them back or isn't reported everywhere."] : []),
     ...(report.problem === "wrong" && report.verdict === null ? ["Some pages said they showed another version than the visitor should have had. Check how your website picks the version."] : []),
     ...(report.late_many ? [`In ${num(report.late, false)} visits the versions came too late, so they saw the original and don't count. That's more than one in ten: the result says less about people with a slow connection.`] : []),
     ...(report.converting ? ["Older payments are still being converted to your new currency, so there are no amounts yet."] : []),
@@ -218,7 +219,7 @@ function Result({ report, test, tz }: { report: TestReport; test: TestItem; tz: 
           {num(report.conversions, false)} of them {goal === null ? "bought" : `reached “${goal}”`} so far, in both versions together. How many in each version shows at the end.
         </p>
       )}
-      {report.difference !== undefined && <Differences report={report} />}
+      {report.difference !== undefined && report.verdict !== "untrusted" && <Differences report={report} />}
     </>
   );
 }
