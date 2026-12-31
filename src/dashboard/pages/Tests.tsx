@@ -5,7 +5,7 @@ import { Tick } from "../components/TestPermission";
 import { Badge, Button, Card, Empty, ErrorBox, Loading, Modal } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { useSite } from "../lib/context";
-import { day, pagesText, share, type TestItem } from "../lib/tests";
+import { day, pagesText, whoHas, type TestItem } from "../lib/tests";
 import type { TestStatus } from "../../shared/test-rules";
 
 type Listed = TestItem & { outcome: string | null };
@@ -70,7 +70,7 @@ export function TestsPage() {
 
 function Row({ test, tz }: { test: Listed; tz: string }) {
   const { config, kind, status } = test;
-  const what = kind === "flag" ? `${share(config.share)} of visitors` : `${pagesText(config)} · ${config.goal ? `Goal: ${config.goal}` : "Purchases"}`;
+  const what = kind === "flag" ? whoHas(config) : `${pagesText(config)} · ${config.goal ? `Goal: ${config.goal}` : "Purchases"}`;
   const when = kind === "flag" ? null : status === "live" ? `Until ${day(test.ends_at!, tz)}` : status === "draft" ? `${config.weeks} weeks` : `Ended ${day(test.ended_at!, tz)}`;
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-4">

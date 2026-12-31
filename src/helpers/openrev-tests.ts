@@ -14,6 +14,11 @@ export interface Options {
   website: string;
   setCookie?: boolean;
   timeout?: number;
+  apiKey?: string;
+}
+
+export interface Who {
+  user?: string | number | null;
 }
 
 export interface RequestLike {
@@ -41,41 +46,58 @@ const TRACKER_MS = 1000;
 const cookieIn = (cookies: string, name: string) => new RegExp("(?:^|;\\s*)" + name + "=([^;]*)").exec(cookies)?.[1] ?? null;
 const idIn = (cookies: string) => [VISITOR, "datafast_visitor_id"].map((name) => cookieIn(cookies, name)).find(isUnit) ?? null;
 
-export function openrevTests({ url, website, setCookie = false, timeout = 1000 }: Options) {
-  const address = `${url.replace(/\/+$/, "")}/api/tests/${encodeURIComponent(website)}`;
-  let last: LiveTests | null = null;
-  let next = 0;
+export function openrevTests({ url, website, setCookie = false, timeout = 1000, apiKey }: Options) {
+  const base = url.replace(/\/+$/, "");
+  const id = encodeURIComponent(website);
 
-  async function ask(query = ""): Promise<LiveTests | null> {
+  async function ask<T>(address: string, headers?: Record<string, string>): Promise<T | null> {
     try {
       // Next.js would keep the answer by itself, in some versions for good.
-      const init = { signal: AbortSignal.timeout(timeout), next: { revalidate: 0 } } as RequestInit;
-      const res = await fetch(address + query, init);
-      const answer = res.ok ? ((await res.json()) as LiveTests) : null;
-      return answer && Array.isArray(answer.tests) ? answer : null;
+      const init = { headers, signal: AbortSignal.timeout(timeout), next: { revalidate: 0 } } as RequestInit;
+      const res = await fetch(base + address, init);
+      if (headers && !res.ok) console.warn(`openrev-tests: OpenRev answered ${res.status} for the lists of people. Check the API key`);
+      return res.ok ? ((await res.json()) as T) : null;
     } catch {
       return null;
     }
   }
+  const asList = (answer: LiveTests | null) => (answer && Array.isArray(answer.tests) ? answer : null);
 
-  /** Requests don't wait for each other's answer: some platforms (Cloudflare Workers) don't allow that. */
+  /**
+   * Keeps an answer for a while, and goes on with it when no new one comes. Requests don't wait for each other's answer:
+   * some platforms (Cloudflare Workers) don't allow that.
+   */
+  function kept<T>(get: () => Promise<T | null>): () => Promise<T | null> {
+    let last: T | null = null;
+    let next = 0;
+    return async () => {
+      if (Date.now() >= next) {
+        // Whoever comes in the meantime gets the last answer.
+        if (last) next = Date.now() + RETRY_MS;
+        const answer = await get();
+        next = Date.now() + (answer ? KEEP_MS : RETRY_MS);
+        last = answer ?? last;
+      }
+      return last;
+    };
+  }
+  const list = kept(async () => asList(await ask(`/api/tests/${id}`)));
+  /** Who has a flag whatever its share. Only a server may know them, so the public list doesn't have them. */
+  const people = kept(async () => (await ask<{ data?: Record<string, string[]> }>(`/api/v1/tests/people?websiteId=${id}`, { Authorization: `Bearer ${apiKey}` }))?.data ?? null);
+
   async function live(preview: ReturnType<typeof readPreview>): Promise<LiveTests | null> {
-    if (Date.now() >= next) {
-      // Whoever comes in the meantime gets the last answer.
-      if (last) next = Date.now() + RETRY_MS;
-      const answer = await ask();
-      next = Date.now() + (answer ? KEEP_MS : RETRY_MS);
-      last = answer ?? last;
-    }
+    const last = await list();
     // A draft isn't in the list. Its link has a secret that shows it.
     const draft = preview?.secret && !last?.tests.some(({ key }) => key === preview.key);
-    return (draft && (await ask(`?preview=${encodeURIComponent(preview.secret!)}`))) || last;
+    return (draft && asList(await ask(`/api/tests/${id}?preview=${encodeURIComponent(preview.secret!)}`))) || last;
   }
 
-  function versions(list: LiveTests | null, unit: string | null, paths: () => string[], preview: ReturnType<typeof readPreview>, cookie: string | null = null): Versions {
+  function versions(list: LiveTests | null, unit: string | null, paths: () => string[], preview: ReturnType<typeof readPreview>, cookie: string | null = null, has: (key: string) => boolean = () => false): Versions {
     const pick = (key: string): Pick | null => {
       const test = list?.tests.find((t) => t.key === key);
-      return test && isOnPage(test, ...paths()) ? pickVersion(test, unit, Date.now(), preview) : null;
+      if (!test || !isOnPage(test, ...paths())) return null;
+      const looks = preview?.key === key;
+      return test.kind === "flag" && !looks && has(key) ? { version: "on", counted: false } : pickVersion(test, unit, Date.now(), preview);
     };
     return {
       on: (key) => ["new", "on"].includes(pick(key)?.version ?? ""),
@@ -89,7 +111,7 @@ export function openrevTests({ url, website, setCookie = false, timeout = 1000 }
 
   return {
     /** The versions for whoever sent this request. */
-    async forRequest(request: Request | RequestLike): Promise<Versions> {
+    async forRequest(request: Request | RequestLike, { user }: Who = {}): Promise<Versions> {
       const { headers } = request;
       const header = (name: string) => {
         const value = typeof headers.get === "function" ? (headers as Headers).get(name) : (headers as Record<string, string | string[] | undefined>)[name];
@@ -105,7 +127,8 @@ export function openrevTests({ url, website, setCookie = false, timeout = 1000 }
         return typeof value === "string" ? value : null;
       };
       const preview = readPreview(param(PREVIEW_PARAM));
-      const list = await live(preview);
+      const known = user === null || user === undefined || user === "" ? null : String(user);
+      const [list, listed] = await Promise.all([live(preview), known !== null && apiKey ? people() : null]);
       // Without cookies a version holds for a visit, and only the browser knows that.
       let unit = !list || list.visits ? null : idIn(header("cookie"));
       let cookie: string | null = null;
@@ -123,7 +146,7 @@ export function openrevTests({ url, website, setCookie = false, timeout = 1000 }
         }
       }
       const path = pathOf(at.pathname);
-      return versions(list, unit, () => [path], preview, cookie);
+      return versions(list, unit, () => [path], preview, cookie, (key) => !!listed && Object.hasOwn(listed, key) && listed[key].includes(known!));
     },
 
     /** The versions for whoever has this page open, in the browser. */

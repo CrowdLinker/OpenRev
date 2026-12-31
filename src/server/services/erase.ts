@@ -10,7 +10,7 @@ import type { NormalizedPayment } from "./payments";
 import { deleteVisitorRecordings } from "./replay";
 import { eraseStatements } from "./rollups";
 import type { Site } from "./sites";
-import { eraseFromTests } from "./tests";
+import { eraseFromFlags, eraseFromTests, flagsNaming } from "./tests";
 
 /**
  * Erasing a person. Their visits, events, identity, recordings, answers to forms and which errors they had are deleted. Their payments stay, as amounts without
@@ -53,6 +53,8 @@ export interface EraseCounts {
   answers: number;
   /** Written answers of others with one of their emails in it. The text is deleted. */
   mentions: number;
+  /** Feature flags with them on the list of who always has it. */
+  flags: number;
   payments: number;
   emails: string[];
   userIds: string[];
@@ -90,6 +92,7 @@ interface Person {
   customers: Customer[];
   payments: Payment[];
   mentions: Mention[];
+  flags: number;
   others: EraseCounts["others"];
   many: boolean;
   morePayments: boolean;
@@ -212,7 +215,8 @@ async function findPerson(db: Database, siteId: string, who: Who, { related = tr
 
   // Their own answers go as a whole.
   const mentions = (await answersNaming(db, siteId, emails)).filter((m) => !visitors.has(m.visitor_id));
-  const known = mentions.length + payments.size + customers.size + others.visitors.length + [...visitors.values()].filter(Boolean).length > 0;
+  const flags = await flagsNaming(db, siteId, [...emails, ...userIds]);
+  const known = flags + mentions.length + payments.size + customers.size + others.visitors.length + [...visitors.values()].filter(Boolean).length > 0;
   if (!known && !(await hasVisits(db, siteId, [...visitors.keys()]))) return null;
   const all = [...payments.values()];
   return {
@@ -223,6 +227,7 @@ async function findPerson(db: Database, siteId: string, who: Who, { related = tr
     customers: [...customers.values()],
     payments: all.slice(0, PER_CALL),
     mentions,
+    flags,
     others: { visitors: others.visitors.slice(0, MANY), emails: [...others.emails].slice(0, MANY), userIds: [...others.userIds].slice(0, MANY) },
     many: Math.max(visitors.size, customers.size) > MANY || new Set(all.map((p) => p.name?.trim().toLowerCase()).filter(Boolean)).size > MANY_NAMES,
     morePayments: all.length > PER_CALL,
@@ -272,6 +277,7 @@ async function count(db: Database, siteId: string, person: Person): Promise<Eras
     visitors: person.visitors.size,
     ...sum,
     mentions: person.mentions.length,
+    flags: person.flags,
     payments: person.payments.length,
     emails: person.emails,
     userIds: person.userIds,
@@ -326,6 +332,8 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
   await addToList(db, site.id, hashes, chosen);
   // The one that's stored: erasing the same person twice at once would otherwise make two customers of them.
   const token = (await tokenOf(db, site.id, hashes)) ?? chosen;
+
+  if (person.flags) await eraseFromFlags(db, site.id, [...emails, ...person.userIds]);
 
   // What other people wrote with one of their emails in it.
   for (const part of chunks(person.mentions, 25)) await db.batch(part.flatMap((m) => unsay(site.id, m)));

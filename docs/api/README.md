@@ -345,7 +345,7 @@ Erases a person: visitors, visits, events, goals, app installs, identity, record
 
 Send one of `visitor_id`, `email` or `user_id`. Other visitors with the same email or user id are erased too; `"related": false` with a `visitor_id` erases only that one. With `"preview": true` nothing is deleted.
 
-The answer has `erased` (`false` for a preview) and what was found: `visitors`, `visits`, `events`, `recordings`, and `answers`, `mentions`, `payments`, `emails` and `user_ids` if the key can see revenue. `mentions` are written answers of other people that have one of the emails in them: their text is deleted too. `404` means there's nothing about this person. Without access to revenue it's zeros instead, because a `404` would tell who paid.
+The answer has `erased` (`false` for a preview) and what was found: `visitors`, `visits`, `events`, `recordings`, `flags` (feature flags with the person on their list), and `answers`, `mentions`, `payments`, `emails` and `user_ids` if the key can see revenue. `mentions` are written answers of other people that have one of the emails in them: their text is deleted too. `404` means there's nothing about this person. Without access to revenue it's zeros instead, because a `404` would tell who paid.
 
 `others` lists what was found with the person but names someone else: `visitors`, `emails` and `user_ids`. It isn't erased, because people share browsers and anyone can call `identify`. **Check it in the preview.** What's the same person goes into `also`, with up to 10 of each: `"also": { "visitor_ids": [], "emails": ["jane@work.example"], "user_ids": [] }`.
 
@@ -529,6 +529,16 @@ Goals with visitors, completions, conversion rate and revenue from visitors who 
 The properties sent with a goal, such as the plan of each `trial_started`. `data` lists each property as `key` with its
 `values`: `value`, `completions` and `visitors`, up to 100 values with the most visitors first. It reads the latest
 20,000 completions in the range. A goal without properties, or without completions, gives an empty list.
+
+## Who has a flag
+
+`GET /tests/people`: the user ids that have a [feature flag](../features/tests.md#feature-flags) whatever its share, for each
+flag that's on and has a list. For your server only. [A small file](../tracking/tests-in-code.md#a-flag-for-certain-people)
+asks for it and does the rest.
+
+```json
+{ "status": "success", "data": { "new-checkout": ["usr_123", "usr_456"] } }
+```
 
 ## Who saw a test
 

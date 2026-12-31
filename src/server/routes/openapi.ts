@@ -410,6 +410,9 @@ export function openApiSpec(base: string) {
         get: { summary: "Goals with completions, conversion rate and revenue", parameters: rangeParams, responses: ok("Goals") },
         post: { summary: "Track a goal server-side", parameters: [websiteId], requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/GoalInput" } } } }, responses: { 201: { description: "Created" } } },
       },
+      "/tests/people": {
+        get: { summary: "The user ids that have a feature flag whatever its share, for each flag that's on. For your server: keep them out of the browser", parameters: [websiteId], responses: ok("User ids by the flag's key") },
+      },
       "/tests/{key}/seen": {
         post: {
           summary: "Tell that a visitor saw a test, from a server that shows its versions. They count once",

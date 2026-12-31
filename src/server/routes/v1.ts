@@ -14,6 +14,7 @@ import { clampString, isEmail, sanitizeGoalName, sanitizeProps } from "../lib/va
 import { claimPairing, verifyApiKey } from "../services/auth";
 import { identifyVisitor, recordServerGoal } from "../services/ingest";
 import { recordServerSeen } from "../services/test-recording";
+import { flagPeople } from "../services/tests";
 import { retentionGroup, retentionReport } from "../services/customer-retention";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { installGroup, installReport } from "../services/installs";
@@ -491,6 +492,13 @@ export function v1Routes() {
       fail(422, result.reason === "unknown_visitor" ? "No visit recorded for this visitor yet — make sure the tracking script runs before sending server-side goals." : result.reason);
     }
     return c.json({ status: "success", data: { name, visitor_id: visitorId } }, 201);
+  });
+
+  // For a server that shows who's on a flag's list what the flag turns on. It asks often, so it doesn't wait for reports.
+  app.get("/tests/people", async (c) => {
+    const { db } = c.get("rt");
+    // Not through ok(): a flag may be called "revenue", and nothing here is about money.
+    return c.json({ status: "success", data: await flagPeople(db, (await site(c)).id) }, 200, { "Cache-Control": "private, no-store" });
   });
 
   // A server that shows a test's versions itself, where the page can't say so (data-openrev-test).

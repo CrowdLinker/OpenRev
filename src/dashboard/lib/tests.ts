@@ -56,6 +56,12 @@ export const day = (ts: number, tz?: string) => new Date(ts).toLocaleDateString(
 
 export const share = (parts: number) => `${parts / 100}%`;
 
+/** Who has a flag: "25% of visitors and 3 people". */
+export function whoHas({ share: parts, people }: Pick<TestConfig, "share" | "people">, visitors = "visitors"): string {
+  const listed = people.length ? `${people.length} ${people.length === 1 ? "person" : "people"}` : "";
+  return listed && !parts ? listed : `${share(parts)} of ${visitors}${listed && ` and ${listed}`}`;
+}
+
 export function pagesText({ pages, not }: TestConfig): string {
   const on = !pages.length ? "Every page" : pages.length > 2 ? `${pages[0]} and ${pages.length - 1} more` : pages.join(" and ");
   return not.length ? `${on}, with exceptions` : on;

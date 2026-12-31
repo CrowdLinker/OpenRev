@@ -10,6 +10,16 @@ export interface Options {
   setCookie?: boolean;
   /** How long a page waits for OpenRev, in milliseconds. After that, everyone gets the original. Default: 1000. */
   timeout?: number;
+  /**
+   * On a server only: an API key of your website. It's needed for flags with a list of people. Never put it in code that
+   * runs in a browser.
+   */
+  apiKey?: string;
+}
+
+export interface Who {
+  /** The id of whoever is signed in, as you give it to `identify`. Take it from your own session, never from the address. */
+  user?: string | number | null;
 }
 
 /**
@@ -38,7 +48,7 @@ export interface Versions {
 
 export function openrevTests(options: Options): {
   /** On a server or at the edge: the versions for whoever sent this request. */
-  forRequest(request: Request | RequestLike): Promise<Versions>;
+  forRequest(request: Request | RequestLike, who?: Who): Promise<Versions>;
   /** In the browser: the versions for whoever has this page open. */
   forPage(): Promise<Versions>;
 };
