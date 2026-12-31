@@ -104,7 +104,7 @@ export function decide(n: Numbers, paid: boolean): Verdict {
 /** Whether the new version does so much worse that the test has to stop before its end. */
 export const isHarm = (n: Numbers): boolean => distance(n.original, n.new) < -HARM;
 
-const percent = (v: number) => `${(v * 100).toLocaleString("en-US", { maximumFractionDigits: v < 0.1 ? 2 : 1 })}%`;
+const percent = (v: number) => `${(v * 100).toFixed(2)}%`;
 export const rates = (n: Pick<Numbers, "original" | "new">) => `${percent(rate(n.new))} against ${percent(rate(n.original))}`;
 
 /** The result in a few words, and what to make of it. `goal`: null for a purchase. */
