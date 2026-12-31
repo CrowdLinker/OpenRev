@@ -72,6 +72,8 @@ interface Options {
   slow?: number;
   /** When the framework starts, after its file has come. */
   at?: number;
+  /** What's after the # in the owner's own link. */
+  link?: string;
 }
 
 const text = (at: string, was: string, to: string, n = 0): PartChange => ({ is: "text", at: [at], was, to, ...(n ? { n } : {}) });
@@ -138,7 +140,7 @@ async function newPage(name: Name) {
       look();
     }, { at: 600, ...to });
     o.page = await context.newPage();
-    await o.page.goto(`http://127.0.0.1:${(http.address() as AddressInfo).port}/`);
+    await o.page.goto(`http://127.0.0.1:${(http.address() as AddressInfo).port}/#${to.link ?? ""}`);
   };
   o.close = async () => {
     await context.close();
@@ -186,7 +188,7 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`pages of 
     client["/Vue.js"] = build(`${VUE}\nsetTimeout(() => app().mount("#root"), window.options.at);`, {});
     const { app, renderToString } = node(build(`${VUE}\nexport { renderToString } from "vue/server-renderer";`, forNode)) as { app: () => unknown; renderToString: (app: unknown) => Promise<string> };
     server.Vue = (_, out) => void renderToString(app()).then((html) => out.end(html));
-    client["/js/script.tests-head.js"] = buildSync({ entryPoints: ["src/tracker/tests-head.ts"], bundle: true, write: false, format: "iife", target: ["es2020"], minify: true }).outputFiles[0].text;
+    for (const file of ["tests-head", "tests-edit"]) client[`/js/script.${file}.js`] = buildSync({ entryPoints: [`src/tracker/${file}.ts`], bundle: true, write: false, format: "iife", target: ["es2020"], minify: true }).outputFiles[0].text;
     client["/record.js"] = build(`import { record } from "@rrweb/record"; window.recorded = []; record({ emit: (event) => recorded.push(event) });`, {});
     browser = await playwright[BROWSER].launch(BROWSER === "chromium" ? { executablePath: CHROME, args: ["--no-sandbox"] } : {});
   }, 60_000);
@@ -252,18 +254,24 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`pages of 
           await o.page.waitForTimeout(100);
         }
         await until(() => o.page.innerText("#second"), (got) => expect(got).toMatch(/Second [1-9]/));
-        return { ...(await o.state()), second: await o.page.innerText("h2"), added: await o.page.innerText("#add") };
+        const { problems, ...state } = await o.state();
+        // React 18 can draw such a part again when something else changes, whether there's a test or not. React 19 doesn't.
+        expect(problems.filter((message) => name === "React 19" || !message.includes("error #421;"))).toEqual([]);
+        return { ...state, second: await o.page.innerText("h2"), added: await o.page.innerText("#add") };
       };
-      // React 18 draws such a part again, whether there's a test or not.
-      const { problems } = await visit([]);
-      expect(problems.join()).toMatch(name === "React 18" ? /^[^,]*error #421;[^,]*$/ : /^$/);
-      expect(await visit([TITLE, second])).toEqual({ ...FINE, problems, second: "New second", added: "Added 3" });
+      expect(await visit([])).toMatchObject({ second: "Old second", added: "Added 3" });
+      const { problems: _, ...fine } = FINE;
+      expect(await visit([TITLE, second])).toEqual({ ...fine, second: "New second", added: "Added 3" });
     });
 
-    test.concurrent(`${name}: draws the whole document`, async ({ on }) => {
+    test.concurrent(`${name}: draws the whole document. It doesn't mind the bar of the editor either`, async ({ on }) => {
       const o = await on(name);
       await o.open({ whole: true });
       expect(await o.started()).toEqual(FINE);
+      const owner = await on(name);
+      await owner.open({ whole: true, link: "openrev_test=headline:new:a-secret-of-this-draft" });
+      expect(await owner.started()).toEqual({ ...FINE, seen: [] });
+      expect(await owner.page.locator("openrev-editor .bar").isVisible()).toBe(true);
     });
   }
 

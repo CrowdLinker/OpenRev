@@ -91,8 +91,12 @@ function isWas(run: Changing, text: string, part: PartChange): boolean {
   return text === part.was;
 }
 
+type Put = () => void;
+/** The change is there already. */
+const THERE: Put = () => {};
+
 /** Whether a part is there as the owner saw it. Then this puts the change in place. */
-function match(run: Changing, part: PartChange, place: string): (() => void) | null {
+function match(run: Changing, part: PartChange, place: string): Put | null {
   const { known, met, undo } = run;
   /** This change was made here, and it's still there. */
   const isMine = (node: Node, now: string) => {
@@ -106,7 +110,7 @@ function match(run: Changing, part: PartChange, place: string): (() => void) | n
     const node = textsOf(el)[part.n || 0];
     if (!node) return null;
     const old = dataOf(node);
-    if (isMine(node, old)) return () => {};
+    if (isMine(node, old)) return THERE;
     if (!isWas(run, squash(old), part)) return null;
     // Only the characters: the text itself stays, because the page may still hold on to it.
     const next = old.replace(/\S(?:[\s\S]*\S)?/, () => to);
@@ -124,12 +128,12 @@ function match(run: Changing, part: PartChange, place: string): (() => void) | n
     const next = pictureAddress(to, part.was, location.href);
     if (!next) return null;
     const box = el.parentElement;
-    const all = [el, ...(box && box.localName === "picture" ? Array.from(box.querySelectorAll("source")) : [])];
+    // Other sizes of the old picture would win.
+    const sizes = [el, ...(box && box.localName === "picture" ? Array.from(box.querySelectorAll("source")) : [])].filter((one) => one.hasAttribute("srcset"));
+    if (src === next && !sizes.length) return THERE;
     return () => {
-      // Other sizes of the old picture would win.
-      for (const one of all) {
-        const set = one.getAttribute("srcset");
-        if (set === null) continue;
+      for (const one of sizes) {
+        const set = one.getAttribute("srcset")!;
         one.removeAttribute("srcset");
         undo.push(() => one.setAttribute("srcset", set));
       }
@@ -143,7 +147,7 @@ function match(run: Changing, part: PartChange, place: string): (() => void) | n
   const display = part.is === "hide" ? "none" : "block";
   const [old, priority] = [style.display, style.getPropertyPriority("display")];
   const mine = met.get(el) === part;
-  if (old === display && priority && mine) return () => {};
+  if (old === display && priority && mine) return THERE;
   if (mine) {
     // Closed by the visitor, or by the page: it stays closed.
     if (part.is === "show" && run.on) return null;
@@ -157,16 +161,17 @@ function match(run: Changing, part: PartChange, place: string): (() => void) | n
   };
 }
 
-type Put = () => void;
 /** What's there of the parts, and how to change it. Changes nothing yet. */
 export function lookFor(run: Changing): Put[][] {
   run.arriving = false;
   return run.parts.map((part) => part.at.map((place) => match(run, part, place)).filter((put): put is Put => !!put));
 }
 
-/** Changes what's there. Whether every part was found, and was as the owner had seen it. */
+/** Changes what's there. Whether every part was found as the owner had seen it, and has its change now. */
 export function change(run: Changing, found = lookFor(run)): boolean {
-  if (run.on && run.left > 0) {
+  // The page has had its way, so what isn't there already won't be.
+  if (run.on && run.left <= 0) return found.every((places) => places.length && places.every((put) => put === THERE));
+  if (run.on) {
     const before = run.undo.length;
     for (const places of found) for (const put of places) put();
     run.left -= run.undo.length - before;

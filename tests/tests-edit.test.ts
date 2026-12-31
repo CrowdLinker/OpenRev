@@ -36,6 +36,10 @@ async function newOwner(browser: Browser, files: Record<string, string>) {
     asked: [] as string[],
     bodies: {} as Record<string, string>,
     csp: "",
+    /** How long the server takes for the editor, and for the tests of a page. */
+    slow: { edit: 0, tests: 0 },
+    /** Other tests on the website. */
+    others: [] as unknown[],
     errors: [] as string[],
   };
   const server = createServer((req, res) => {
@@ -44,18 +48,18 @@ async function newOwner(browser: Browser, files: Record<string, string>) {
     req.on("end", () => {
       const url = new URL(req.url!, "http://x");
       o.asked.push(req.url!);
-      const json = (value: unknown, status = 200) => void res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
+      const json = (value: unknown, status = 200, wait = 0) => void setTimeout(() => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value)), wait);
       if (url.pathname === "/api/tests/site/edit") {
         const said = JSON.parse(Buffer.concat(chunks).toString()) as EditRequest;
         o.said.push(said);
         if (said.key !== KEY) return json({ error: "This link is over. Open the page again from the test in OpenRev" }, 403);
         if (said.changes !== undefined) [o.saved, o.checked] = [said.changes && cleanChanges(said.changes), false];
         if (said.checked) o.checked = true;
-        return json({ name: "Bigger <b>promise</b>", preview: `promise:new:${SECRET}`, changes: o.saved, checked: o.checked } satisfies EditAnswer);
+        return json({ name: "Bigger <b>promise</b>", preview: `promise:new:${SECRET}`, changes: o.saved, checked: o.checked } satisfies EditAnswer, 200, o.slow.edit);
       }
       if (url.pathname === "/api/tests/site") {
         const draft = { key: "promise", kind: "test", versions: [["original", 5000], ["new", 5000]], otherwise: "original", pages: ["/"], changes: o.saved };
-        return json({ v: 1, domain: "", visits: false, tests: url.searchParams.get("preview") === SECRET ? [draft] : [] });
+        return json({ v: 1, domain: "", visits: false, tests: [...(url.searchParams.get("preview") === SECRET ? [draft] : []), ...o.others] }, 200, o.slow.tests);
       }
       if (url.pathname.startsWith("/api/")) return json({ ok: true });
       if (files[url.pathname]) return void res.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "max-age=60" }).end(files[url.pathname]);
@@ -108,6 +112,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     files["/js/script.js"] = bundle({ entryPoints: ["src/tracker/script.ts"], define: { __HASH_MODE__: "false", __COOKIELESS__: "false", __CONSENT__: "false" } });
     for (const name of ["tests-head", "tests-edit"]) files[`/js/script.${name}.js`] = bundle({ entryPoints: [`src/tracker/${name}.ts`] });
     // A page as frameworks make them: drawn on the server, and taken over by React in the browser.
+    files["/react-now.js"] = jsx(`${APP}\nimport { hydrateRoot } from "react-dom/client";\nhydrateRoot(document.getElementById("root"), <App />);`);
     files["/react.js"] = jsx(`${APP}\nimport { hydrateRoot } from "react-dom/client";\nsetTimeout(() => hydrateRoot(document.getElementById("root"), <App />), 1000);`);
     const { createElement } = await import("react");
     const { renderToString } = await import("react-dom/server");
@@ -120,6 +125,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     await o.open(`openrev_edit=${KEY}`);
     await o.button("Second page").waitFor();
     expect(o.page.url()).toBe(`${o.base}/`);
+    expect(await o.page.evaluate("JSON.stringify(openrevTests)")).not.toContain(KEY);
     await o.page.waitForTimeout(500);
     expect(o.asked.filter((url) => url.includes("/api/events") || url.includes(KEY))).toEqual([]);
     expect(await o.context.cookies()).toEqual([]);
@@ -145,7 +151,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     expect(await area.inputValue()).toBe("Save 20% today");
     await area.fill("Save <i>30%</i> today");
     await o.button("Change").click();
-    expect(await o.page.locator("h1").textContent()).toBe("Save <i>30%</i> today");
+    expect(await o.page.locator("h1").innerText()).toBe("Save <i>30%</i> today");
     // Another one can be put in its place: what's compared stays the original.
     await o.page.locator("h1").click();
     await area.fill("Save 40% today");
@@ -154,7 +160,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     await o.page.locator("nav a").click();
     await area.fill("Plans");
     await o.button("Change").click();
-    expect(await o.page.locator("footer a").textContent()).toBe("Plans");
+    expect(await o.page.locator("footer a").innerText()).toBe("Plans");
     await o.page.locator("img").click();
     await o.page.locator("openrev-editor input").fill("https://evil.example/b.png");
     await o.button("Change").click();
@@ -189,7 +195,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     expect(o.asked.filter((url) => url.includes("/api/events"))).toEqual([]);
     // Without one of the changes it's another test, and has to be checked again.
     await o.page.locator("openrev-editor li").first().getByRole("button").click();
-    expect(await o.page.locator("h1").textContent()).toBe("Save 20% today");
+    expect(await o.page.locator("h1").innerText()).toBe("Save 20% today");
     expect(await o.bar().textContent()).not.toContain("✓");
     expect(o.errors).toEqual([]);
   }, 40_000);
@@ -254,6 +260,88 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     expect(await o.page.locator("openrev-editor input[type=checkbox]").isChecked()).toBe(true);
   });
 
+  const ready = (o: { bar: () => { textContent: () => Promise<string | null> } }) => until(() => o.bar().textContent(), (text) => expect(text).toContain("Changing"));
+
+  test.concurrent("a text around another one: each piece by itself", async ({ o }) => {
+    o.bodies["/"] = "<p>From $49 <b>today</b> per month</p>";
+    await o.open(`openrev_edit=${KEY}`);
+    await ready(o);
+    await o.page.locator("body > p").click({ position: { x: 5, y: 5 } });
+    const areas = o.page.locator("openrev-editor textarea");
+    expect(await areas.count()).toBe(2);
+    await areas.first().fill("From $39");
+    await o.button("Change").click();
+    expect(await o.page.locator("body > p").innerText()).toBe("From $39 today per month");
+    await o.page.locator("body > p").click({ position: { x: 5, y: 5 } });
+    await areas.nth(1).fill("per year");
+    await o.button("Change").click();
+    expect(await o.page.locator("body > p").innerText()).toBe("From $39 today per year");
+  });
+
+  test.concurrent("a text changed in two places, opened again: both change. One with a change of its own keeps it", async ({ o }) => {
+    o.bodies["/"] = `${["nav", "section", "footer"].map((name) => `<${name}><a href="/other">Prices</a></${name}>`).join("")}`;
+    await o.open(`openrev_edit=${KEY}`);
+    await ready(o);
+    const change = async (at: string, to: string, all: boolean) => {
+      await o.page.locator(`${at} a`).click();
+      await o.page.locator("openrev-editor input[type=checkbox]").setChecked(all);
+      await o.page.locator("openrev-editor textarea").fill(to);
+      await o.button("Change").click();
+    };
+    await change("section", "Offers", false);
+    await change("nav", "Plans", true);
+    const texts = () => o.page.locator("a").allInnerTexts();
+    expect(await texts()).toEqual(["Plans", "Offers", "Plans"]);
+    await o.page.locator("footer a").click();
+    expect(await o.page.locator("openrev-editor input[type=checkbox]").isChecked()).toBe(true);
+    await o.page.locator("openrev-editor textarea").fill("Costs");
+    await o.button("Change").click();
+    expect(await texts()).toEqual(["Costs", "Offers", "Costs"]);
+  });
+
+  test.concurrent("a change made while the last one is being saved isn't lost", async ({ o }) => {
+    await o.open(`openrev_edit=${KEY}`);
+    await ready(o);
+    const change = async (to: string) => {
+      await o.page.locator("h1").click();
+      await o.page.locator("openrev-editor textarea").fill(to);
+      await o.button("Change").click();
+    };
+    await change("First");
+    o.slow.edit = 1000;
+    await o.button("Save").click();
+    await change("Second");
+    await until(() => o.bar().textContent(), (text) => expect(text).toContain("without what you've changed since"));
+    o.slow.edit = 0;
+    await o.button("Save").click();
+    await until(() => o.saved, (saved) => expect(saved).toMatchObject({ parts: [{ to: "Second" }] }));
+    await until(() => o.bar().textContent(), (text) => expect(text).toContain("Saved. Now look at it"));
+  });
+
+  test.concurrent("a preview has what everyone gets from another test, and the original of one that's running", async ({ o }) => {
+    o.bodies["/"] = "<h1>Old headline</h1><h2>Old offer</h2><p>Old price</p>";
+    const to = (name: string, was: string) => ({ parts: [{ is: "text", at: [`body>${name}:nth-of-type(1)`], was, to: "New" }] });
+    o.saved = to("h1", "Old headline") as Changes;
+    const other = { kind: "test", otherwise: "original", pages: ["/"] };
+    o.others = [
+      { ...other, key: "decided", versions: [["new", 10000]], changes: to("h2", "Old offer") },
+      { ...other, key: "running", versions: [["original", 1], ["new", 9999]], changes: to("p", "Old price") },
+    ];
+    await o.open(`openrev_test=promise:new:${SECRET}`);
+    await until(() => o.page.locator("h1,h2,body>p").allInnerTexts(), (texts) => expect(texts).toEqual(["New", "New", "Old price"]));
+  });
+
+  test.concurrent("the bar stays, whatever the page does with what's in its body", async ({ o }) => {
+    o.bodies["/"] = "<style>body > * { display: none !important; opacity: 0 !important; transform: scale(0) !important }</style><h1>Hidden</h1>";
+    await o.open(`openrev_edit=${KEY}`);
+    await ready(o);
+    await o.button("Second page").click();
+    await o.button("Cancel").click();
+    await o.page.evaluate("document.body.innerHTML = '<h1>Drawn again</h1>'");
+    await o.button("Second page").click();
+    expect(await o.page.locator("openrev-editor input").isVisible()).toBe(true);
+  });
+
   test.concurrent("the bar moves away from the end of the page", async ({ o }) => {
     o.bodies["/"] = shop.replace("setTimeout(", "(() => {})(");
     await o.open(`openrev_edit=${KEY}`);
@@ -289,9 +377,35 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     expect(o.checked).toBe(false);
   }, 20_000);
 
-  test.concurrent("a text on a page that React takes over: refused. Hiding a part of it isn't", async ({ o }) => {
+  test.concurrent("a page that puts the original back again and again doesn't pass", async ({ o }) => {
+    o.bodies["/"] = `<h1>Old headline</h1><script nonce="abc">setTimeout(() => {
+      const h1 = document.querySelector("h1"), back = () => h1.innerText !== "Old headline" && (h1.textContent = "Old headline");
+      new MutationObserver(back).observe(h1, { childList: true, characterData: true, subtree: true });
+      back();
+    }, 1500)</script>`;
+    o.saved = { parts: [{ is: "text", at: ["body>h1:nth-of-type(1)"], was: "Old headline", to: "New" }] };
+    await o.open(`openrev_edit=${KEY}`);
+    await o.window("Phone");
+    await until(() => o.bar().textContent(), (text) => expect(text).toMatch(/Phone ✗.*didn't stay/), 9000);
+  }, 20_000);
+
+  test.concurrent("React was faster than the check: it looks again, whatever else is on the page", async ({ o }) => {
+    o.bodies["/"] = `<a href="/other">Not React's</a><div id="root">${onServer}</div><script src="/react-now.js" nonce="abc"></script>`;
+    o.saved = { parts: [{ is: "text", at: ["#top"], was: "Old headline", to: "New" }] };
+    o.slow.tests = 700;
+    await o.open(`openrev_edit=${KEY}`);
+    const win = await o.window("Laptop");
+    await until(() => win.evaluate("sessionStorage.openrev_tries").catch(() => null), (tries) => expect(tries).toBe("1"), 9000);
+  }, 20_000);
+
+  test.concurrent("a text on a page that React takes over: fine. When React minds after all, it's refused, but hiding a part isn't", async ({ o }) => {
     o.bodies["/"] = `<div id="root">${onServer}</div><script src="/react.js" nonce="abc"></script>`;
     o.saved = { parts: [{ is: "text", at: ["#top"], was: "Old headline", to: "New" }] };
+    await o.open(`openrev_edit=${KEY}`);
+    await o.window("Laptop");
+    await until(() => o.bar().textContent(), (text) => expect(text).toContain("Laptop ✓"), 9000);
+    // A script of the page writes what it sees, before React starts.
+    o.bodies["/"] += `<script nonce="abc">setTimeout(() => { const h1 = document.querySelector("h1"); h1.textContent = h1.innerText; }, 800)</script>`;
     await o.open(`openrev_edit=${KEY}`);
     await o.window("Laptop");
     await until(() => o.bar().textContent(), (text) => expect(text).toMatch(/Laptop ✗.*drawn by React, and React minds/), 9000);
@@ -301,10 +415,11 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     await o.open(`openrev_edit=${KEY}`);
     await o.window("Laptop");
     await until(() => o.bar().textContent(), (text) => expect(text).toContain("Laptop ✓"), 9000);
-  }, 30_000);
+  }, 40_000);
 
   test.concurrent("a second page", async ({ o }) => {
-    o.bodies["/b"] = "<h1>Second page</h1>";
+    // To the same path, but of another website.
+    o.bodies["/b"] = `<h1>Second page</h1><link rel="canonical" href="https://other.example/">`;
     await o.open(`openrev_edit=${KEY}`);
     await until(() => o.bar().textContent(), (text) => expect(text).toContain("Changing"));
     await o.button("Second page").click();
