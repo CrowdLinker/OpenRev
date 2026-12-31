@@ -14,7 +14,7 @@ export interface TestsHead {
   data?: Promise<unknown>;
   /** The page is hidden until this runs. */
   timer?: number;
-  /** Shows the page. With true, the rest of the visit gets the original. */
+  /** Shows the page. With true, the rest of the visit gets the original: only where they saw it instead of the other version. */
   show: (late?: boolean) => void;
   /** 1: this page had to be shown before the answer was there. 2: an earlier page of the visit. */
   late?: 1 | 2;
@@ -50,7 +50,7 @@ export function testsLine(base: string, websiteId: string, pages: string[]): str
     t.data = fetch(openrev + "/api/tests/" + website, { credentials: "omit" }).then(function (r) { return r.json(); }).catch(function () {});
     var s = d.createElement("script");
     if (nonce) s.nonce = nonce;
-    s.onerror = function () { t.show(true); };
+    s.onerror = function () { t.show(!!t.timer); };
     s.src = openrev + "/js/script.tests-head.js";
     d.head.appendChild(s);
   }

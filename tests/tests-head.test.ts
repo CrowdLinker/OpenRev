@@ -108,6 +108,7 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
       }
       if (files[url.pathname]) return void res.writeHead(200, { "Content-Type": "text/javascript" }).end(files[url.pathname]);
       if (/\.png$|favicon/.test(url.pathname)) return void res.writeHead(404).end();
+      if (url.pathname === "/slow") return void setTimeout(() => res.writeHead(200, { "Content-Type": "text/html" }).end("<h1>Slow</h1>"), 600);
       const { script = "/js/script.js", attributes = "", pages = ["/"], line = true, limit = 8000, headers = {} } = html;
       const body = v.bodies[url.pathname] ?? html.body ?? PAGE;
       const [first, ...rest] = Array.isArray(body) ? body : [body];
@@ -284,6 +285,25 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     v.answer = 300;
     await v.open();
     await v.wait(100);
+    await v.open();
+    await v.ready();
+    expect(await v.texts()).toEqual([NEW]);
+    expect(await v.seen()).toEqual(YES);
+  });
+
+  test.concurrent("what fails on a page that doesn't wait changes nothing for the next one", async ({ v }) => {
+    await v.open({ path: "/about", line: false, script: null });
+    await v.context.route(/tests-head/, (route) => route.abort());
+    await v.open({ path: "/about" });
+    await v.wait(600);
+    await v.context.unroute(/tests-head/);
+    // Slow to come, so that the page before lives on for a while.
+    v.answer = "hangs";
+    await v.open({ path: "/about" });
+    await v.wait(300);
+    v.answer = 100;
+    await v.page.evaluate("setTimeout(() => (location.href = '/slow'))");
+    await v.page.waitForURL("**/slow");
     await v.open();
     await v.ready();
     expect(await v.texts()).toEqual([NEW]);

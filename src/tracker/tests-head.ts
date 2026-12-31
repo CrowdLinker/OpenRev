@@ -261,7 +261,7 @@ interface Running {
   Promise.resolve(t.data)
     .then((answer) => {
       const { tests: live, visits } = (answer || {}) as { tests?: LiveTest[]; visits?: boolean };
-      if (!live) return t.show(true);
+      if (!live) return t.show(!!t.timer);
       // It came too late, or this browser's owner doesn't want to be counted.
       if (t.late || quietly(() => localStorage.getItem("openrev_ignore") === "true")) return t.show();
       const arrived = quietly(() => sessionStorage.getItem(ARRIVED));
@@ -281,5 +281,5 @@ interface Running {
       ["popstate", "hashchange"].forEach((type) => w.addEventListener(type, () => setTimeout(look)));
       t.show();
     })
-    .catch(() => t.show(true));
+    .catch(() => t.show(!!t.timer));
 })();
