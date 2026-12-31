@@ -441,7 +441,8 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       break;
     }
     case "outbound": {
-      const dest = clampString(body.url, 500);
+      // Without what follows `?` and `#`, as our script sends it: that can tell who someone is.
+      const dest = clampString(typeof body.url === "string" ? body.url.split(/[?#]/, 1)[0] : null, 500);
       if (!dest) return { ok: false, reason: "missing_url" };
       statements.push(eventInsert(site.id, sessionId, visitorId, now, "outbound", dest, path, hostname, null, eventId));
       break;
