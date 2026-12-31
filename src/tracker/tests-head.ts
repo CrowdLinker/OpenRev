@@ -7,14 +7,14 @@
  * owner had seen. Otherwise one side would miss visitors that the other has.
  */
 import { onPage } from "../shared/forms";
-import { isOwnPath, isPlace, mayChange, pictureAddress, squash, START, type Changes, type PartChange } from "../shared/test-changes";
+import { isOwnPath, type Changes } from "../shared/test-changes";
 import type { TestsHead } from "../shared/tests-line";
-import { isUnit, pickVersion, type LiveTest } from "../shared/tests";
+import { isUnit, pickVersion, readPreview, type LiveTest } from "../shared/tests";
+import { change, find, isReact, takeBack, watch, type Changing } from "./changes";
 import { pathOf } from "./page";
 
 /** What this file can do, as in `needs` of a test. */
 const KNOWN = ["page", "text", "picture", "hide", "show"];
-/** A page can fight back: some set their text again whenever it changes. Then it has its way. */
 const MAX_CHANGES = 200;
 /** A visitor can look at a tested page again, and gets the second one again. A page that always sends them back ends here. */
 const MAX_JUMPS = 10;
@@ -22,16 +22,10 @@ const BACK_MS = 3000;
 const VISIT_MS = 30 * 60_000;
 
 /** A test that's on this page. */
-interface Running {
+interface Running extends Changing {
   test: LiveTest;
   version: string;
   counted: boolean;
-  /** This visitor gets the changes. */
-  on: boolean;
-  parts: PartChange[];
-  /** What puts the page back, for a single-page website that goes on to another page. */
-  undo: (() => void)[];
-  left: number;
 }
 
 (function () {
@@ -106,98 +100,6 @@ interface Running {
     return cookie(name) === id ? id : null;
   }
 
-  // ---- the page -------------------------------------------------------------------
-
-  function find(place: string): Element | null {
-    if (!isPlace(place)) return null;
-    const [start, ...steps] = place.split(">");
-    let el: Element | null = start === "body" ? d.body : d.getElementById(start.slice(1));
-    for (const step of steps) {
-      const [name, nth] = step.split(":");
-      let left = parseInt(nth.slice(12), 10);
-      let child: Element | null = el && el.firstElementChild;
-      while (child && !(child.localName === name && !--left)) child = child.nextElementSibling;
-      el = child;
-    }
-    return el && mayChange(el.localName) ? el : null;
-  }
-
-  /** How the text of a part begins. */
-  function startOf(el: Element): string {
-    const walker = d.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    let text = "";
-    while (squash(text).length < START && walker.nextNode()) text += " " + (walker.currentNode as Text).data;
-    return squash(text).slice(0, START).trim();
-  }
-
-  /** Elements and texts that were what the owner had seen, and what they became. */
-  const known = new WeakMap<Node, string>();
-
-  /** Whether a part is there as the owner saw it. Then this puts the change in place. */
-  function match(part: PartChange, place: string): ((run: Running) => void) | null {
-    const el = find(place);
-    if (!el) return null;
-    const to = part.to || "";
-    if (part.is === "text") {
-      const node = Array.from(el.childNodes).filter((n) => n.nodeType === 3 && squash((n as Text).data))[part.n || 0] as Text | undefined;
-      if (!node) return null;
-      const old = node.data;
-      if (known.get(node) === old) return () => {};
-      if (squash(old) !== part.was) return null;
-      // Only the characters: the text itself stays, because the page may still hold on to it.
-      const next = old.replace(/\S(?:[\s\S]*\S)?/, () => to);
-      return (run) => {
-        known.set(node, next);
-        node.data = next;
-        run.undo.push(() => node.data === next && (node.data = old));
-      };
-    }
-    if (part.is === "picture") {
-      const src = el.getAttribute("src") || "";
-      if (el.localName !== "img" || (src !== part.was && known.get(el) !== src)) return null;
-      const next = pictureAddress(to, part.was, location.href);
-      if (!next) return null;
-      const box = el.parentElement;
-      const all = [el, ...(box && box.localName === "picture" ? Array.from(box.querySelectorAll("source")) : [])];
-      return (run) => {
-        // Other sizes of the old picture would win.
-        for (const one of all) {
-          const set = one.getAttribute("srcset");
-          if (set === null) continue;
-          one.removeAttribute("srcset");
-          run.undo.push(() => one.setAttribute("srcset", set));
-        }
-        if (src === next) return;
-        known.set(el, next);
-        el.setAttribute("src", next);
-        run.undo.push(() => el.getAttribute("src") === next && el.setAttribute("src", part.was));
-      };
-    }
-    if (!known.has(el)) {
-      if (startOf(el) !== part.was) return null;
-      known.set(el, part.is);
-    }
-    const { style } = el as HTMLElement;
-    const display = part.is === "hide" ? "none" : "block";
-    return (run) => {
-      const old = style.display;
-      if (old === display && style.getPropertyPriority("display")) return;
-      style.setProperty("display", display, "important");
-      run.undo.push(() => (style.display = old));
-    };
-  }
-
-  function apply(run: Running) {
-    // First look at all of them, then change: one part can be inside another.
-    const found = run.parts.map((part) => part.at.map((place) => match(part, place)).filter((put): put is (run: Running) => void => !!put));
-    if (run.on && run.left > 0) {
-      const before = run.undo.length;
-      for (const places of found) for (const put of places) put(run);
-      run.left -= run.undo.length - before;
-    }
-    if (run.counted && found.every((places) => places.length)) t!.saw!(run.test.key, run.version);
-  }
-
   // ---- the tests ------------------------------------------------------------------
 
   let tests: LiveTest[] = [];
@@ -230,6 +132,8 @@ interface Running {
     const [key, version, path] = sent;
     if (path !== pathOf(location.pathname)) giveUp(key);
     else if (version) t.saw(key, version);
+    // The owner looks at it: nobody counts, but they got there.
+    else t.found = true;
   }
 
   /**
@@ -272,7 +176,7 @@ interface Running {
   function choose(): boolean {
     address = location.pathname + location.hash;
     const here = tests.filter(isHere);
-    for (const run of running) if (here.indexOf(run.test) < 0) run.undo.reverse().forEach((undo) => undo());
+    for (const run of running) if (here.indexOf(run.test) < 0) takeBack(run);
     const next: Running[] = [];
     for (const test of here) {
       const now = running.filter((run) => run.test === test)[0];
@@ -284,7 +188,7 @@ interface Running {
       const page = "page" in changes ? changes.page : null;
       // Someone who came to the second page by themselves isn't part of the test.
       if (page !== null && (!isOwnPath(page) || pathOf(page) === paths()[0] || sent || !mayJump(test.key))) continue;
-      const { version, counted } = pickVersion({ ...test, needs: (test.needs || []).filter((need) => KNOWN.indexOf(need) < 0) }, t!.unit, Date.now());
+      const { version, counted } = pickVersion({ ...test, needs: (test.needs || []).filter((need) => KNOWN.indexOf(need) < 0) }, t!.unit, Date.now(), preview);
       const run: Running = { test, version, counted, on: version !== test.otherwise, parts: "parts" in changes ? changes.parts : [], undo: [], left: MAX_CHANGES };
       if (page !== null && run.on) {
         leave(run, page);
@@ -299,23 +203,33 @@ interface Running {
 
   function look() {
     if (address !== location.pathname + location.hash && choose()) return;
-    running.forEach(apply);
+    for (const run of running) {
+      const found = change(run);
+      if (found && run.counted) t!.saw!(run.test.key, run.version);
+      if (preview && run.test.key === preview.key) {
+        t!.found = found;
+        if (found) t!.early ??= !run.parts.some((part) => part.at.some((place) => isReact(find(place))));
+      }
+    }
   }
+
+  /** The owner looks at a version: that one, and the original of every other test. Nothing counts, and no id is made. */
+  const preview = readPreview(t.preview);
 
   Promise.resolve(t.data)
     .then((answer) => {
       const { tests: live, visits } = (answer || {}) as { tests?: LiveTest[]; visits?: boolean };
       if (!live) return t.show(!!t.timer);
       // It came too late, or this browser's owner doesn't want to be counted.
-      if (t.late || quietly(() => localStorage.getItem("openrev_ignore") === "true")) return t.show();
-      if (live.length) t.unit = unit(!!visits);
+      if (t.late || quietly(() => !preview && localStorage.getItem("openrev_ignore") === "true")) return t.show();
+      if (live.length && !preview) t.unit = unit(!!visits);
       tests = live.filter((test) => test.changes);
       if (!tests.length) return t.show();
       // The page is there already, and nobody waited: the line doesn't know this page yet.
       if (!t.timer && tests.some(isHere)) return t.show(true);
       if (choose()) return;
       look();
-      new MutationObserver(look).observe(d, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["src", "srcset"] });
+      watch(look);
       ["popstate", "hashchange"].forEach((type) => w.addEventListener(type, () => setTimeout(look)));
       t.show();
     })

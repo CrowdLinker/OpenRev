@@ -150,6 +150,7 @@ A website that tests changes in the browser has one more line in its head. It lo
 
 - **The version isn't stored.** It's calculated from the id the tracker uses anyway: the visitor id with cookies, or the visit's id without them and before consent. On a visitor's first page this file runs before the tracker, so it makes the id in the same place, and the tracker goes on with it. It sets a cookie only when it finds the tracker's script tag on the page and that one may set cookies too. Otherwise the visitor sees the original and isn't counted.
 - **It holds a page back** until the answer is there, for half a second at most, on a visitor's first page with a test. That makes the page slower for both versions, and [page speed](page-speed.md) shows it. On the other pages the file loads once they're done.
+- **Looking at a test isn't a visit.** Whoever opens a preview link, or the link to change a test on the page, isn't tracked and gets no id. A preview lasts until "Close" or until the tab is closed.
 - What it keeps in the tab is in the table below. None of it says who the visitor is.
 
 ## Other browser storage
@@ -162,6 +163,7 @@ A website that tests changes in the browser has one more line in its head. It lo
 | `openrev_late` | `sessionStorage`, also without cookies | Only on websites with [tests in the browser](#tests-in-the-browser): `1` when the test came too late in this tab, so that the rest of the visit shows the original |
 | `openrev_from`, `openrev_jump` | `sessionStorage`, also without cookies | Only while a test sends a visitor to a second page: the page they came from before, and which test and version it is. Both are deleted by the next page that has OpenRev |
 | `openrev_jumps` | `sessionStorage`, also without cookies | Only on websites with a test that has a second page: how often this tab was sent there, and when, so that a page that sends visitors back can't do it without end |
+| `openrev_preview`, `openrev_preview_at`, `openrev_tries` | `sessionStorage`, also without cookies | Only for someone who opened a preview link of a test: which version they look at, the page they started on, and how often its check ran. Visitors never have them |
 | `openrev_ignore` | `localStorage` | Only if you [exclude your browser](exclusions.md#exclude-your-own-visits) |
 
 The script also reads DataFast's `datafast_visitor_id` / `datafast_session_id` cookies if they exist, to keep visitors continuous after [switching from DataFast](../guides/migrate-from-datafast.md).

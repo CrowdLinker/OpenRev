@@ -30,7 +30,7 @@ const tracker = (consent = false, cookieless = false) => build("script", { __HAS
 
 it("stays small", () => {
   // Raise it only on purpose: a page waits for this file.
-  expect(gzipSync(build("tests-head"), { level: 9 }).length).toBeLessThanOrEqual(3750);
+  expect(gzipSync(build("tests-head"), { level: 9 }).length).toBeLessThanOrEqual(3950);
 });
 
 const OLD = "Old headline";
@@ -117,7 +117,7 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
       const [first, ...rest] = Array.isArray(body) ? body : [body];
       const tag = script ? `<script defer src="${script}" data-website-id="site" data-allow-localhost="true" ${attributes}></script>` : "";
       res.writeHead(200, { "Content-Type": "text/html", ...headers });
-      res.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Shop</title>${tag}${line ? testsLine("", "site", pages).replace("<script>", '<script nonce="abc">').replace(`}, ${WAIT_MS});`, `}, ${limit});`) : ""}</head><body>${first}`);
+      res.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Shop</title>${tag}${line ? testsLine("", "site", pages).replace("<script>", '<script nonce="abc">').replace(`: ${WAIT_MS});`, `: ${limit});`) : ""}</head><body>${first}`);
       rest.forEach((part, i) => setTimeout(() => res.write(part), 150 * (i + 1)));
       setTimeout(() => res.end("</body></html>"), 150 * rest.length);
     });

@@ -21,6 +21,19 @@ export interface TestsHead {
   /** The tests this page showed, with the version: from then on they count. */
   seen?: [key: string, version: string][];
   saw?: (key: string, version: string) => void;
+  /** Where OpenRev is, and the website's id, for the editor's file (tracker/tests-edit.ts). */
+  base: string;
+  website: string;
+  /** From an editor's link: the key to change one draft with. It's out of the address before anything after the line runs. */
+  key?: string;
+  /** From a preview link, on this page or earlier in this tab: `key:version`, or `key:version:secret` for a draft. */
+  preview?: string;
+  /** What went wrong on a page the owner looks at. */
+  errors?: string[];
+  /** In a preview: every part of the test was found, or the visitor is on its second page. */
+  found?: boolean;
+  /** In a preview: the first change was there before React took the page over. Then it says so if it minds. */
+  early?: boolean;
   /** The id the version is calculated from. */
   unit?: string | null;
 }
@@ -34,8 +47,9 @@ export function testsLine(base: string, websiteId: string, pages: string[]): str
   const list = [...new Set(pages.length ? pages.map(forLine) : ["*"])];
   return `<script>
 (function (w, d, openrev, website, pages) {
-  var page = location.pathname.replace(/(.)\\/$/, "$1"), look = d.documentElement.style, nonce = d.currentScript && d.currentScript.nonce;
+  var link = /[#&]openrev_(edit|test)=([^&]+)/.exec(location.hash), page = location.pathname.replace(/(.)\\/$/, "$1"), look = d.documentElement.style, nonce = d.currentScript && d.currentScript.nonce;
   var t = (w.openrevTests = {
+    base: openrev, website: website,
     show: function (late) {
       clearTimeout(t.timer);
       look.removeProperty("opacity");
@@ -46,20 +60,44 @@ export function testsLine(base: string, websiteId: string, pages: string[]): str
       }
     }
   });
-  function load() {
-    t.data = fetch(openrev + "/api/tests/" + website, { credentials: "omit" }).then(function (r) { return r.json(); }).catch(function () {});
+  function script(name) {
     var s = d.createElement("script");
     if (nonce) s.nonce = nonce;
     s.onerror = function () { t.show(!!t.timer); };
-    s.src = openrev + "/js/script.tests-head.js";
+    s.src = openrev + "/js/script." + name + ".js";
     d.head.appendChild(s);
   }
-  try { if (sessionStorage.openrev_late) t.late = 2; } catch (e) {}
+  function load() {
+    var secret = (t.preview || "").split(":")[2];
+    t.data = fetch(openrev + "/api/tests/" + website + (secret ? "?preview=" + encodeURIComponent(secret) : ""), { credentials: "omit" }).then(function (r) { return r.json(); }).catch(function () {});
+    script("tests-head");
+  }
+  if (link) {
+    history.replaceState(history.state, "", location.href.replace(link[0], ""));
+    t[link[1] === "edit" ? "key" : "preview"] = link[2];
+  }
+  try {
+    if (t.preview) {
+      sessionStorage.openrev_preview = t.preview;
+      sessionStorage.openrev_preview_at = location.href;
+      sessionStorage.removeItem("openrev_jumps");
+    } else if (!t.key) t.preview = sessionStorage.openrev_preview;
+    if (sessionStorage.openrev_late && !t.preview && !t.key) t.late = 2;
+  } catch (e) {}
   if (t.late) return;
-  if (pages.some(function (p) { return p === page || (p.slice(-1) === "*" && page.indexOf(p.slice(0, -1)) === 0); })) {
+  if (t.key || t.preview) {
+    // The owner's own look at the page isn't a visit: the tracker takes it for a page that has it already.
+    w.__openrev_loaded = true;
+    w.openrev = w.openrev || function () {};
+    t.errors = [];
+    w.addEventListener("error", function (e) { if (e.message) t.errors.push(e.message); });
+    script("tests-edit");
+    if (t.key) return;
+  }
+  if (t.preview || pages.some(function (p) { return p === page || (p.slice(-1) === "*" && page.indexOf(p.slice(0, -1)) === 0); })) {
     load();
     look.setProperty("opacity", "0", "important");
-    t.timer = setTimeout(function () { t.show(true); }, ${WAIT_MS});
+    t.timer = setTimeout(function () { t.show(true); }, t.preview ? 5000 : ${WAIT_MS});
   } else w.addEventListener("load", load);
 })(window, document, ${value(base)}, ${value(websiteId)}, ${value(list)});
 </script>`;
