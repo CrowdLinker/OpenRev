@@ -224,8 +224,10 @@ async function settle(rt: Runtime, site: Site, test: Test, what: NonNullable<Ret
   }
   // The refunds are in. They can take a winner away. A second look must not make one.
   const { decided } = stored;
-  const verdict = decide(numbers, !totals.converting);
-  const lost = (decided?.verdict === "new" || decided?.verdict === "original") && verdict !== decided.verdict;
+  const again = decide(numbers, !totals.converting);
+  // The other version doesn't win now: that would be a second look that makes a winner.
+  const verdict = again === "new" || again === "original" ? "none" : again;
+  const lost = (decided?.verdict === "new" || decided?.verdict === "original") && again !== decided.verdict;
   await write({ ...stored, ...(decided && lost ? { decided: { ...decided, verdict } } : {}), final: stored.harm ?? totals });
   return true;
 }
