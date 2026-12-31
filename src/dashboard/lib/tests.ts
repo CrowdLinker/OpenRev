@@ -1,3 +1,4 @@
+import { onPage } from "../../shared/forms";
 import type { TestConfig, TestKind, TestStatus } from "../../shared/test-rules";
 
 /** A test or flag, as the server gives it (services/tests.ts). */
@@ -58,4 +59,25 @@ export const share = (parts: number) => `${parts / 100}%`;
 export function pagesText({ pages, not }: TestConfig): string {
   const on = !pages.length ? "Every page" : pages.length > 2 ? `${pages[0]} and ${pages.length - 1} more` : pages.join(" and ");
   return not.length ? `${on}, with exceptions` : on;
+}
+
+/** A page of a test to begin with. For a pattern, what's before its first *. */
+export const startPage = (domain: string, { pages }: Pick<TestConfig, "pages">): string => {
+  const page = (pages[0] ?? "/").replace(/\*.*/, "");
+  return `https://${domain}${page.startsWith("/") ? page : "/"}`;
+};
+
+/** Why the editor can't open there, or null: only on the website itself, because the address gets a key, and on the test's own pages. */
+export function whyNotHere(address: string, domain: string, { pages, not }: Pick<TestConfig, "pages" | "not">): string | null {
+  let url: URL;
+  let own: string;
+  try {
+    [url, own] = [new URL(address), new URL(`https://${domain}`).hostname.replace(/^www\./, "")];
+  } catch {
+    return "Enter the address of a page, such as https://example.com/pricing";
+  }
+  if (url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname)) return "The address must start with https://";
+  if (url.username || url.password || (url.hostname !== own && !url.hostname.endsWith(`.${own}`))) return `The page must be on ${own}`;
+  const path = url.pathname.replace(/(.)\/+$/, "$1");
+  return onPage({ include: pages, exclude: not }, path, ...(url.hash ? [path + url.hash.split("?")[0]] : [])) ? null : `${path} isn't one of the test's pages. Pick one that is, or change the test's pages first`;
 }

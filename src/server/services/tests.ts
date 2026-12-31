@@ -226,9 +226,11 @@ async function lookFirst(test: Test, { lookAt }: LookAt): Promise<{ result?: str
 }
 
 /** Starts a draft, or turns a flag on. */
-export async function startTest(db: Database, siteId: string, id: string, opts: TestAccess & LookAt & { retentionDays?: number }, now = Date.now()): Promise<Test | null> {
+export async function startTest(db: Database, siteId: string, id: string, opts: TestAccess & LookAt & { retentionDays?: number; saw?: { updatedAt: unknown } }, now = Date.now()): Promise<Test | null> {
   const before = await getTest(db, siteId, id, now);
   if (!before) return null;
+  // Other scripts on a page can use the editor's key as well. So a person has to have seen in the dashboard what starts.
+  if (opts.saw && before.config.changes && opts.saw.updatedAt !== before.updated_at) throw new TestChanged("What this test changes on the page was saved again meanwhile. Look at it once more, then start");
   if (before.status !== "draft") throw new TestError(before.status === "live" ? "It's on already" : "A test runs once. Make a new one with another key, so that visitors are split again");
   if (before.kind === "test" && before.config.goal === null && !opts.revenue) throw new TestError(BUYERS_ONLY);
   const others = async () => (await listTests(db, siteId, now)).filter((t) => t.id !== before.id);

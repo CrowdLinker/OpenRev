@@ -36,6 +36,8 @@ async function newOwner(browser: Browser, files: Record<string, string>) {
     asked: [] as string[],
     bodies: {} as Record<string, string>,
     csp: "",
+    /** The pages that the line knows. */
+    line: ["/"],
     /** How long the server takes for the editor, and for the tests of a page. */
     slow: { edit: 0, tests: 0 },
     /** Other tests on the website. */
@@ -64,7 +66,7 @@ async function newOwner(browser: Browser, files: Record<string, string>) {
       if (url.pathname.startsWith("/api/")) return json({ ok: true });
       if (files[url.pathname]) return void res.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "max-age=60" }).end(files[url.pathname]);
       if (url.pathname.endsWith(".png")) return void res.writeHead(404).end();
-      const line = testsLine("", "site", ["/"]).replace("<script>", '<script nonce="abc">');
+      const line = testsLine("", "site", o.line).replace("<script>", '<script nonce="abc">');
       res.writeHead(200, { "Content-Type": "text/html", ...(o.csp ? { "Content-Security-Policy": o.csp } : {}) });
       res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Shop</title><meta name="viewport" content="width=device-width"><script defer src="/js/script.js" data-website-id="site" data-allow-localhost="true"></script>${line}</head><body>${o.bodies[url.pathname] ?? PAGE}</body></html>`);
     });
@@ -132,6 +134,31 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     // The name of the test is text.
     await until(() => o.bar().textContent(), (text) => expect(text).toContain("Changing: Bigger <b>promise</b>"));
     expect(o.errors).toEqual([]);
+  });
+
+  test.concurrent("says when the line in the head doesn't know the page yet: visitors would never see the change", async ({ o }) => {
+    o.line = ["/old"];
+    await o.open(`openrev_edit=${KEY}`);
+    await until(() => o.bar().textContent(), (text) => expect(text).toMatch(/Changing.*Copy the line again/));
+    await o.page.locator("h1").click();
+    await o.page.locator("openrev-editor textarea").fill("New");
+    await o.button("Change").click();
+    await o.button(/^Phone/).click();
+    await until(() => o.bar().textContent(), (text) => expect(text).toContain("Copy the line again"));
+    expect(o.context.pages()).toHaveLength(1);
+    expect(o.checked).toBe(false);
+  });
+
+  test.concurrent("keeps the page that a website has after the #", async ({ o }) => {
+    await o.open(`/pricing&openrev_edit=${KEY}`);
+    await until(() => o.bar().textContent(), (text) => expect(text).toContain("Changing"));
+    expect(o.page.url()).toBe(`${o.base}/#/pricing`);
+    await o.page.locator("h1").click();
+    await o.page.locator("openrev-editor textarea").fill("New");
+    await o.button("Change").click();
+    const win = await o.window("Phone");
+    await win.locator("h1").getByText("New", { exact: true }).waitFor();
+    expect(win.url()).toBe(`${o.base}/#/pricing`);
   });
 
   test.concurrent("a link that's over changes nothing", async ({ o }) => {
