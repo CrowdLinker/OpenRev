@@ -84,6 +84,7 @@ import { shareLinkRoutes } from "./share-links";
 import { searchConsoleRoutes } from "./search-console";
 import { installRoutes } from "./installs";
 import { socialRoutes } from "./social";
+import { deleteTests } from "../services/tests";
 import { statsRoutes } from "./stats";
 
 /** Email recipients per alert: each delivery is one send through the operator's email account per recipient. */
@@ -1274,6 +1275,7 @@ export function deleteSiteStatements(siteId: string, includeSite: boolean): Stat
     { sql: "UPDATE sites SET rollup_version = ? WHERE id = ?", params: [randomId(), siteId] },
     lockAdAccounts(siteId),
     ...(includeSite ? deleteOneKeyStatements(siteId) : []),
+    ...deleteTests(siteId, includeSite),
     { sql: "DELETE FROM import_chunks WHERE import_id IN (SELECT id FROM imports WHERE site_id = ?)", params: [siteId] },
     ...tables.map((t) => ({ sql: `DELETE FROM ${t} WHERE site_id = ?`, params: [siteId] })),
     // Their files are in object storage: the scheduled job deletes those, then the rows.

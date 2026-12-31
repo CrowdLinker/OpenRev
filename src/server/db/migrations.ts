@@ -1537,6 +1537,48 @@ CREATE TABLE IF NOT EXISTS uptime_outages (
 UPDATE assistants SET scope = 'analytics:read people:read' WHERE scope = 'analytics:read';
 `,
   },
+  {
+    id: 49,
+    name: "tests and flags",
+    // tests.key: what the version is calculated from (shared/tests.ts). `kind`: test or flag. `status`: draft, live, ended,
+    // or kept, when everyone gets the new version. `config`: versions, pages, goal and rules. `preview`: the secret in a
+    // draft's preview link. `wrong`: how often a page said it showed another version than the calculated one. `result`:
+    // what was decided, and the totals once the visitors' rows are gone.
+    // test_visitors.unit: who saw it, by their id, or by their visit's where there are no cookies. `version`: its place in
+    // the list, from 0. The first row stays: whoever comes back counts once, from the first time. `goal_at`: when they
+    // reached the goal after that. Purchases aren't here: they're read from payments. No other index: each one would make
+    // every visitor cost another write.
+    sql: `
+CREATE TABLE IF NOT EXISTS tests (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  status TEXT NOT NULL,
+  config TEXT NOT NULL,
+  preview TEXT,
+  started_at BIGINT,
+  ends_at BIGINT,
+  ended_at BIGINT,
+  end_reason TEXT,
+  wrong INTEGER NOT NULL DEFAULT 0,
+  result TEXT,
+  created_by TEXT,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS tests_key ON tests (site_id, key);
+CREATE TABLE IF NOT EXISTS test_visitors (
+  test_id TEXT NOT NULL,
+  unit TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  first_at BIGINT NOT NULL,
+  goal_at BIGINT,
+  PRIMARY KEY (test_id, unit)
+) WITHOUT ROWID;
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */

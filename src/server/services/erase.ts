@@ -10,6 +10,7 @@ import type { NormalizedPayment } from "./payments";
 import { deleteVisitorRecordings } from "./replay";
 import { eraseStatements } from "./rollups";
 import type { Site } from "./sites";
+import { eraseFromTests } from "./tests";
 
 /**
  * Erasing a person. Their visits, events, identity, recordings, answers to forms and which errors they had are deleted. Their payments stay, as amounts without
@@ -366,6 +367,8 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
       { sql: `DELETE FROM customers WHERE site_id = ? AND ${theirs} AND ${mine}`, params: [site.id, ...part, ...ownEmails] },
       { sql: `UPDATE customers SET visitor_id = NULL WHERE site_id = ? AND ${theirs}`, params: [site.id, ...part] },
       own("test_payments"),
+      // Before the visits: where there were no cookies, they're found through them.
+      eraseFromTests.byVisit(site.id, part),
       // First the visits and the visitor, then what's stored for them. On PostgreSQL something can be saved at this very
       // moment: it holds its visit, or the visitor when the visit is new, so this waits for it. What follows then finds
       // it, a new visit too.
@@ -378,6 +381,7 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
       { sql: `DELETE FROM installs WHERE site_id = ? AND (${theirs} OR ${inList("app_visitor_id", part)})`, params: [site.id, ...part, ...part] },
       ...eraseAnswers(site.id, part),
       ...eraseErrors(site.id, part),
+      eraseFromTests.byVisitor(site.id, part),
     ]);
     // One that started in between. Without the visit no other can start.
     await deleteVisitorRecordings(rt, site.id, part);
