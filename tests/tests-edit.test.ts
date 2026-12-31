@@ -194,6 +194,82 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     expect(o.errors).toEqual([]);
   }, 40_000);
 
+  /** As many shops are: a header over everything, a cookie banner at the end, a popup after a while, and the same button often. */
+  const shop = `<style>body{margin:0}header{position:sticky;top:0;z-index:2147483647;background:#fff}.cookie{position:fixed;bottom:0;left:0;right:0;height:60px;background:#eee}.pop{position:fixed;inset:0;background:#fff;z-index:9;padding-top:100px}.menu{display:none}</style>
+    <header><a href="/other" id="menu">Menu</a><div class="menu">Bikes</div><a href="/other" id="leave">Leave</a></header><h1>Bikes</h1>
+    ${Array.from({ length: 24 }, (_, i) => `<div><h2>Bike ${i}</h2><p><button>Add to cart</button></p></div>`).join("")}
+    <form action="/other"><button id="send">Send</button></form><button id="last">The last button</button>
+    <div class="cookie"><button id="ok">Fine</button></div><div class="pop" style="display:none"><button id="shut">Close popup</button></div>
+    <script nonce="abc">
+      const by = (id) => document.getElementById(id), pop = document.querySelector(".pop");
+      setTimeout(() => (pop.style.display = "block"), 300);
+      by("shut").onclick = () => pop.remove();
+      by("ok").onclick = () => document.querySelector(".cookie").remove();
+      by("menu").onclick = () => (document.querySelector(".menu").style.display = "block");
+    </script>`;
+
+  test.concurrent("using the page: a popup closes and a menu opens, but nothing leads away", async ({ o }) => {
+    o.bodies["/"] = shop;
+    await o.open(`openrev_edit=${KEY}`);
+    await until(() => o.bar().textContent(), (text) => expect(text).toContain("Changing"));
+    await o.page.locator("#shut").click();
+    expect(await o.page.locator("openrev-editor .panel").count()).toBe(1);
+    await o.button("Use the page").click();
+    expect(await o.page.locator("openrev-editor .panel").count()).toBe(0);
+    await o.page.locator("#shut").click();
+    expect(await o.page.locator(".pop").count()).toBe(0);
+    await o.page.locator("#menu").click();
+    expect(await o.page.locator(".menu").isVisible()).toBe(true);
+    await o.page.locator("#leave").click();
+    await o.page.locator("#send").press("Enter");
+    await o.page.waitForTimeout(300);
+    expect(o.page.url()).toBe(`${o.base}/`);
+    expect(o.asked.filter((url) => url.startsWith("/other"))).toEqual([]);
+    await o.button("Change the page").click();
+    await o.page.locator("#leave").click();
+    expect(await o.page.locator("openrev-editor textarea").inputValue()).toBe("Leave");
+  });
+
+  test.concurrent("the same text in more places than a test can change: it says so", async ({ o }) => {
+    o.bodies["/"] = shop.replace("setTimeout(", "(() => {})(");
+    await o.open(`openrev_edit=${KEY}`);
+    await until(() => o.bar().textContent(), (text) => expect(text).toContain("Changing"));
+    const buy = o.page.getByRole("button", { name: "Add to cart" });
+    const change = async (all: boolean) => {
+      await buy.first().click();
+      const box = o.page.locator("openrev-editor input[type=checkbox]");
+      expect(await box.isChecked()).toBe(false);
+      expect(await o.page.locator("openrev-editor .panel").textContent()).toContain("Also in 9 of the 23 other places with the same text. A test can change 10.");
+      if (all) await box.check();
+      await o.page.locator("openrev-editor textarea").fill("Buy it");
+      await o.button("Change").click();
+    };
+    await change(false);
+    expect(await buy.count()).toBe(23);
+    await o.page.locator("openrev-editor li").getByRole("button", { name: "Remove" }).click();
+    await change(true);
+    expect(await buy.count()).toBe(14);
+    // Opened again, it still knows that the others belong to it.
+    await o.page.getByRole("button", { name: "Buy it" }).first().click();
+    expect(await o.page.locator("openrev-editor input[type=checkbox]").isChecked()).toBe(true);
+  });
+
+  test.concurrent("the bar moves away from the end of the page", async ({ o }) => {
+    o.bodies["/"] = shop.replace("setTimeout(", "(() => {})(");
+    await o.open(`openrev_edit=${KEY}`);
+    await until(() => o.bar().textContent(), (text) => expect(text).toContain("Changing"));
+    const top = async (el: string) => (await o.page.locator(`openrev-editor ${el}`).boundingBox())!;
+    await o.button("Move up").click();
+    expect((await top(".bar")).y).toBeLessThan(20);
+    // The cookie banner is free now, and so is the bar when the panel opens.
+    await o.page.locator("#ok").click();
+    const [bar, panel] = [await top(".bar"), await top(".panel")];
+    expect(panel.y).toBeGreaterThan(bar.y + bar.height);
+    await o.button("Cancel").click();
+    await o.button("Move down").click();
+    expect((await top(".bar")).y).toBeGreaterThan(400);
+  });
+
   test.concurrent("a text under an empty link", async ({ o }) => {
     o.bodies["/"] = `<div style="position:relative;width:400px;height:200px"><h2>Winter sale</h2><a href="/other" style="position:absolute;inset:0"></a></div>`;
     await o.open(`openrev_edit=${KEY}`);
