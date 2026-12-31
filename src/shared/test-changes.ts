@@ -20,7 +20,7 @@ export type Changes = { page: string } | { parts: PartChange[] };
 export class ChangeError extends Error {}
 
 const MAX_PARTS = 20;
-const MAX_PLACES = 10;
+export const MAX_PLACES = 10;
 const MAX_TEXT = 1000;
 const MAX_ADDRESS = 2000;
 /** How much of a part's text says that it's the same one. */
