@@ -30,7 +30,7 @@ const tracker = (consent = false, cookieless = false) => build("script", { __HAS
 
 it("stays small", () => {
   // Raise it only on purpose: a page waits for this file.
-  expect(gzipSync(build("tests-head"), { level: 9 }).length).toBeLessThanOrEqual(3600);
+  expect(gzipSync(build("tests-head"), { level: 9 }).length).toBeLessThanOrEqual(3750);
 });
 
 const OLD = "Old headline";
@@ -85,6 +85,7 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
     answer: 100 as number | "fails" | "hangs",
     bodies: {} as Record<string, string>,
     events: [] as { type: string; href: string; referrer: string | null; visitorId: string | null; sessionId: string }[],
+    redirects: {} as Record<string, [status: number, to: string]>,
     asked: [] as string[],
     errors: [] as string[],
   };
@@ -108,6 +109,8 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
       }
       if (files[url.pathname]) return void res.writeHead(200, { "Content-Type": "text/javascript" }).end(files[url.pathname]);
       if (/\.png$|favicon/.test(url.pathname)) return void res.writeHead(404).end();
+      const to = v.redirects[url.pathname];
+      if (to) return void res.writeHead(to[0], { Location: to[1] }).end();
       if (url.pathname === "/slow") return void setTimeout(() => res.writeHead(200, { "Content-Type": "text/html" }).end("<h1>Slow</h1>"), 600);
       const { script = "/js/script.js", attributes = "", pages = ["/"], line = true, limit = 8000, headers = {} } = html;
       const body = v.bodies[url.pathname] ?? html.body ?? PAGE;
@@ -144,6 +147,8 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
     }
     await v.page.goto(base + (options.path ?? "/"), { waitUntil: "commit" });
   };
+  /** What the next pages are like, without opening one. */
+  const set = async (options: Options) => void (html = options);
   const wait = (ms: number) => v.page.waitForTimeout(ms);
   /** The file is there and the page shows. And then a moment, for what would still go wrong. */
   const ready = async () => {
@@ -160,7 +165,7 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
     server.closeAllConnections();
     server.close();
   };
-  return Object.assign(v, { base, open, wait, ready, event, texts, seen, end });
+  return Object.assign(v, { base, open, set, wait, ready, event, texts, seen, end });
 }
 
 const test = it.extend<{ v: Awaited<ReturnType<typeof newVisitor>> }>({
@@ -395,7 +400,7 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     await v.page.reload();
     await v.ready();
     expect(await v.seen()).toEqual([]);
-    expect(await v.page.evaluate("Object.keys(sessionStorage)")).toEqual([]);
+    expect(await v.page.evaluate("Object.keys(sessionStorage)")).toEqual(["openrev_jumps"]);
   });
 
   test.concurrent("a second page when the tests are faster than the tracker", async ({ v }) => {
@@ -408,6 +413,87 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     expect(await v.seen()).toEqual(YES);
     await v.event();
     expect(v.events.filter((e) => e.type === "pageview").map((e) => [new URL(e.href).pathname, e.referrer])).toEqual([["/b", null]]);
+  });
+
+  /** How often the page was asked for, and that it has come to rest. */
+  const loads = async (v: { asked: string[]; wait: (ms: number) => Promise<void> }, path: string) => {
+    const count = () => v.asked.filter((p) => p === path).length;
+    await v.wait(1500);
+    const before = count();
+    await v.wait(500);
+    expect(count()).toBe(before);
+    return before;
+  };
+  for (const [what, status, to] of [["for good", 301, "/"], ["with another query", 302, "/?from=b"]] as [string, number, string][])
+    test.concurrent(`a second page that's sent back ${what}: one jump, then the original, not counted`, async ({ v }) => {
+      v.tests = [live({ page: "/b" })];
+      v.redirects["/b"] = [status, to];
+      await v.open();
+      expect(await loads(v, "/")).toBe(2);
+      await v.ready();
+      expect([await v.texts(), await v.seen()]).toEqual([[OLD], []]);
+      // And so for the rest of the visit.
+      await v.open();
+      expect(await loads(v, "/")).toBe(3);
+      expect([await v.texts(), await v.seen()]).toEqual([[OLD], []]);
+      expect(v.asked.filter((path) => path === "/b")).toHaveLength(1);
+    });
+
+  test.concurrent("a second page that goes back by itself", async ({ v }) => {
+    v.tests = [live({ page: "/b" })];
+    v.bodies["/b"] = '<h1>Second</h1><script nonce="abc">setTimeout(() => (location.href = "/"), 600)</script>';
+    await v.open();
+    await v.wait(2500);
+    expect(await loads(v, "/")).toBe(2);
+    expect(await v.texts()).toEqual([OLD]);
+  });
+
+  test.concurrent("two tests that send visitors to each other", async ({ v }) => {
+    v.tests = [live({ page: "/b" }), live({ page: "/" }, { key: "back", pages: ["/b"] })];
+    v.bodies["/b"] = "<h1>Second</h1>";
+    await v.open({ pages: ["/", "/b"] });
+    expect([await loads(v, "/"), await loads(v, "/b")]).toEqual([1, 1]);
+    expect([await v.texts(), await v.seen()]).toEqual([["Second"], YES]);
+  });
+
+  test.concurrent("no second page where the browser keeps nothing, for neither version", async ({ v }) => {
+    await v.open({ path: "/about", line: false, script: null });
+    await v.context.addInitScript("Object.defineProperty(window, 'sessionStorage', { get() { throw new Error('blocked'); } })");
+    for (const versions of [ORIGINAL, live({ page: "/b" }).versions]) {
+      v.tests = [live({ page: "/b" }, { versions })];
+      await v.open();
+      await v.ready();
+      expect([new URL(v.page.url()).pathname, await v.texts(), await v.seen()]).toEqual(["/", [OLD], []]);
+    }
+  });
+
+  test.concurrent("back on the first page later, the visitor gets the second one again", async ({ v }) => {
+    v.tests = [live({ page: "/b" })];
+    v.bodies["/b"] = "<h1>Second</h1>";
+    await v.open();
+    await v.page.waitForURL("**/b");
+    await v.wait(3200);
+    await v.open();
+    await v.page.waitForURL("**/b");
+    await v.ready();
+    expect(await v.texts()).toEqual(["Second"]);
+  });
+
+  test.concurrent("the real source is only for the page after the jump", async ({ v }) => {
+    v.answer = 0;
+    v.tests = [live({ page: "/b" })];
+    v.bodies = { "/b": '<h1>Second</h1><a href="/c">Next</a>', "/from": `<a href="${v.base}/">Go</a>` };
+    await v.open({ path: "/about", script: null });
+    await v.page.evaluate("document.cookie = 'openrev_visitor_id=somebody-1; path=/'");
+    await v.page.goto(`${v.base.replace("127.0.0.1", "localhost")}/from`);
+    // The second page has no tracker, the one after it has.
+    await v.page.click("a");
+    await v.page.waitForURL("**/b");
+    await v.set({});
+    await v.page.click("a");
+    await v.page.waitForURL("**/c");
+    await v.event();
+    expect(v.events[0]).toMatchObject({ href: `${v.base}/c`, referrer: `${v.base}/b` });
   });
 
   test.concurrent("the tracker goes on with the id that chose the version", async ({ v }) => {

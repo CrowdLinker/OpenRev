@@ -89,13 +89,14 @@ interface Payload {
   // ---------------------------------------------------------------------------
   // Cookies & ids
   // ---------------------------------------------------------------------------
-  // A test's second page: where the visitor really came from (tests-head.ts).
+  // A test sent the visitor here from another page: where they came from before that (tests-head.ts).
   let from: string = d.referrer;
   try {
-    from = sessionStorage.openrev_from ?? from;
+    const [page, before] = sessionStorage.openrev_from.split(" ");
+    if (page === from) from = before;
     delete sessionStorage.openrev_from;
   } catch {
-    /* storage blocked */
+    /* there's none */
   }
   const VISITOR_COOKIE = "openrev_visitor_id";
   const SESSION_COOKIE = "openrev_session_id";

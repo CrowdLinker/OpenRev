@@ -16,6 +16,9 @@ import { pathOf } from "./page";
 const KNOWN = ["page", "text", "picture", "hide", "show"];
 /** A page can fight back: some set their text again whenever it changes. Then it has its way. */
 const MAX_CHANGES = 200;
+/** A visitor can look at a tested page again, and gets the second one again. A page that always sends them back ends here. */
+const MAX_JUMPS = 10;
+const BACK_MS = 3000;
 const VISIT_MS = 30 * 60_000;
 
 /** A test that's on this page. */
@@ -197,22 +200,62 @@ interface Running {
 
   // ---- the tests ------------------------------------------------------------------
 
-  const FROM = "openrev_from";
-  const ARRIVED = "openrev_arrived";
   let tests: LiveTest[] = [];
   let running: Running[] = [];
   let address = "";
 
+  // ---- the second page ------------------------------------------------------------
+
+  /** Where the visitor was sent: the test, the version if it counts, and the path. Only for the next page. */
+  const JUMP = "openrev_jump";
+  /** By test: how often this visit was sent on, and when. */
+  const JUMPS = "openrev_jumps";
+  const keep = (key: string, value: unknown) =>
+    quietly(() => {
+      sessionStorage.setItem(key, JSON.stringify(value));
+      return true;
+    });
+  const read = <T>(key: string) => quietly(() => JSON.parse(sessionStorage.getItem(key)!) as T | null);
+  const jumps = read<Record<string, [times: number, at: number]>>(JUMPS) || {};
+  /** This test's second page sends visitors back, or away. The rest of the visit gets the original. */
+  function giveUp(key: string) {
+    jumps[key] = [MAX_JUMPS, 0];
+    keep(JUMPS, jumps);
+  }
+
+  /** Nobody is sent on from a page they were just sent to: two tests could send them in a circle. */
+  let sent = read<[key: string, version: string | null, path: string]>(JUMP);
+  if (sent) {
+    quietly(() => sessionStorage.removeItem(JUMP));
+    const [key, version, path] = sent;
+    if (path !== pathOf(location.pathname)) giveUp(key);
+    else if (version) t.saw(key, version);
+  }
+
+  /**
+   * Whether the visitor can be sent to the second page. The browser has to remember it, or a page that sends them back
+   * would never end. The same goes for the original, so that both versions count under the same condition.
+   */
+  function mayJump(key: string): boolean {
+    const [times, at] = jumps[key] || [0, 0];
+    if (times >= MAX_JUMPS || !keep(JUMPS, jumps)) return false;
+    // Nobody reads a page and comes back that fast. The second page has sent them.
+    if (Date.now() - at > BACK_MS) return true;
+    giveUp(key);
+    return false;
+  }
+
   /** Sends the visitor to the second page. Campaign tags and the rest of the address go with them. */
   function leave(run: Running, page: string) {
+    const { key } = run.test;
     const url = new URL(page, location.href);
     url.search = location.search;
     url.hash = location.hash;
+    jumps[key] = [(jumps[key] || [0])[0] + 1, Date.now()];
+    keep(JUMPS, jumps);
+    keep(JUMP, [key, run.counted ? run.version : null, pathOf(page)]);
     // The browser will say that they came from here. The tracker needs to know where they really came from.
-    quietly(() => {
-      sessionStorage.setItem(FROM, d.referrer);
-      if (run.counted) sessionStorage.setItem(ARRIVED, JSON.stringify([run.test.key, run.version]));
-    });
+    quietly(() => sessionStorage.setItem("openrev_from", location.href.split("#")[0] + " " + d.referrer));
     clearTimeout(t!.timer);
     d.documentElement.style.setProperty("opacity", "0", "important");
     t!.timer = w.setTimeout(t!.show, 3000);
@@ -240,7 +283,7 @@ interface Running {
       const changes = test.changes as Changes;
       const page = "page" in changes ? changes.page : null;
       // Someone who came to the second page by themselves isn't part of the test.
-      if (page !== null && (!isOwnPath(page) || pathOf(page) === paths()[0])) continue;
+      if (page !== null && (!isOwnPath(page) || pathOf(page) === paths()[0] || sent || !mayJump(test.key))) continue;
       const { version, counted } = pickVersion({ ...test, needs: (test.needs || []).filter((need) => KNOWN.indexOf(need) < 0) }, t!.unit, Date.now());
       const run: Running = { test, version, counted, on: version !== test.otherwise, parts: "parts" in changes ? changes.parts : [], undo: [], left: MAX_CHANGES };
       if (page !== null && run.on) {
@@ -250,6 +293,7 @@ interface Running {
       next.push(run);
     }
     running = next;
+    sent = null;
     return false;
   }
 
@@ -264,12 +308,6 @@ interface Running {
       if (!live) return t.show(!!t.timer);
       // It came too late, or this browser's owner doesn't want to be counted.
       if (t.late || quietly(() => localStorage.getItem("openrev_ignore") === "true")) return t.show();
-      const arrived = quietly(() => sessionStorage.getItem(ARRIVED));
-      if (arrived) {
-        quietly(() => sessionStorage.removeItem(ARRIVED));
-        const [key, version] = JSON.parse(arrived) as [string, string];
-        t.saw!(key, version);
-      }
       if (live.length) t.unit = unit(!!visits);
       tests = live.filter((test) => test.changes);
       if (!tests.length) return t.show();
