@@ -65,7 +65,7 @@ Keys also follow their user's **Can see revenue** on each website
 gets the same answers as everyone else, without the revenue data:
 
 - These fields are left out wherever they appear: `revenue`, `refunds`, `new_revenue`, `renewal_revenue`,
-  `revenue_per_visitor`, `payments` (a count or a list), `recent_payments`, `customers`, `credited_revenue`,
+  `revenue_per_visitor`, `payments` (a count or a list), `new_payments`, `recent_payments`, `customers`, `credited_revenue`,
   `organic_revenue`, `ai_revenue`, `cost`, `costs`, `profit`, `roas` and `cost_per_customer`. So is `conversion_rate` in the overview and in breakdowns other than goals,
   where it's the share of visitors who paid. Goal, KPI and funnel conversion rates stay.
 - `GET /payments`, `/costs`, `GET /ltv`, `GET /analytics/mrr`, `GET /analytics/mrr/breakdown`, `GET /analytics/retention`, `GET /analytics/profit`, `GET /analytics/failed-payments`, `GET /analytics/traced` and
@@ -143,7 +143,7 @@ Without that header there's no need to rest.
     "visitors": 1532, "new_visitors": 1290, "returning_visitors": 242,
     "sessions": 1904, "pageviews": 4711, "bounce_rate": 0.41, "avg_session_duration": 73.2,
     "revenue": 412300, "refunds": 4900, "new_revenue": 298000, "renewal_revenue": 119200,
-    "payments": 38, "customers": 35, "conversion_rate": 0.021, "revenue_per_visitor": 269.1,
+    "payments": 38, "new_payments": 24, "customers": 35, "conversion_rate": 0.021, "revenue_per_visitor": 269.1,
     "kpi": { "goal": "signup", "conversions": 96, "visitors": 91, "conversion_rate": 0.059 },
     "currency": "USD"
   },
@@ -152,7 +152,7 @@ Without that header there's no need to rest.
 }
 ```
 
-`conversion_rate` = visitors who made a first purchase ÷ visitors (renewals are excluded). `revenue_per_visitor` = revenue ÷ visitors. `kpi` is `null` unless the website has a [#1 KPI](../tracking/goals.md#1-kpi) goal; then `kpi.conversions` = completions of that goal in the range, `kpi.visitors` = distinct visitors who completed it, and `kpi.conversion_rate` = `kpi.visitors` ÷ `visitors`. In `range`, `from` and `to` are epoch milliseconds and `to` is exclusive. Add `compare=0` to skip the previous period.
+`conversion_rate` = visitors who made a first purchase ÷ visitors (renewals are excluded). `revenue_per_visitor` = revenue ÷ visitors. `payments` and `revenue` include renewals. `new_payments` and `new_revenue` are new sales only, before refunds. `customers` here is everyone who paid in the range, for a renewal too, and also without a known visitor. `kpi` is `null` unless the website has a [#1 KPI](../tracking/goals.md#1-kpi) goal; then `kpi.conversions` = completions of that goal in the range, `kpi.visitors` = distinct visitors who completed it, and `kpi.conversion_rate` = `kpi.visitors` ÷ `visitors`. In `range`, `from` and `to` are epoch milliseconds and `to` is exclusive. Add `compare=0` to skip the previous period.
 
 By default a period that isn't over, like today, is compared with the whole previous one. With `compare=elapsed` it's compared with the same part of it: at 10:00, `period=today` compares with yesterday until 10:00. `previous_range` then has the `from` and `to` (exclusive) that `previous` covers.
 
@@ -160,7 +160,7 @@ With [`RAW_MAX_GB`](../self-hosting/configuration.md) set, `range` can say two m
 
 ### `GET /analytics/timeseries`
 
-Returns `data: [{ date, start, visitors, sessions, pageviews, bounce_rate, avg_session_duration, revenue, payments, customers, conversions? }]` — one point per bucket, including empty ones.
+Returns `data: [{ date, start, visitors, sessions, pageviews, bounce_rate, avg_session_duration, revenue, new_revenue, payments, new_payments, customers, conversions? }]` — one point per bucket, including empty ones. `payments` and `revenue` include renewals, `new_payments` and `new_revenue` don't. `customers` here is the visitors who made a first purchase, so it can be lower than in the overview, which counts everyone who paid.
 
 ### `GET /analytics/breakdowns/{dimension}`
 
@@ -168,7 +168,7 @@ Returns `data: [{ date, start, visitors, sessions, pageviews, bounce_rate, avg_s
 curl "$OPENREV/api/v1/analytics/breakdowns/source?period=30d&sort=revenue&limit=20" -H "Authorization: Bearer $KEY"
 ```
 
-Each row: `value`, `meta` (favicon domain for sources, country code for regions/cities), `visitors`, `revenue`, `payments`, `customers`, `conversion_rate`, `revenue_per_visitor`, and when relevant `sessions`, `pageviews`, `bounce_rate`, `avg_session_duration`, `completions` (goals). `sort` = `visitors` (default), `revenue`, `conversion_rate`, `completions`. Revenue that couldn't be linked to a visitor appears as `__unattributed__`.
+Each row: `value`, `meta` (favicon domain for sources, country code for regions/cities), `visitors`, `revenue`, `new_revenue`, `payments`, `new_payments`, `customers`, `conversion_rate`, `revenue_per_visitor`, and when relevant `sessions`, `pageviews`, `bounce_rate`, `avg_session_duration`, `completions` (goals). `customers`, `new_payments` and `new_revenue` count as in the [timeseries](#get-analyticstimeseries). `sort` = `visitors` (default), `revenue`, `conversion_rate`, `completions`. Revenue that couldn't be linked to a visitor appears as `__unattributed__`.
 
 DataFast-style aliases also work: `/analytics/pages`, `/analytics/referrers`, `/analytics/countries`, `/analytics/regions`, `/analytics/cities`, `/analytics/devices`, `/analytics/browsers`, `/analytics/operating-systems`, `/analytics/campaigns`, `/analytics/hostnames`, `/analytics/exit-clicks`, `/analytics/channels`, `/analytics/goals`.
 
@@ -706,6 +706,21 @@ claude mcp add --transport http openrev https://analytics.example.com/mcp --head
 }
 ```
 
-Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_test_size`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `get_heatmap`, `list_funnels`, `get_funnel`, `list_forms`, `get_form_results`, `get_form_answers`, `list_notes`, `get_note_effect`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. Those also need a [box ticked](../guides/assistants.md#what-an-assistant-can-read) for `list_visitors` and `get_visitor`, for the visits in `get_realtime` and the buyers in `list_payments`, and for `get_form_answers`. In `get_form_answers`, text from visitors is in `text_from_visitor`, without links. JSON-RPC batches are limited to 20 requests. While the database is [too busy](#busy-websites), a tool answers with an error that says when to try again.
+Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_test_size`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `get_heatmap`, `list_funnels`, `get_funnel`, `list_forms`, `get_form_results`, `get_form_answers`, `list_notes`, `get_note_effect`, `add_note`, `list_tests`, `get_test`, `create_test`, `start_test`, `stop_test`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. `create_test`, `start_test` and `stop_test` are the other way around: only assistants connected by signing in can use them, [within the limits a person set](../guides/assistants.md#let-an-assistant-run-ab-tests). Assistants also need a [box ticked](../guides/assistants.md#what-an-assistant-can-read) for `list_visitors` and `get_visitor`, for the visits in `get_realtime` and the buyers in `list_payments`, and for `get_form_answers`. In `get_form_answers`, text from visitors is in `text_from_visitor`, without links. JSON-RPC batches are limited to 20 requests. While the database is [too busy](#busy-websites), a tool answers with an error that says when to try again.
+
+An error about a test also has a code, in `structuredContent.error.code`:
+
+| Code | It means |
+| --- | --- |
+| `not_allowed` | The assistant doesn't have this permission here, or not any more |
+| `page_not_allowed` | The test would reach a page outside the limits |
+| `page_taken` | Another test runs on this page |
+| `too_many_live` | As many tests run as may at the same time, or it started 10 within 7 days |
+| `not_checked` | Someone has to look at the changes first |
+| `not_yours` | It didn't make this test |
+| `changed` | The test changed since it was read. Read it again |
+| `over` | The test can't start again, or isn't running |
+| `invalid` | Something in the call is wrong. The text says what |
+| `busy` | The database is too busy. Try again later |
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.

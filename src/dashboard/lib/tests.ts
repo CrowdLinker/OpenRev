@@ -12,9 +12,10 @@ export interface TestItem {
   started_at: number | null;
   ends_at: number | null;
   ended_at: number | null;
-  end_reason: string | null;
   kept_at: number | null;
   updated_at: number;
+  /** The assistant that made or started it. `looked`: it checked the changes itself. Null: a person did. */
+  app: { name: string; looked: boolean } | null;
 }
 
 export interface Difference {

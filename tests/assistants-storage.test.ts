@@ -703,8 +703,8 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
   it("offers the websites a person's own account reaches, with their own view of revenue", async () => {
     const { rt, db, user, allow, exchange } = await setup();
     expect(await grantableSites(rt, user.id)).toEqual([
-      { id: "shop", name: "shop", domain: "shop.example", revenue: true },
-      { id: "blog", name: "blog", domain: "blog.example", revenue: false },
+      { id: "shop", name: "shop", domain: "shop.example", revenue: true, admin: true },
+      { id: "blog", name: "blog", domain: "blog.example", revenue: false, admin: false },
     ]);
     // An instance admin's view of every website is for the dashboard, not for their tokens or assistants.
     const admin = await createUser(db, { email: "admin@example.com", password: "supersecret", isAdmin: true });
@@ -713,7 +713,7 @@ describe.each(engines)("connected assistants on %s", (engine, makeDb) => {
     await exchange(await allow([{ id: "shop", revenue: true }, { id: "blog", revenue: false }]));
     await db.run("UPDATE site_members SET role = 'viewer', can_see_revenue = 0 WHERE site_id = 'shop'");
     await db.run("DELETE FROM site_members WHERE site_id = 'blog'");
-    expect((await listAssistants(rt, user.id))[0].sites).toEqual([{ id: "shop", name: "shop", domain: "shop.example", revenue: false }]);
+    expect((await listAssistants(rt, user.id))[0].sites).toEqual([{ id: "shop", name: "shop", domain: "shop.example", revenue: false, admin: false, tests: null }]);
     // With proxy sign-in, members see every website.
     const proxied: Runtime = { ...rt, config: { ...rt.config, proxyAuth: { secret: "s".repeat(32) } } };
     await db.run("UPDATE users SET proxy_role = 'member', proxy_revenue = 1 WHERE id = ?", [user.id]);

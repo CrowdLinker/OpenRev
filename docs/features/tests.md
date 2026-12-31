@@ -14,7 +14,7 @@ An A/B test shows half of your visitors a new version of a page. After a few wee
 
 ![The form for a new test](../assets/screenshots/test-new.png)
 
-A test runs 2 to 8 whole weeks, because weekdays differ. You set the length before it starts, and nothing about a running test can change. Only one test can run on a page: two would disturb each other.
+A test runs 2 to 8 whole weeks, because weekdays differ. You set the length before it starts, and nothing about a running test can change. Only one test can run on a page: two would disturb each other. Pages that you leave out are left out in every spelling, so `/checkout` leaves out `/Checkout/` too.
 
 ### Show the versions in your code
 
@@ -47,6 +47,10 @@ OpenRev looks at the address where most visitors saw the first page. It opens th
 **When OpenRev can't tell,** the test's page says so. A firewall may turn it away, or this server never opens websites ([`SITE_CHECKS=off`](../self-hosting/configuration.md)). Then only the errors of visitors count. When three of them get one within an hour while other pages work, the owners get an email. If the page still works for nobody 20 minutes later, and three more visitors get an error, the test stops.
 
 The same look comes before the new version is shown to everyone, and goes on for as long as it is. Until you've built the new page in and stopped that, no new test can run on either of the two pages.
+
+### Tests by an assistant
+
+An [assistant](../guides/assistants.md#let-an-assistant-run-ab-tests) can make and start tests too, if you allow it when you connect it. You choose the pages, how many at a time, and for how long. The list says which tests an assistant started, and one button stops them all.
 
 ## The result
 

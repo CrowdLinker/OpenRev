@@ -12,7 +12,7 @@ export function PageList({ label, help, value, example = "/pricing\n/blog/*", on
       <span className="label">{label}</span>
       <textarea
         className="input font-mono"
-        rows={3}
+        rows={Math.min(8, Math.max(3, text.split("\n").length))}
         value={text}
         placeholder={example}
         onChange={(e) => {

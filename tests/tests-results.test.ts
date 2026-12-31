@@ -406,6 +406,13 @@ describe.each([
     expect((await call("ann", "GET", `/${id}`)).report).toMatchObject({ conversions: 0 });
     await db.run("UPDATE tests SET result = '{\"secret\":1}'");
     for (const path of ["", `/${id}`]) expect(JSON.stringify(await call("eve", "GET", path))).not.toContain("secret");
+    // A stop for harm tells how sales went. Without the right to see revenue, it's a stop like any other.
+    const how = async (who: string, reason: string) => {
+      await db.run("UPDATE tests SET status = 'ended', ended_at = ?, end_reason = ?, result = NULL WHERE id = ?", [START + DAY, reason, id]);
+      return JSON.stringify([await call(who, "GET", ""), await call(who, "GET", `/${id}`)]);
+    };
+    expect(await how("eve", "harm")).toBe(await how("eve", "stopped"));
+    expect(await how("ann", "harm")).not.toBe(await how("ann", "stopped"));
     // No email without a mail server, for a flag, or on a demo.
     sent = [];
     const flag = await call("ann", "POST", "", { name: "Beta", kind: "flag" });

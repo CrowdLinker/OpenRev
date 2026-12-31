@@ -71,6 +71,8 @@ export interface SiteSettings {
   forms?: FormSettings;
   /** The tests and flags that are on (services/tests.ts). */
   tests?: { live: StoredTest[] };
+  /** Before an assistant starts a test that changes the page, a person has to look at it. Otherwise the assistant may do that itself. */
+  personLooks?: boolean;
 }
 
 export interface Site {

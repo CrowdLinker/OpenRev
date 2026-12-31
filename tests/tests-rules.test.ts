@@ -66,6 +66,7 @@ describe("two tests on one page", () => {
     expect(sharedPage({ pages: ["/shop/*"], not: ["/shop/cart"] }, { pages: ["/shop/cart"] })).toBeNull();
     expect(sharedPage({ pages: ["/pricing"] }, { not: ["/pri*"] })).toBeNull();
     expect(sharedPage({ pages: ["/shop/*"] }, { not: ["/shop/*"] })).toBeNull();
+    expect(sharedPage({ pages: ["/Shop/cart"] }, { not: ["/shop/*"] })).toBeNull();
     // Only a part of them is left out.
     expect(sharedPage({ pages: ["/shop/*"] }, { not: ["/shop/a*"] })).toBe("/shop/*");
     expect(sharedPage({ pages: ["/a", "/b"] }, { pages: ["/c"] })).toBeNull();
