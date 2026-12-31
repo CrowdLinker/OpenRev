@@ -35,8 +35,7 @@ A cheap customer who leaves in the second month wasn't cheap. This table shows, 
 - **Subscribers:** those of them who subscribed. The months are about them.
 - **1 to 12 months:** the share still paying, with the numbers behind it.
 - **Cost per customer** and **Paid back:** when there are [costs](../revenue/costs.md), as in the Profit report. Paid back
-  is how long after their first payment these customers had paid what they cost. It includes renewals that only name
-  their subscription, which the Profit report can't assign to a customer, so it can be shorter here.
+  is how long after their first payment these customers had paid what they cost.
 
 The months start at someone's first subscription payment. Each month is checked a week later, as a renewal can be late.
 There, a subscriber is one of these:
@@ -88,8 +87,9 @@ webhook event so that a subscription's first payment counts ([details](../revenu
 - **A later payment** with the same subscription id counts as a reactivation.
 - **Upgrades and downgrades** show up as expansion or contraction when a payment for a new amount arrives.
 - **A subscription that moves to another website's product** ends here at that moment, if you use
-  [Products to count](../revenue/README.md#several-products-in-one-account). Stripe reports the move at once, Polar and RevenueCat with the
-  first payment for the new product. If the change itself costs nothing, that's the next renewal.
+  [Products to count](../revenue/README.md#several-products-in-one-account). Stripe reports the move at once, and
+  so does Creem with `subscription.update`. The others report it with the first payment for the new product. If the
+  change itself costs nothing, that's the next renewal.
 - **Refunds don't change MRR.** It measures recurring commitments; [Revenue](dashboard.md) shows refunds.
 - **Mid-cycle proration charges** (for example Stripe with `proration_behavior: always_invoice`) count as the subscription's
   MRR until its next full renewal. For Stripe, `customer.subscription.updated` tells the plan's full price, so MRR uses

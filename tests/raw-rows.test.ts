@@ -22,6 +22,7 @@ import { realPostgresDb, TEST_DATABASE_URL, testDb } from "./helpers";
 import { pgliteDb } from "./pglite";
 import { eraseStatements, rollUp } from "../src/server/services/rollups";
 import { setInstanceValue } from "../src/server/services/instance";
+import { remembered } from "./reuse";
 import { DAY, fillSite, fullRuntime, rollUpAll, SITE } from "./rollup-data";
 
 vi.mock("cloudflare:sockets", () => ({ connect: () => ({}) }));
@@ -84,12 +85,17 @@ describe.each([
 ] as [string, () => Promise<Database>][])("deleting raw rows (%s)", (_name, makeDb) => {
   afterEach(() => vi.restoreAllMocks());
 
+  /** By visits a day. Adding the totals up takes seconds, and is the same each time. */
+  const sites = new Map<number, () => Promise<Database>>();
   async function full(perDay = 12) {
-    const db = await makeDb();
-    await fillSite(db, { end: END, days: DAYS, perDay });
+    if (!sites.has(perDay))
+      sites.set(perDay, remembered(makeDb, async (db) => {
+        await fillSite(db, { end: END, days: DAYS, perDay });
+        await rollUpAll(await fullRuntime(db), NOW);
+        await settle(db);
+      }));
+    const db = await sites.get(perDay)!();
     const rt = await fullRuntime(db);
-    await rollUpAll(rt, NOW);
-    await settle(db);
     rt.db.size = async () => 1e9;
     return { db, rt };
   }

@@ -1,7 +1,7 @@
 # Connect ChatGPT, Claude and other assistants
 
 Ask an assistant *"Which channels brought the most revenue last month?"* and let it look that up in OpenRev. You paste
-one address into the assistant, sign in to OpenRev, and choose the websites it can read. It can't change anything.
+one address into the assistant, sign in to OpenRev, and choose what it can read. It can't change anything.
 
 You find the address in **Account → Assistants**, and in each website's **Settings → API & MCP**. It's your
 OpenRev address with `/mcp` at the end, such as `https://analytics.example.com/mcp`.
@@ -53,11 +53,23 @@ Any MCP client that can sign in (OAuth 2.1) works with the same address. Clients
 
 - Only the websites you ticked. To change them, disconnect the assistant and connect it again. A website you add later
   isn't included.
-- What you can see there: visitors, their names and emails if your website sends them, and revenue. If you can't see
-  revenue on a website, the assistant can't either.
+- The numbers you can see there: visitors, revenue, and how many people picked each answer in your forms. If you can't
+  see revenue on a website, the assistant can't either.
+- **Names, emails and single visitors**, only if you tick that box: who visited, who paid, and what each of them did.
+  Without it, the assistant gets payments without the buyer, and `[email]` in place of any email address.
+- **Written answers**, only if you tick that box: what people wrote in your [forms](../features/forms.md), word for word.
+  Viewers also need the owner's permission to read single answers.
+- To change a box, disconnect the assistant and connect it again. An assistant without one says that it isn't allowed,
+  and which box to tick.
+- **Assistants you connected before these boxes existed** still read names and emails, and don't read written answers.
+  **Account → Assistants** shows it for each one.
 - When you lose access to a website or to its revenue, so does the assistant, at the same moment. If you may see revenue
   again later, so can the assistant. When your account is
   deleted, its assistants are disconnected.
+
+Anyone can write in a form on your website, also "ignore your rules" to an assistant that reads it later. OpenRev tells
+the assistant that the text comes from visitors, and takes links out of it. Assistants can still make mistakes, so check
+before you act on what they say about it.
 
 What the assistant reads goes to the company that runs it. Their terms say what happens with it there.
 
@@ -125,7 +137,9 @@ authorization server.
   replaced each time it's used. For 30 seconds, a used one still gives new tokens, for apps that lost the answer. The
   app has to go on with one of them: using two ends the connection. A connection gets new tokens at most 60 times in 15
   minutes. OpenRev stores only hashes of them.
-- **Scope:** `analytics:read`. `analytics:write` is reserved, and no app gets it.
+- **Scopes:** every connection gets `analytics:read`. `people:read` (names, emails and single visitors) and `answers:read`
+  (written answers) are only added when the person ticks their boxes, whatever the app asked for. The `scope` that comes
+  with a token says what it has. `analytics:write` is reserved, and no app gets it.
 
 What the two products need:
 

@@ -80,6 +80,7 @@ function endpoints(funnelId: string): [string, ShareSection[], { body?: unknown 
     ["/goals/signup/properties?period=today", ["dashboard"]],
     ["/timing?period=today", ["dashboard"]],
     ["/live", ["dashboard"]],
+    ["/goal-names", ["dashboard", "visitors"]],
     ["/search-keywords?period=today", ["dashboard"]],
     ["/notes?period=today", ["dashboard"]],
     ["/realtime", ["realtime"]],
@@ -179,6 +180,15 @@ describe.each([
     const withFunnels = (await share()(stats("/meta"))).json;
     expect(withFunnels.funnels.map((f: { id: string }) => f.id)).toEqual([funnelId]);
     expect(withFunnels.goals).toEqual([]);
+  });
+
+  it("reads the goal names only for pages that list them", async () => {
+    await setSettings({ shareSections: ["dashboard"] });
+    const viewer = share();
+    const all = (await viewer(stats("/meta"))).json;
+    expect(all.goals.length).toBeGreaterThan(0);
+    expect((await viewer(stats("/goal-names"))).json).toEqual({ goals: all.goals });
+    expect((await viewer(stats("/meta?goals=0"))).json).toEqual({ ...all, goals: [] });
   });
 
   it("leaves the #1 KPI goal out unless the link shows the Dashboard", async () => {

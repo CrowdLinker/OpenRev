@@ -64,7 +64,8 @@ export async function cachedShareStats(c: Context<AppEnv>, next: Next, stored: u
       res.headers.delete("Cache-Control");
       res.headers.set(CACHE_STATUS_HEADER, "HIT");
       // How long the database took (routes/stats.ts): this time, nothing.
-      if (res.headers.has("Server-Timing")) res.headers.set("Server-Timing", "db;dur=0");
+      const timing = res.headers.get("Server-Timing");
+      if (timing) res.headers.set("Server-Timing", timing.replace(/db;dur=\d+/, "db;dur=0"));
       return res;
     }
   } catch (err) {

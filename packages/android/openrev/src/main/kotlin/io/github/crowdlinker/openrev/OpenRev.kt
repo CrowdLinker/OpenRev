@@ -28,7 +28,7 @@ import kotlin.coroutines.suspendCoroutine
  */
 public object OpenRev {
     /** The SDK's version. */
-    public const val VERSION: String = "0.1.0"
+    public const val VERSION: String = "0.1.1"
 
     private const val TAG = "OpenRev"
 

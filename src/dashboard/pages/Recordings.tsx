@@ -1,6 +1,7 @@
 import { AlertTriangle, ArrowLeft, CreditCard, DollarSign, MousePointerClick, Play, Target, Trash2, Video, X } from "lucide-react";
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import { lazy, useState, type ReactNode } from "react";
 import { Link, useLocation, useSearch } from "wouter";
+import { Later } from "../components/Boundary";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { recordingLink, useReplay } from "../components/RecordingsLink";
 import { Badge, Button, Card, DeviceIcon, Empty, ErrorBox, Favicon, Flag, Loading, Spinner } from "../components/ui";
@@ -250,9 +251,9 @@ export function RecordingPage({ id }: { id: string }) {
         </div>
         <ErrorBox error={failed} />
         <Card className="p-3 sm:p-4">
-          <Suspense fallback={<Loading />}>
+          <Later fallback={<Loading />}>
             <Player base={base!} parts={Number(r.parts)} startedAt={Number(r.started_at)} events={data.events} payments={data.payments} currency={data.currency} />
-          </Suspense>
+          </Later>
         </Card>
         {data.others.length > 0 && (
           <Card className="p-4">

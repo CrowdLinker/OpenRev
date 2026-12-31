@@ -3,6 +3,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { inject, onTestFinished } from "vitest";
 import { postgresSize, toPostgresPlaceholders } from "../src/server/db/postgres";
 import { normalizeParams, type Database, type SqlValue, type Statement } from "../src/server/db/types";
+import { reused } from "./reuse";
 
 /** What pglite-setup.ts prepared, read once per test file. */
 const prepared = new Map<string, Promise<Blob>>();
@@ -12,15 +13,22 @@ function copyOf(file: string): Promise<Blob> {
   return blob;
 }
 
+async function newPglite(which: "empty" | "migrated"): Promise<Database> {
+  const { pg, db } = openPglite(await copyOf(inject("pglite")[which]));
+  await pg.waitReady;
+  return db;
+}
+const migrated = reused(() => newPglite("migrated"));
+
 /**
- * In-process PostgreSQL (WASM) used to check that every query also runs on Postgres. Every call gives a database of its
- * own, with the full schema. `migrate: false` leaves it empty, for upgrade tests that apply older migrations first.
+ * In-process PostgreSQL (WASM) used to check that every query also runs on Postgres. Every call gives a database with
+ * the full schema and nothing in it, which another test of the file may have used before (reuse.ts): a copy takes a
+ * third of a second and 200 MB. `migrate: false` gives a new one without a schema, for upgrade tests that apply older
+ * migrations first.
  */
 export async function pgliteDb(opts: { migrate?: boolean } = {}): Promise<Database> {
-  const files = inject("pglite");
-  const { pg, db } = openPglite(await copyOf(opts.migrate === false ? files.empty : files.migrated));
-  await pg.waitReady;
-  // A copy holds about 200 MB until it's closed. One made for a whole file (in beforeAll) is closed by its file, or stays.
+  if (opts.migrate !== false) return migrated();
+  const db = await newPglite("empty");
   try {
     onTestFinished(() => db.close!());
   } catch {

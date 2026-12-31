@@ -7,6 +7,7 @@ import { splitSql, unlimitedReads, type Database } from "./types";
  * Migrations are applied automatically on startup (or on the first request on
  * Cloudflare Workers) so self-hosters never have to run a migration command.
  * Never edit a migration that has shipped: append a new one instead.
+ * On D1 they run in batches, sometimes several in one, so each is only SQL that can run in a transaction.
  */
 export const migrations: { id: number; name: string; sql: string }[] = [
   {
@@ -1369,6 +1370,18 @@ CREATE INDEX IF NOT EXISTS error_visits_ts ON error_visits (ts);
 `,
   },
   {
+    id: 42,
+    name: "real and fake crawlers",
+    // What the crawler's address said, when the website's server sent it (services/crawler-lists.ts). `hits` stays what
+    // is counted: `verified_hits` are the ones of them from an address of the operator. `fake_hits` aren't in `hits`.
+    sql: `
+ALTER TABLE crawler_stats ADD COLUMN verified_hits INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE crawler_stats ADD COLUMN fake_hits INTEGER NOT NULL DEFAULT 0;
+-- When a website last had a real one, before another is called fake.
+CREATE INDEX IF NOT EXISTS crawler_stats_verified ON crawler_stats (site_id, ts) WHERE verified_hits > 0;
+`,
+  },
+  {
     id: 43,
     name: "failed payments",
     // Payments that failed (services/failed-payments.ts), one row for each invoice or one-time payment, however often it
@@ -1464,12 +1477,64 @@ CREATE TABLE IF NOT EXISTS share_opens (
 `,
   },
   {
-    // 42 is taken by other work.
     id: 45,
     name: "the part of a payment that counts",
     // Of a sale stored without the app store's share: which part of the price it is, for its refund. NULL: all of it.
     sql: `
 ALTER TABLE payments ADD COLUMN counted_share DOUBLE PRECISION;
+`,
+  },
+  {
+    id: 46,
+    name: "public numbers",
+    // Revenue an owner shows in public (services/public-numbers.ts). enabled: it's read once a day. shared: anyone with
+    // the token sees it. settings: what's shown. look: what the last look that worked found. tried_at: when the last look
+    // began, NULL for now. problem: why it failed. connections: a hash of the connected providers it was done with.
+    sql: `
+CREATE TABLE IF NOT EXISTS public_numbers (
+  site_id TEXT PRIMARY KEY,
+  token TEXT NOT NULL UNIQUE,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  shared INTEGER NOT NULL DEFAULT 0,
+  settings TEXT NOT NULL,
+  look TEXT,
+  tried_at BIGINT,
+  problem TEXT,
+  connections TEXT,
+  created_at BIGINT NOT NULL
+);
+`,
+  },
+  {
+    id: 47,
+    name: "whether the website is up",
+    // Site Health's look every few minutes (services/uptime-state.ts). uptime_days: for how long a day it was seen up and
+    // down; the rest wasn't measured. uptime_outages: an open one has no ended_at. sure: 0 when nobody saw it end.
+    sql: `
+CREATE TABLE IF NOT EXISTS uptime_days (
+  site_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  up_ms BIGINT NOT NULL DEFAULT 0,
+  down_ms BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, day)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS uptime_outages (
+  site_id TEXT NOT NULL,
+  started_at BIGINT NOT NULL,
+  ended_at BIGINT,
+  reason TEXT NOT NULL,
+  sure INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (site_id, started_at)
+) WITHOUT ROWID;
+`,
+  },
+  {
+    id: 48,
+    name: "assistants and names",
+    // Names, emails and single visitors have a permission of their own (lib/assistants.ts). Assistants connected before
+    // could read them, and keep that. They don't get what visitors wrote in forms.
+    sql: `
+UPDATE assistants SET scope = 'analytics:read people:read' WHERE scope = 'analytics:read';
 `,
   },
 ];
@@ -1524,7 +1589,7 @@ export const MIGRATION_LOCK = 4_170_301_990;
  * others wait for it, and it's released at commit or rollback, or when the connection drops, so a crash can't leave it
  * held. A transaction-level lock also works through PgBouncer's transaction pooling, where a session lock would not.
  * Elsewhere `fn` runs directly: SQLite has one writer. D1 can't hold a transaction open across calls, so there `migrate`
- * sends each migration as one batch.
+ * sends migrations as batches.
  */
 function migrationStep<T>(db: Database, fn: (db: Database) => Promise<T>): Promise<T> {
   if (db.dialect !== "postgres" || !db.transaction) return fn(db);
@@ -1533,6 +1598,13 @@ function migrationStep<T>(db: Database, fn: (db: Database) => Promise<T>): Promi
     return fn(tx);
   });
 }
+
+/**
+ * How many batches `migrate` plans on D1 at most. The Free plan allows 50 queries per request, a batch counts as one, and
+ * the request needs some for itself. A batch has several migrations only when more than these are missing, so that a big
+ * database has little to do in each.
+ */
+const MAX_BATCHES = 30;
 
 export async function migrate(db: Database): Promise<void> {
   // Like every migration statement, not under DATABASE_STATEMENT_TIMEOUT.
@@ -1551,23 +1623,30 @@ export async function migrate(db: Database): Promise<void> {
     await create();
     applied = await readApplied();
   }
-  for (const m of migrations) {
-    if (applied.has(m.id)) continue;
-    if (db.limitedQueries) {
-      // One query for each, and the change and its row together or not at all. If only the change was saved, every later
-      // start would fail on it. A query above D1's limit, a busy D1 or a lost connection could do that.
+  const missing = () => migrations.filter((m) => !applied.has(m.id));
+  if (db.limitedQueries) {
+    const size = Math.ceil(missing().length / MAX_BATCHES);
+    for (let next = missing().slice(0, size); next.length; next = missing().slice(0, size)) {
+      // Each change and its row together or not at all. If only the change was saved, every later start would fail on it.
+      // A query above D1's limit, a busy D1 or a lost connection could do that.
       try {
         // The row comes first: if another isolate applied it meanwhile, this fails on its key before anything changes.
-        await db.batch([
-          { sql: "INSERT INTO _migrations (id, name, applied_at) VALUES (?, ?, ?)", params: [m.id, m.name, Date.now()] },
-          ...splitSql(migrationSql(m, db.dialect)).map((sql) => ({ sql })),
-        ]);
+        await db.batch(
+          next.flatMap((m) => [
+            { sql: "INSERT INTO _migrations (id, name, applied_at) VALUES (?, ?, ?)", params: [m.id, m.name, Date.now()] },
+            ...splitSql(migrationSql(m, db.dialect)).map((sql) => ({ sql })),
+          ]),
+        );
+        for (const m of next) applied.add(m.id);
       } catch (err) {
         applied = await readApplied().catch(() => applied);
-        if (!applied.has(m.id)) throw err;
+        // Another isolate may have applied only some of them. Then the others are still missing, and come next.
+        if (!next.some((m) => applied.has(m.id))) throw err;
       }
-      continue;
     }
+    return;
+  }
+  for (const m of missing()) {
     await migrationStep(db, async (tx) => {
       // Another process may have applied it while this one waited for the lock.
       if (await tx.first("SELECT id FROM _migrations WHERE id = ?", [m.id])) return;

@@ -27,7 +27,9 @@ curl https://analytics.example.com/api/v1/analytics/overview \
 | Website key | `or_` | Website → Settings → API & MCP | One website (inferred). |
 | Account token | `ort_` | Account → Account tokens | Every website you can access — add `websiteId=<id>` to each request. |
 
-Keys act with the current role of the user who created them on each website. Viewers can only read: sending payments, goals, identities and crawler requests (`POST /payments`, `/goals`, `/identify`, `/crawls`), deleting payments, erasing a person (`POST /erase`), changing costs and the MCP tools `add_note`, `add_costs` and `delete_costs` require the **admin** role (the REST API answers `403` otherwise). Keep keys server-side.
+Keys act with the current role of the user who created them on each website. Viewers can only read: sending payments, goals, identities and crawler requests (`POST /payments`, `/goals`, `/identify`, `/crawls`), deleting payments and answers to forms, erasing a person (`POST /erase`), changing costs and the MCP tools `add_note`, `add_costs` and `delete_costs` require the **admin** role (the REST API answers `403` otherwise). Keep keys server-side.
+
+A key reads all that its user may read: also names and emails, and what visitors wrote in [forms](#forms). That includes keys you made before forms existed. Assistants connected by signing in have [permissions for these](../guides/assistants.md#what-an-assistant-can-read) instead.
 
 Responses use an envelope:
 
@@ -73,6 +75,8 @@ gets the same answers as everyone else, without the revenue data:
 - Funnels stop before their first payment step: that step and the ones after it count customers.
 - Visitor profiles have no `payments` or `revenue`.
 - `POST /payments` still records the payment, but returns only its `id` and `transaction_id`.
+- `GET /forms` and `/forms/{formId}/results` have no customers and no `bought_after`. A form that only buyers see is `hidden`:
+  its results are only shares, and its single answers answer `403`.
 - Over MCP, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced` and `list_visitors` with
   `customers_only` return an error, and the other tools leave out the same fields.
 
@@ -297,11 +301,11 @@ Google search keywords in the range, when [Search Console is connected](../featu
 
 ### `GET /analytics/crawlers`
 
-Crawler requests in the range, as [reported by the website's server](../features/ai-crawlers.md). `data.summary` has `hits`, the hits per category (`ai_training`, `ai_search`, `ai_user`, `search`), `crawlers`, `pages`, and `ai_visitors`, `ai_sessions` and `ai_revenue`: visits and revenue from the AI channel, without clicks on [ChatGPT ads](../tracking/channels.md#chatgpt-ads). `data.timeseries` has the hits per category for each day (or week, or month), `data.crawlers` has `name`, `operator`, `category`, `hits`, `pages` and `last_seen` per crawler, and `data.pages` the 50 most requested pages with their `crawlers`. `category` narrows `crawlers` and `pages` to one category. Hits are counted per day in the website's timezone, so they cover every day the range overlaps (`period=24h` reads yesterday and today), while the AI visits and revenue use the exact range. `data.ai_pages` has [one row per page](../features/ai-crawlers.md#what-ai-reads-and-what-it-brings-you): `path`, `reads` (without search engines and files such as `robots.txt`), of these `ai_training`, `ai_search` and `ai_user`, and the visits from AI that started on the page: `visitors`, `sessions`, `customers` (first purchases) and `revenue`. `page_sort` is what it's sorted by, most first: any of these but `path` and `sessions` (default `reads`). `unvisited=1` keeps only pages with reads and without visitors, and `limit` is the number of rows (default 50, up to 500) out of `data.ai_pages.total`. `data.ai_pages.from` is the date it starts on when that's later than the range, else `null`. `data.pattern` is a regular expression (source, case-insensitive) that matches every crawler OpenRev knows, for your server code. Filters don't apply.
+Crawler requests in the range, as [reported by the website's server](../features/ai-crawlers.md). `data.summary` has `hits`, the hits per category (`ai_training`, `ai_search`, `ai_user`, `search`), `verified` (of these hits, those from an address the operator publishes), `fake` (requests that only claimed to be a crawler, in no other number), `crawlers`, `pages`, and `ai_visitors`, `ai_sessions` and `ai_revenue`: visits and revenue from the AI channel, without clicks on [ChatGPT ads](../tracking/channels.md#chatgpt-ads). `data.timeseries` has the hits per category for each day (or week, or month), `data.crawlers` has `name`, `operator`, `category`, `hits`, `verified`, `checkable` (whether the operator publishes its addresses), `pages` and `last_seen` per crawler, `data.fake` has `name`, `operator`, `category`, `hits` and `last_seen` for the fake ones, and `data.pages` the 50 most requested pages with their `crawlers`. `category` narrows `crawlers`, `fake` and `pages` to one category. Hits are counted per day in the website's timezone, so they cover every day the range overlaps (`period=24h` reads yesterday and today), while the AI visits and revenue use the exact range. `data.ai_pages` has [one row per page](../features/ai-crawlers.md#what-ai-reads-and-what-it-brings-you): `path`, `reads` (without search engines, files such as `robots.txt`, and requests that aren't real), of these `ai_training`, `ai_search` and `ai_user`, and the visits from AI that started on the page: `visitors`, `sessions`, `customers` (first purchases) and `revenue`. `page_sort` is what it's sorted by, most first: any of these but `path` and `sessions` (default `reads`). `unvisited=1` keeps only pages with reads and without visitors, and `limit` is the number of rows (default 50, up to 500) out of `data.ai_pages.total`. `data.ai_pages.from` is the date it starts on when that's later than the range, else `null`. `data.pattern` is a regular expression (source, case-insensitive) that matches every crawler OpenRev knows, for your server code. Filters don't apply.
 
 ### `GET /analytics/health`
 
-What's wrong with the website now and what to do about it ([Site Health](../features/site-health.md)). `data.problems` has the open ones, worst first: `kind` (`script_quiet`, `page_error`, `not_found`, `payments_untraced`, `page_quiet`, `slow_page`, `script_error`, and from the [daily look](../features/site-health.md#a-daily-look-at-your-website) `site_down`, `certificate`, `no_https`, `robots_blocked`, `broken_page`, `tags_lost`, `noindex`, `no_script`, `mixed_content`, `canonical_away`, `missing_tags`, `no_sitemap`), `target` (the page's path, with its host when that isn't the website's domain, a reason, an error's id, or empty), `level` (`high`, `medium` or `low`), `visits`, `revenue`, `title`, `text`, `fix`, `started_at` and `detail`. `data.ignored` has those an admin ignored, `data.ended` the last 50 that ended in the last 30 days, with `ended_at`. `data.pageviews` counts the last 7 days, `data.enough` is false when that's too few to tell what's normal, `data.last_pageview` is when the last one came in, and `data.status_share` is the share whose page's status is known. `data.checked_at` is null until the first check. `data.site_check` is about the daily look at the website: whether it's `on`, `checked_at`, `outcome` (`ok`, `refused`, `not_allowed` by robots.txt, `no_answer`, or `no_visits` in the last 30 days, so it wasn't opened) and how many `pages` it opened. `data.page_errors` says whether [errors on pages](../features/site-health.md#errors-on-your-pages) are collected (`on`), whether any was `collected` in the last 7 days, and `left_out`: the days on which a limit left some out (`day`, `errors`). The `detail` of a `script_error` has `type` (`error`, `script` or `style`), `visitors`, `pages` and `browsers`; `message`, `file` and `line` only for keys of owners and admins; and `sales` only for keys that see revenue: a `verdict` (`costs`, `unclear`, `too_early`, or `too_many`: not among the 10 that are compared), and the `visitors` and how many `bought`, `with` the error and `without` it on `page`, compared `at`. No date range or filters.
+What's wrong with the website now and what to do about it ([Site Health](../features/site-health.md)). `data.problems` has the open ones, worst first: `kind` (`script_quiet`, `page_error`, `not_found`, `payments_untraced`, `page_quiet`, `slow_page`, `script_error`, and from the [daily look](../features/site-health.md#a-daily-look-at-your-website) `site_down`, `certificate`, `no_https`, `robots_blocked`, `broken_page`, `tags_lost`, `noindex`, `no_script`, `mixed_content`, `canonical_away`, `missing_tags`, `no_sitemap`), `target` (the page's path, with its host when that isn't the website's domain, a reason, an error's id, or empty), `level` (`high`, `medium` or `low`), `visits`, `revenue`, `title`, `text`, `fix`, `started_at` and `detail`. `data.ignored` has those an admin ignored, `data.ended` the last 50 that ended in the last 30 days, with `ended_at`. Outages (`offline`) that ended aren't in it but in `data.uptime.outages`. `data.pageviews` counts the last 7 days, `data.enough` is false when that's too few to tell what's normal, `data.last_pageview` is when the last one came in, and `data.status_share` is the share whose page's status is known. `data.checked_at` is null until the first check. `data.site_check` is about the daily look at the website: whether it's `on`, `checked_at`, `outcome` (`ok`, `refused`, `not_allowed` by robots.txt, `no_answer`, or `no_visits` in the last 30 days, so it wasn't opened) and how many `pages` it opened. `data.uptime` is about the [look every few minutes](../features/site-health.md#is-the-website-up): whether it's `on`, the `path` it asks for, `state` (`up`, `down`, `unknown`, or `waiting` for the first look), `why` it can't tell (`refused`, `visitors` load pages though it gets no answer, `not_allowed` by robots.txt, `no_visits`, `never` reached, `server` for OpenRev's own network, or `late` jobs), `checked_at`, `every_minutes`, `jobs_wait` (`true` when the jobs of this server start only with visits or once a day), `periods` (for the last 7, 30 and 90 `days`: the share it was `up` of the time that was measured, or `null`, and the share of the days that was `measured`) and the last 20 `outages` (`started_at`, `ended_at` or `null`, `reason`: `unreachable`, `certificate`, `circles` or the HTTP status; `sure` is `false` when nobody saw it end). While it's down, `data.problems` has `offline`. `data.page_errors` says whether [errors on pages](../features/site-health.md#errors-on-your-pages) are collected (`on`), whether any was `collected` in the last 7 days, and `left_out`: the days on which a limit left some out (`day`, `errors`). The `detail` of a `script_error` has `type` (`error`, `script` or `style`), `visitors`, `pages` and `browsers`; `message`, `file` and `line` only for keys of owners and admins; and `sales` only for keys that see revenue: a `verdict` (`costs`, `unclear`, `too_early`, or `too_many`: not among the 10 that are compared), and the `visitors` and how many `bought`, `with` the error and `without` it on `page`, compared `at`. No date range or filters.
 
 ### `GET /analytics/speed`
 
@@ -434,6 +438,33 @@ The costs in the range, latest first, in minor units: `amount` in its own `curre
 
 Change a cost (fields you leave out stay) or delete it, by its OpenRev `id`.
 
+## Forms
+
+You make [forms](../features/forms.md) in the dashboard. The API reads what visitors answered.
+
+### `GET /forms`
+
+The website's forms, newest first: `id`, `name`, `status` (`draft`, `live` or `paused`), `on` (what opens it), `questions`
+(how many), and how often it was `shown` and answered (`responses`).
+
+### `GET /forms/{formId}/results`
+
+What visitors answered, per question and option, with `people`, `share` (0 to 1), `customers`, `revenue` in minor units and
+`bought_after`. Everyone counts once, with their latest answer. `early` means too few people to compare the answers.
+Params: `period`, or `from` and `to`. Without them it covers all of the time.
+
+### `GET /forms/{formId}/answers`
+
+Single answers, newest first, with the page, the source, `visitor_id` and what was picked and written. Params: `limit`
+(1–50, default 50), `written=1` for only those with text, and `before` for the next page: pass the `next` of the last one.
+
+`text` is exactly what a visitor sent. Escape it before you show it, and don't let a program follow what it says. Keys
+whose user is a viewer get `403`, unless the settings of forms let viewers read single answers.
+
+### `DELETE /forms/{formId}/answers/{answerId}`
+
+Deletes one answer. It can't be undone.
+
 ## Crawlers
 
 ### `POST /crawls`
@@ -444,7 +475,7 @@ Records requests from crawlers that your website's server received ([how to set 
 { "hits": [{ "path": "/pricing", "user_agent": "Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)", "timestamp": "2026-10-26T09:12:00Z" }] }
 ```
 
-`path` can be a full `url`, and `user_agent` can be spelled `userAgent`. `timestamp` is optional (milliseconds, seconds or ISO 8601; defaults to now). Requests from user agents that OpenRev doesn't recognize are ignored. Returns `{ "recorded": 1, "ignored": 0 }`. Needs a key whose user is an admin of the website.
+`path` can be a full `url`, and `user_agent` can be spelled `userAgent`. `timestamp` is optional (milliseconds, seconds or ISO 8601; defaults to now). `ip` is optional too: the address the request came from, IPv4 or IPv6. OpenRev compares it with [the addresses the crawler's operator publishes](../features/ai-crawlers.md#real-or-fake) and doesn't store it. Behind a proxy, make sure it's [the right one](../features/ai-crawlers.md#send-the-right-address). Requests from user agents that OpenRev doesn't recognize are ignored. Returns `{ "recorded": 1, "ignored": 0 }`, and also `verified` and `fake` if any request had an `ip`. The fake ones are part of `recorded`, but not of the hits in the report. Needs a key whose user is an admin of the website.
 
 ## Goals
 
@@ -564,7 +595,7 @@ It goes down while the job catches up, and isn't there when nothing waits.
 
 OpenRev includes a [Model Context Protocol](https://modelcontextprotocol.io) server (Streamable HTTP) at `https://YOUR-OPENREV/mcp`, so AI assistants can answer questions like *"Which channels drove the most revenue last month?"* or *"Show me the journey of my last 5 customers"*.
 
-**ChatGPT, Claude and other assistants that can sign in** need only that address: you sign in to OpenRev and choose the websites. See [Connect ChatGPT, Claude and other assistants](../guides/assistants.md).
+**ChatGPT, Claude and other assistants that can sign in** need only that address: you sign in to OpenRev and choose what they can read. See [Connect ChatGPT, Claude and other assistants](../guides/assistants.md).
 
 Other clients send an API key.
 
@@ -587,6 +618,6 @@ claude mcp add --transport http openrev https://analytics.example.com/mcp --head
 }
 ```
 
-Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `list_funnels`, `get_funnel`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. JSON-RPC batches are limited to 20 requests. While the database is [too busy](#busy-websites), a tool answers with an error that says when to try again.
+Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `list_funnels`, `get_funnel`, `list_forms`, `get_form_results`, `get_form_answers`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. Those also need a [box ticked](../guides/assistants.md#what-an-assistant-can-read) for `list_visitors` and `get_visitor`, for the visits in `get_realtime` and the buyers in `list_payments`, and for `get_form_answers`. In `get_form_answers`, text from visitors is in `text_from_visitor`, without links. JSON-RPC batches are limited to 20 requests. While the database is [too busy](#busy-websites), a tool answers with an error that says when to try again.
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ROW_BYTES } from "../src/server/db/postgres";
 import type { Database } from "../src/server/db/types";
 import { deleteSiteStatements } from "../src/server/routes/sites";
@@ -632,8 +632,13 @@ describe.each([
     expect((await getSite(db, SITE))?.rolled_until).toBeUndefined();
   });
 
+  // PostgreSQL's counts of the rows come late, so this one needs a database that no other test used.
+  let unused: Database;
+  beforeAll(async () => {
+    unused = await makeDb();
+  });
   it("says how big the database is", async () => {
-    db = await makeDb();
+    db = unused;
     const before = await db.size!();
     await fillSite(db, { end: END, days: 20 });
     // PostgreSQL reports its row counts with a delay, or at once after ANALYZE. Only of these tables: without names it

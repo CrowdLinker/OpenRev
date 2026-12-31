@@ -3,10 +3,15 @@ import { migrate } from "../src/server/db/migrations";
 import { nodeSqliteDatabase } from "../src/server/db/sqlite-node";
 import { postgresDatabase } from "../src/server/db/postgres";
 import type { Database } from "../src/server/db/types";
+import { reused } from "./reuse";
 
-/** A real PostgreSQL server (CI sets TEST_DATABASE_URL); each call gets an isolated schema. */
+/** A real PostgreSQL server (CI sets TEST_DATABASE_URL). */
 export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
-export async function realPostgresDb(): Promise<Database> {
+
+/** Each call gets a schema of its own with nothing in it, which another test of the file may have used before (reuse.ts). */
+export const realPostgresDb = reused(newPostgresDb);
+
+async function newPostgresDb(): Promise<Database> {
   const schema = `t_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   const admin = await postgresDatabase(TEST_DATABASE_URL!);
   await admin.exec(`CREATE SCHEMA ${schema}`);

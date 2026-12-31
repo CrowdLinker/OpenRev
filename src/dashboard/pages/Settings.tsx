@@ -31,12 +31,13 @@ import {
 import { LeftOutSale, ProductsInput } from "../components/Products";
 import { InstallGuide, QUEUE_SNIPPET, scriptUrl, snippet, useTrackerBase, VerifyInstall } from "../components/InstallGuide";
 import { LiveBadge } from "../components/LiveBadge";
+import { PublicNumbersSettings } from "../components/PublicNumbers";
 import { Badge, Button, Card, CodeBlock, CopyButton, cx, Empty, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
 import { AssistantsSection } from "../components/Assistants";
 import { api, useApi } from "../lib/api";
 import { SPEED_HELP } from "./Speed";
 import { publicBase, url } from "../lib/base";
-import { canEdit, useAuth, useSite } from "../lib/context";
+import { canEdit, useAuth, useGoalNames, useSite } from "../lib/context";
 import { dateTime, timeAgo } from "../lib/format";
 import { ReplaySettings } from "../components/ReplaySettings";
 import { WeeklyEmail } from "../components/WeeklyEmail";
@@ -188,7 +189,8 @@ function ShareSectionsSettings({ site }: { site: Site }) {
 }
 
 function GeneralSettings({ site }: { site: Site }) {
-  const { meta, role, reloadSite } = useSite();
+  const { role, reloadSite } = useSite();
+  const goals = useGoalNames();
   const tzList = useMemo(timezones, []);
   const [form, setForm] = useState({
     name: site.name,
@@ -261,7 +263,7 @@ function GeneralSettings({ site }: { site: Site }) {
             <Field label="#1 KPI" help="A goal shown as a headline metric next to revenue.">
               <input className="input" list="kpi-goals" value={form.kpiGoal} onChange={(e) => set({ kpiGoal: e.target.value })} placeholder="e.g. signup" />
               <datalist id="kpi-goals">
-                {meta?.goals.map((g) => (
+                {goals.map((g) => (
                   <option key={g} value={g} />
                 ))}
               </datalist>
@@ -362,6 +364,7 @@ function GeneralSettings({ site }: { site: Site }) {
         {!site.share_link_hidden && <ShareSectionsSettings site={site} />}
       </Section>
       {canEdit(role) && <ShareLinks site={site} list={links} />}
+      <PublicNumbersSettings />
       <SearchConsoleSettings />
       <SocialSettings />
       <NotesSection site={site} />
@@ -1553,7 +1556,8 @@ function AlertSettings({ site }: { site: Site }) {
 }
 
 function AlertEditor({ site, alert, emailEnabled, onClose, onSaved }: { site: Site; alert: Row | null; emailEnabled: boolean; onClose: () => void; onSaved: () => void }) {
-  const { meta, canSeeRevenue } = useSite();
+  const { canSeeRevenue } = useSite();
+  const goals = useGoalNames();
   const types = Object.entries(ALERT_TYPE_LABELS).filter(([k]) => canSeeRevenue || !REVENUE_ALERT_TYPES.includes(k));
   const [type, setType] = useState<string>(alert?.type ?? types[0][0]);
   const [channel, setChannel] = useState<string>(alert?.channel ?? "slack");
@@ -1645,7 +1649,7 @@ function AlertEditor({ site, alert, emailEnabled, onClose, onSaved }: { site: Si
           <Field label="Goal">
             <input className="input" list="alert-goals" value={String(config.goal ?? "")} onChange={(e) => set("goal", e.target.value)} placeholder="signup" />
             <datalist id="alert-goals">
-              {meta?.goals.map((g) => (
+              {goals.map((g) => (
                 <option key={g} value={g} />
               ))}
             </datalist>

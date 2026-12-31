@@ -101,8 +101,11 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
       ${opts.init ?? ""}`);
     await page.goto(base + (opts.path ?? "/"));
     const ready = opts.file ? null : page.waitForResponse((res) => res.url().endsWith("/api/heat"), { timeout: 1500 }).catch(() => null);
+    const before = asked.length;
     await page.addScriptTag({ url: opts.file ?? "/heatmap.js" });
     await ready;
+    // The recorder has its answer then: tests change it for the next question.
+    if (opts.file) await vi.waitFor(() => expect(asked.length).toBeGreaterThan(before), { timeout: 5000 });
     await page.waitForTimeout(50);
   };
   /** Leaves the page and gives what came of it. */

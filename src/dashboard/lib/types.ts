@@ -44,6 +44,8 @@ export interface SiteSettings {
   /** Measure how fast pages load for visitors. */
   speed?: boolean;
   siteCheck?: boolean;
+  uptime?: boolean;
+  uptimePath?: string;
   errors?: boolean;
   allowLocalhost?: boolean;
   countTestPayments?: boolean;
@@ -219,7 +221,6 @@ export interface SiteMeta {
    */
   canSeeRevenue: boolean;
   funnels: Funnel[];
-  goals: string[];
   /** Completed history imports (Plausible, Google Analytics). */
   imports?: { source: "plausible" | "ga4"; date_from: string; date_to: string }[];
   /** Google Search Console is connected. */

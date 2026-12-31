@@ -1,6 +1,7 @@
 import { DollarSign, Download, ExternalLink, Flame, MousePointerClick, Target } from "lucide-react";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, useMemo, useState } from "react";
 import { Link } from "wouter";
+import { Later } from "../components/Boundary";
 import { MiniBars } from "../components/Chart";
 import { Avatar, Badge, Card, DeviceIcon, Empty, Favicon, Flag, Spinner } from "../components/ui";
 import { useApi } from "../lib/api";
@@ -73,9 +74,9 @@ export function RealtimePage() {
             <MiniBars values={(data?.minutes ?? []).map((m) => m.pageviews)} />
           </div>
         </div>
-        <Suspense fallback={<div className="aspect-square" />}>
+        <Later fallback={<div className="aspect-square" />}>
           <Globe markers={markers} focus={focus} className="-mt-6" />
-        </Suspense>
+        </Later>
       </Card>
 
       <div className="space-y-4">

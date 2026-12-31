@@ -7,6 +7,7 @@ import { KeyError, keyError } from "../providers/one-key";
 import type { OneKey, PaymentProvider, ProviderConfig, RemoteWebhook } from "../providers/types";
 import { getInstanceValue, setInstanceValue } from "./instance";
 import { decryptConfig, encryptConfig, UNREADABLE_CONFIG_ERROR, type IntegrationRow } from "./integrations";
+import { otherProducts, saveConnection } from "./public-numbers";
 import { forgetAllLeftOut, forgetLeftOut } from "./products";
 import type { Site } from "./sites";
 
@@ -174,18 +175,22 @@ const mode = (one: OneKey, test: boolean) => (test ? (one.testName ? `the ${one.
 const CHANGED = "This connection was changed or removed meanwhile. Reload the page and try again.";
 
 /** Stores new settings, unless someone changed them since they were read. Clears an error, which belonged to the old ones. */
-async function store(rt: Runtime, row: IntegrationRow, config: ProviderConfig, testMode = row.test_mode): Promise<IntegrationRow> {
+async function store(rt: Runtime, row: IntegrationRow, config: ProviderConfig, testMode = row.test_mode, relisted = false): Promise<IntegrationRow> {
   const sealed = await encryptConfig(rt, config);
-  const res = await rt.db.run("UPDATE integrations SET config = ?, test_mode = ?, last_error = NULL WHERE id = ? AND config = ? AND test_mode = ?", [sealed, testMode, row.id, row.config, row.test_mode]);
+  const save = { sql: "UPDATE integrations SET config = ?, test_mode = ?, last_error = NULL WHERE id = ? AND config = ? AND test_mode = ?", params: [sealed, testMode, row.id, row.config, row.test_mode] };
+  const res = await saveConnection(rt.db, save, row, sealed, relisted);
   if (!res.changes) throw new OneKeyError(409, CHANGED);
   return { ...row, config: sealed, test_mode: testMode, last_error: null };
 }
 
 /** Puts the settings back that a refused key took the place of. Test mode too, unless someone changed it meanwhile. */
-async function putBack(rt: Runtime, draft: IntegrationRow, original: IntegrationRow, config: ProviderConfig): Promise<void> {
-  const res = await rt.db.run("UPDATE integrations SET config = ?, test_mode = CASE WHEN test_mode = ? THEN ? ELSE test_mode END, last_error = NULL WHERE id = ? AND config = ?", [
-    await encryptConfig(rt, config), draft.test_mode, original.test_mode, draft.id, draft.config,
-  ]);
+async function putBack(rt: Runtime, draft: IntegrationRow, original: IntegrationRow, config: ProviderConfig, relisted: boolean): Promise<void> {
+  const sealed = await encryptConfig(rt, config);
+  const save = {
+    sql: "UPDATE integrations SET config = ?, test_mode = CASE WHEN test_mode = ? THEN ? ELSE test_mode END, last_error = NULL WHERE id = ? AND config = ?",
+    params: [sealed, draft.test_mode, original.test_mode, draft.id, draft.config],
+  };
+  const res = await saveConnection(rt.db, save, draft, sealed, relisted);
   if (!res.changes) throw new OneKeyError(409, CHANGED);
 }
 
@@ -288,6 +293,7 @@ async function setUp(
   let managed = managedOf(before);
   const others = own ? madeByHand(remote, own.row.id, managed) : [];
   const settings = { ...before, ...fromKey };
+  const relisted = otherProducts(settings, before);
   // Before anything changes: with a key that can't tell what was sold, no sale would come in.
   if (settings.productIds && (settings.productIds !== before.productIds || settings[one.field] !== before[one.field])) await provider.checkProducts?.(settings);
   const existing = !asked && !!own && (!managed || !!managed.id);
@@ -307,7 +313,7 @@ async function setUp(
     const newKey = before[one.field] !== fromKey[one.field];
     if (Object.keys(change).length || newKey) await one.update(fromKey, mine.id, { url, ...change });
     const pending = await clearPending(one, fromKey, managed, remote);
-    row = await store(rt, row, withManaged({ ...before, ...fromKey }, { ...managed, url, events, test, pending }));
+    row = await store(rt, row, withManaged({ ...before, ...fromKey }, { ...managed, url, events, test, pending }), undefined, relisted);
   } else {
     // A webhook whose secret got lost is no use, and one that was asked for before may exist after all.
     if (managed && mine) await one.remove(fromKey, mine.id);
@@ -318,7 +324,7 @@ async function setUp(
     const testMode = test ? 1 : (row?.test_mode ?? 0);
     const original = row;
     // Stored before the provider is asked, so that whatever happens next, the webhook can be found.
-    if (row) row = await store(rt, row, draft, testMode);
+    if (row) row = await store(rt, row, draft, testMode, relisted);
     else {
       const id = randomId(24);
       await rt.db.run("INSERT INTO integrations (id, site_id, provider, name, config, enabled, created_at, test_mode) VALUES (?, ?, ?, ?, ?, 1, ?, ?)", [
@@ -334,7 +340,7 @@ async function setUp(
       if (err instanceof KeyError && err.problem === "down")
         throw new OneKeyError(400, `${provider.name} didn't answer, so OpenRev can't tell whether the webhook was made. Try again: OpenRev looks for it first, and never makes a second one.`, true);
       // It said no, so there's nothing to find. A connection from before gets its settings back.
-      if (original) await putBack(rt, row, original, own!.config ?? {});
+      if (original) await putBack(rt, row, original, own!.config ?? {}, relisted);
       else await rt.db.run("DELETE FROM integrations WHERE id = ? AND config = ?", [row.id, row.config]);
       throw err;
     }

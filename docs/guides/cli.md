@@ -86,7 +86,12 @@ crawler list comes from your OpenRev server, so it stays current.
 openrev crawls send /var/log/nginx/access.log.1
 openrev crawls send access.log --dry-run      # count, send nothing
 zcat access.log.*.gz | openrev crawls send -   # "-" reads standard input
+openrev crawls send access.log --ip           # also send the addresses, to find fake crawlers
 ```
+
+With `--ip`, OpenRev can tell [real crawlers from fake ones](../features/ai-crawlers.md#real-or-fake). Use it only if
+the first field of your log is the visitor's address. Behind a proxy it's often the proxy's, and then
+[OpenRev can't tell](../features/ai-crawlers.md#send-the-right-address).
 
 Sending the same log twice counts its requests twice, so send each log once, for example yesterday's rotated log from
 a daily cron job:

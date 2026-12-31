@@ -6,6 +6,7 @@ import { getPlatformProxy } from "wrangler";
 import { d1Database, type D1DatabaseBinding } from "../src/server/db/d1";
 import { migrate } from "../src/server/db/migrations";
 import type { Database } from "../src/server/db/types";
+import { handleOf } from "./reuse";
 
 /** Cloudflare's own D1, run by workerd on this machine. */
 export async function d1Db(): Promise<Database> {
@@ -46,30 +47,8 @@ export function sharedD1(): () => Promise<Database> {
     }
     shared ??= await start();
     await shared.db.batch(shared.empty);
-    const handle = handleOf(shared.db);
+    const handle = handleOf(shared.db, "D1");
     last = handle;
     return handle;
   };
-}
-
-/** A database that can be closed on its own: what a test left running ends first, and what comes later is refused. */
-function handleOf(db: Database): Database & { close: () => Promise<void> } {
-  let closed = false;
-  const running = new Set<Promise<unknown>>();
-  const guard = <A extends unknown[], R>(call: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
-    if (closed) throw new Error("This test's D1 is closed");
-    const work = call(...args);
-    running.add(work);
-    try {
-      return await work;
-    } finally {
-      running.delete(work);
-    }
-  };
-  const guarded = Object.fromEntries((["all", "first", "run", "batch", "reads", "exec"] as const).flatMap((k) => (db[k] ? [[k, guard((db[k] as (...args: unknown[]) => Promise<unknown>).bind(db))]] : [])));
-  const close = async () => {
-    closed = true;
-    await Promise.allSettled(running);
-  };
-  return { ...db, ...guarded, close };
 }

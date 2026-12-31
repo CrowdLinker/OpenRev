@@ -4,7 +4,7 @@ import { FilterBar, PeriodPicker } from "../components/Filters";
 import { RangeNote } from "../components/RangeNote";
 import { Button, Card, Empty, ErrorBox, Field, Modal, Spinner } from "../components/ui";
 import { api, useApi } from "../lib/api";
-import { canEdit, useSite } from "../lib/context";
+import { canEdit, useGoalNames, useSite } from "../lib/context";
 import { toSearch, useDashQuery } from "../lib/query";
 import type { Funnel, FunnelResult, FunnelStep, RangeInfo } from "../lib/types";
 import { FunnelBars, FunnelWait, PaymentStepsHidden } from "./Dashboard";
@@ -50,6 +50,7 @@ function FunnelCard({ funnel, onEdit, onDelete }: { funnel: Funnel; onEdit?: () 
 
 function FunnelEditor({ funnel, onClose, onSaved }: { funnel: Funnel | null; onClose: () => void; onSaved: () => void }) {
   const { site, statsBase, meta, canSeeRevenue } = useSite();
+  const goals = useGoalNames();
   const [q] = useDashQuery();
   const [name, setName] = useState(funnel?.name ?? "");
   const [steps, setSteps] = useState<FunnelStep[]>(funnel?.steps ?? [{ type: "page", value: "/", match: "equals" }, { type: "payment" }]);
@@ -122,7 +123,7 @@ function FunnelEditor({ funnel, onClose, onSaved }: { funnel: Funnel | null; onC
               </div>
             ))}
             <datalist id="goal-names">
-              {meta?.goals.map((g) => (
+              {goals.map((g) => (
                 <option key={g} value={g} />
               ))}
             </datalist>

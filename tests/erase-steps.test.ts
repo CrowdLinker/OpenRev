@@ -14,6 +14,7 @@ import { startRecording } from "../src/server/services/replay";
 import { getSite, type Site } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
+import { split } from "./split";
 
 const CHROME = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 const JANE = "jane@example.com";
@@ -29,11 +30,11 @@ const TABLES = [
  * Someone is erased while something of theirs is being stored: at every step of storing it, the whole erase runs. And
  * the other way round, at every step of the erase it's stored.
  */
-describe.each([
+describe.each(split([
   ["sqlite", testDb],
   ["pglite", pgliteDb],
   ...(TEST_DATABASE_URL ? [["postgres", realPostgresDb]] : []),
-] as [string, () => Promise<Database>][])("erasing someone while they're on the website (%s)", (_name, makeDb) => {
+] as [string, () => Promise<Database>][]))("erasing someone while they're on the website (%s)", (_name, makeDb) => {
   let rt: Runtime;
   let db: Database;
   let site: Site;

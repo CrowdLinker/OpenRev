@@ -77,6 +77,18 @@ function textWidth(s: string): number {
 
 const escapeXml = (s: string) => s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/** A pill with one line of text, the first part in bold. */
+export function labelSvg(strong: string, rest: string, theme: "light" | "dark" = "light"): string {
+  const t = THEMES[theme];
+  const label = `${strong}${rest}`;
+  const width = Math.ceil(28 + textWidth(label) * 1.05);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="26" viewBox="0 0 ${width} 26" role="img" aria-label="${escapeXml(label)}">
+<title>${escapeXml(label)}</title>
+<rect x="0.5" y="0.5" width="${width - 1}" height="25" rx="12.5" fill="${t.bg}" stroke="${t.border}"/>
+<text x="14" y="17" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" xml:space="preserve"><tspan fill="${t.strong}" font-weight="600">${escapeXml(strong)}</tspan><tspan fill="${t.text}">${escapeXml(rest)}</tspan></text>
+</svg>`;
+}
+
 export function badgeSvg(data: BadgeData, theme: "light" | "dark" = "light"): string {
   const t = THEMES[theme];
   const fmt = new Intl.NumberFormat("en-US");

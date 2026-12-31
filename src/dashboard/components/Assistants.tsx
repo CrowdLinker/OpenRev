@@ -15,6 +15,10 @@ interface ConnectedAssistant {
   /** The app itself, or OpenRev because the connection's sign-in was used twice. */
   ended_by: "app" | "openrev" | null;
   sites: { id: string; name: string; revenue: boolean }[];
+  /** Names, emails and single visitors. */
+  people: boolean;
+  /** What visitors wrote in forms. */
+  answers: boolean;
 }
 
 interface Access {
@@ -63,6 +67,9 @@ function AssistantRow({ assistant, onChange }: { assistant: ConnectedAssistant; 
               {sites.length ? sites.map((site) => (site.revenue ? site.name : `${site.name} (without revenue)`)).join(", ") : "No websites: you no longer have access to the ones you picked"}
             </div>
             <div className="mt-0.5 text-xs text-zinc-500">
+              {assistant.people ? "Reads names and emails" : "Doesn't read names and emails"} · {assistant.answers ? "Reads written answers" : "Doesn't read written answers"}
+            </div>
+            <div className="mt-0.5 text-xs text-zinc-500">
               Connected {timeAgo(assistant.connected_at)} · {assistant.last_used_at ? `last used ${timeAgo(assistant.last_used_at)}` : "never used"}
             </div>
           </>
@@ -82,7 +89,7 @@ export function AssistantsSection() {
   return (
     <Section
       title="Assistants"
-      description="Ask ChatGPT, Claude and other assistants about your traffic and revenue. You sign in to connect one, and choose the websites it can read. It can't change anything."
+      description="Ask ChatGPT, Claude and other assistants about your traffic and revenue. You sign in to connect one, and choose what it can read. It can't change anything."
     >
       <ErrorBox error={error} />
       {data &&

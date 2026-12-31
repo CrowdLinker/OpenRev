@@ -14,7 +14,7 @@ import type { ArchiveStore } from "./services/archive";
 import type { ReplayStorage } from "./services/replay";
 import type { Role, Site } from "./services/sites";
 
-export const VERSION = "0.4.0";
+export const VERSION = "0.5.0";
 
 export interface AppConfig extends BasePathConfig {
   /** Secret used to encrypt provider credentials. Falls back to a generated value stored in the database. */
@@ -64,6 +64,8 @@ export interface AppConfig extends BasePathConfig {
   rawMaxGb?: number;
   /** SITE_CHECKS=off: this server never opens the websites themselves (services/health-check.ts), whatever their settings say. */
   siteChecksOff?: boolean;
+  /** The scheduled jobs don't run every 10 minutes by themselves (Vercel without a frequent cron job). */
+  jobsWait?: boolean;
   /**
    * For instances with made-up data only, like the live demo: public share links also show visitors,
    * recordings, heatmaps, speed and Site Health, which they otherwise never do, and browsers can't send in recordings or

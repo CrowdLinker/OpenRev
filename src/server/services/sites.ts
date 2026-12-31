@@ -37,6 +37,9 @@ export interface SiteSettings {
   speed?: boolean;
   /** Open a few of the website's own pages each day (services/health-check.ts). Off unless turned on. */
   siteCheck?: boolean;
+  /** Ask the website every few minutes whether it's up (services/uptime.ts), at `uptimePath` or its home page. Off unless turned on. */
+  uptime?: boolean;
+  uptimePath?: string;
   /** Collect errors on the website's pages (services/page-errors.ts). Off unless turned on. */
   errors?: boolean;
   /** Accept events from localhost (useful for testing). */

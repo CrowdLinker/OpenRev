@@ -21,29 +21,39 @@ const HEAVY = 500;
 /** A page's reports may keep it busy for this long before they rest. */
 const FREE_WORK = 2000;
 
-/** The database time that the server sends for a busy website's reports, or null. */
+/** The database time that the server sends with reports from D1, or null. */
 export function databaseTime(serverTiming: string | null): number | null {
   const ms = /(?:^|,)\s*db;dur=(\d+)/.exec(serverTiming ?? "")?.[1];
   return ms === undefined ? null : Number(ms);
 }
 
+/** Whether the server says that the website is a busy one: its reports are always a lot of work (routes/stats.ts). */
+export const isBusyWebsite = (serverTiming: string | null): boolean => /(?:^|,)\s*busy\s*(?:,|$)/.test(serverTiming ?? "");
+
 /**
- * Runs at most `max` tasks at once; the others wait their turn, in order. A task aborted while waiting never runs.
+ * Runs at most `max` tasks at once; the others wait their turn, in order, but after those marked `first`. A task
+ * aborted while waiting never runs.
  *
  * Once a task said how long it kept the server's database busy (`took`), heavy ones run one at a time, with the rests of
- * shared/pace.ts. Whether the next page's tasks are heavy is known after its first one.
+ * shared/pace.ts. On a busy website, whether the next page's tasks are heavy is known after its first one. On others
+ * they rarely are: when nobody has asked for a while, and the database has to read everything from its disk again.
  */
 export function createLimiter(max: number) {
   let running = 0;
   let limit = max;
   let careful = false;
+  let heavy = false;
+  /** Nothing starts before then: the database refused a report. */
+  let until = 0;
   const pace = createPace(FREE_WORK);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const queue: (() => void)[] = [];
+  let planned = false;
+  const queue: { start: () => void; first: boolean }[] = [];
 
   function next() {
     while (queue.length && running < limit) {
-      const wait = pace.rest();
+      // The top of a page is little enough to go without a rest, except on a busy website.
+      const wait = Math.max(until - Date.now(), queue[0].first && !careful ? 0 : pace.rest());
       if (wait > 0) {
         timer ??= setTimeout(() => {
           timer = undefined;
@@ -52,11 +62,21 @@ export function createLimiter(max: number) {
         return;
       }
       running++;
-      queue.shift()!();
+      queue.shift()!.start();
     }
   }
 
-  function acquire(signal?: AbortSignal): Promise<void> {
+  /** Starts tasks once all that are asked for together are here: React runs the effects of a page's lists before its own. */
+  function plan() {
+    if (planned) return;
+    planned = true;
+    queueMicrotask(() => {
+      planned = false;
+      next();
+    });
+  }
+
+  function acquire(signal: AbortSignal | undefined, first: boolean): Promise<void> {
     if (signal?.aborted) return Promise.reject(abortError(signal));
     return new Promise((resolve, reject) => {
       const start = () => {
@@ -64,19 +84,21 @@ export function createLimiter(max: number) {
         resolve();
       };
       const cancel = () => {
-        const i = queue.indexOf(start);
+        const i = queue.indexOf(entry);
         if (i >= 0) queue.splice(i, 1);
         reject(abortError(signal));
       };
-      queue.push(start);
+      const entry = { start, first };
+      const behind = first ? queue.findIndex((other) => !other.first) : -1;
+      queue.splice(behind < 0 ? queue.length : behind, 0, entry);
       signal?.addEventListener("abort", cancel, { once: true });
-      next();
+      plan();
     });
   }
 
   return {
-    async run<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-      await acquire(signal);
+    async run<T>(task: () => Promise<T>, signal?: AbortSignal, first = false): Promise<T> {
+      await acquire(signal, first);
       try {
         return await task();
       } finally {
@@ -85,11 +107,19 @@ export function createLimiter(max: number) {
         next();
       }
     },
-    /** Called by a running task: how long it kept the database busy, in milliseconds. Null: the website isn't a busy one. */
-    took(ms: number | null) {
-      careful = ms !== null;
-      limit = ms !== null && ms > HEAVY ? 1 : max;
+    /** Called by a running task: how long it kept the database busy, in milliseconds. Null: the server didn't say. */
+    took(ms: number | null, busy: boolean) {
+      careful = busy;
+      // After a heavy one, a light one doesn't mean that those still waiting are light too.
+      heavy = (ms ?? 0) > HEAVY || (heavy && queue.length > 0);
+      limit = heavy ? 1 : max;
       if (ms) pace.worked(ms);
+    },
+    /** Called by a running task: the database refused it. The others would be refused too, so all wait for `ms`, and then go one at a time. */
+    refused(ms: number) {
+      until = Math.max(until, Date.now() + ms);
+      heavy = true;
+      limit = 1;
     },
     get running() {
       return running;

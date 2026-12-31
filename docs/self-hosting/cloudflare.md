@@ -143,7 +143,11 @@ load can reach that limit. OpenRev handles it like this:
 - Visits, goals and everything else the tracking script sends are tried again for up to 50 seconds (30 after the
   visitor has left). They're stored once, with the time they came in.
 - If the database is still busy, the request answers `503` with `Retry-After: 5` instead of `500`, and the dashboard
-  waits and tries again (twice).
+  waits and tries again (twice). The page's other reports wait with it.
+- The dashboard asks for the main numbers and the chart first, and for the lists after them.
+- When nobody has opened a dashboard for a while, D1 has to read everything from its disk again, which can be a lot of
+  work for a smaller website too. Then the reports go one at a time, with rests in between, so the lists can take half a
+  minute. The next visit is fast again.
 - The dashboard runs at most four reports at a time. With `RAW_MAX_GB`, a busy website's reports read [daily
   totals](busy-websites.md). Those that need the visits themselves, such as reports with a filter, go one at a time
   once they're a lot of work, with rests in between. So a long range can take a minute to load.

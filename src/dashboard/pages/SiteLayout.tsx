@@ -1,6 +1,7 @@
 import { BarChart3, Bot, ClipboardList, DollarSign, EyeOff, Gauge, HeartPulse, Megaphone, Filter as FunnelIcon, Flame, Radio, Repeat, Settings, Users, Video } from "lucide-react";
 import type { ComponentType } from "react";
 import { Link, Route, Switch, useLocation } from "wouter";
+import { Boundary } from "../components/Boundary";
 import { useReplay } from "../components/RecordingsLink";
 import { url } from "../lib/base";
 import { cx, Empty, ErrorBox, Loading } from "../components/ui";
@@ -113,7 +114,8 @@ export function RevenueOnly({ page: Page }: { page: ComponentType }) {
 
 export function SiteLayout({ siteId }: { siteId: string }) {
   const site = useApi<{ site: Site; role: Role; canSeeRevenue: boolean }>(`/api/sites/${siteId}`);
-  const meta = useApi<SiteMeta>(`/api/sites/${siteId}/stats/meta`);
+  const meta = useApi<SiteMeta>(`/api/sites/${siteId}/stats/meta?goals=0`);
+  const [location] = useLocation();
   if (site.loading && !site.data) return <Loading />;
   if (site.error) return <ErrorBox error={site.error} />;
   const ctx = {
@@ -132,28 +134,30 @@ export function SiteLayout({ siteId }: { siteId: string }) {
   return (
     <SiteContext.Provider value={ctx}>
       <SiteNav role={ctx.role} hideRevenue={!ctx.canSeeRevenue} />
-      <Switch>
-        <Route path="/" component={DashboardPage} />
-        <Route path="/realtime" component={RealtimePage} />
-        <Route path="/visitors" component={VisitorsPage} />
-        <Route path="/visitors/:visitorId">{(p) => <VisitorProfilePage visitorId={p.visitorId} />}</Route>
-        <Route path="/recordings" component={RecordingsPage} />
-        <Route path="/recordings/:id">{(p) => <RecordingPage id={p.id} />}</Route>
-        <Route path="/heatmaps" component={HeatmapsPage} />
-        <Route path="/revenue">{() => <RevenueOnly page={RevenuePage} />}</Route>
-        <Route path="/mrr">{() => <RevenueOnly page={MrrPage} />}</Route>
-        <Route path="/funnels" component={FunnelsPage} />
-        {/* By the website that has loaded: until then the page still shows, and saves to, the one before. */}
-        <Route path="/forms">{() => <FormsPage key={ctx.site?.id} />}</Route>
-        <Route path="/forms/:id">{(p) => <FormResultsPage key={p.id} id={p.id} />}</Route>
-        <Route path="/forms/:id/edit">{(p) => <FormEditorPage key={p.id} id={p.id} />}</Route>
-        <Route path="/social" component={SocialPage} />
-        <Route path="/crawlers" component={CrawlersPage} />
-        <Route path="/reports/:reportId">{(p) => <SellerReportPage key={p.reportId} reportId={p.reportId} />}</Route>
-        <Route path="/speed" component={SpeedPage} />
-        <Route path="/health" component={HealthPage} />
-        <Route path="/settings/:tab?">{(p) => <SettingsPage tab={p.tab} />}</Route>
-      </Switch>
+      <Boundary at={location}>
+        <Switch>
+          <Route path="/" component={DashboardPage} />
+          <Route path="/realtime" component={RealtimePage} />
+          <Route path="/visitors" component={VisitorsPage} />
+          <Route path="/visitors/:visitorId">{(p) => <VisitorProfilePage visitorId={p.visitorId} />}</Route>
+          <Route path="/recordings" component={RecordingsPage} />
+          <Route path="/recordings/:id">{(p) => <RecordingPage id={p.id} />}</Route>
+          <Route path="/heatmaps" component={HeatmapsPage} />
+          <Route path="/revenue">{() => <RevenueOnly page={RevenuePage} />}</Route>
+          <Route path="/mrr">{() => <RevenueOnly page={MrrPage} />}</Route>
+          <Route path="/funnels" component={FunnelsPage} />
+          {/* By the website that has loaded: until then the page still shows, and saves to, the one before. */}
+          <Route path="/forms">{() => <FormsPage key={ctx.site?.id} />}</Route>
+          <Route path="/forms/:id">{(p) => <FormResultsPage key={p.id} id={p.id} />}</Route>
+          <Route path="/forms/:id/edit">{(p) => <FormEditorPage key={p.id} id={p.id} />}</Route>
+          <Route path="/social" component={SocialPage} />
+          <Route path="/crawlers" component={CrawlersPage} />
+          <Route path="/reports/:reportId">{(p) => <SellerReportPage key={p.reportId} reportId={p.reportId} />}</Route>
+          <Route path="/speed" component={SpeedPage} />
+          <Route path="/health" component={HealthPage} />
+          <Route path="/settings/:tab?">{(p) => <SettingsPage tab={p.tab} />}</Route>
+        </Switch>
+      </Boundary>
     </SiteContext.Provider>
   );
 }

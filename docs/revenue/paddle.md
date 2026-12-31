@@ -15,6 +15,7 @@ Paste one API key, and OpenRev makes the webhook in Paddle itself (Paddle calls 
    | **Transactions: Read** | `transaction.read` | Past payments (optional) |
    | **Adjustments: Read** | `adjustment.read` | Past refunds (optional) |
    | **Customers: Read** | `customer.read` | The buyers' emails, which can link past payments to visits (optional). An import needs all three |
+   | **Products: Read** | `product.read` | Picking the [products to count](#products-to-count) by name (optional) |
 
 3. Paste the key (`pdl_live_apikey_…`) and click **Connect**. OpenRev refuses Paddle's old keys without a prefix, because they have full access to your account.
 4. Click **Import history** if you want your past payments too.
@@ -120,6 +121,17 @@ await fetch("https://api.paddle.com/transactions", {
 });
 ```
 
+## Products to count
+
+If one Paddle account sells for several websites, tell each website which products are its own. [How it works](README.md#several-products-in-one-account) is the same for every provider. This is special about Paddle:
+
+- Paddle's sales name their products, so you don't need a key. With one, you can pick products by name.
+- A refund names only its sale. If that sale isn't stored here, OpenRev looks it up with your key. Without a key, such a refund is left out.
+- A subscription that moves to a product of another website ends here as soon as Paddle bills the change. If you don't bill it at once, that's the next renewal.
+- Paddle's change lists only what changed. If a subscription has several of this website's products, and one of them is replaced by a product of another website, its [MRR](../features/mrr.md) ends here too. It's back with the next renewal. Revenue isn't affected.
+- Something extra on a subscription, such as an add-on, is a product of its own. List it too.
+- An id looks like `pro_01h1vjes1y163xfj1rh1tkfb65`. In Paddle, open **Catalog → Products**. The id of a price (`pri_…`) doesn't work.
+
 ## How payments are counted
 
 - Amount: `details.totals.grand_total` (lowest currency unit, including tax) in the transaction currency, converted to your site currency.
@@ -140,6 +152,7 @@ OpenRev keeps payments that failed apart from sales, and [the Revenue page shows
 - A try that fails again is the same problem, as long as it's for the same transaction. **Paid later** means that this transaction was paid.
 - A payment that goes through within an hour is no problem and isn't kept.
 - The reason is in Paddle's event, so OpenRev doesn't have to ask for it.
+- With [Products to count](#products-to-count), only failed payments for your listed products are kept.
 - Paddle doesn't say when it has stopped trying. So there's no [Payment failed for good](../features/alerts.md) alert for Paddle.
 
 [What is kept about someone who never paid](../tracking/privacy-and-cookies.md#failed-payments) is little, and it goes after 30 days.

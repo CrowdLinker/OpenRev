@@ -11,6 +11,7 @@ import { claimJob, dueBetween, giveUp, HOLD_MS, MAX_STOPS, readJob, SHORT_HOLD_M
 import { explainOldPayments } from "./match";
 import { deleteOldHealth, runHealthChecks } from "./health";
 import { runSiteChecks, SITE_CHECK_QUERIES } from "./health-check";
+import { readDueNumbers } from "./public-numbers";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteArchivedDays, deleteOldArchives } from "./archive";
 import { makeRoom, roomBudget } from "./raw-rows";
@@ -18,6 +19,7 @@ import { deleteLeftoverRecordings, maintainRecordings, purgeRecordings } from ".
 import { deleteBudget, deleteOldRows, passDays } from "./retention";
 import { rollUp } from "./rollups";
 import { type JobRows, readJobs, scheduledWork } from "./scheduled-work";
+import { refreshCrawlerLists } from "./crawler-lists";
 import { syncAllAds } from "./ads";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
@@ -28,6 +30,7 @@ import { deleteOldHeat, foldAll } from "./heatmap";
 import { deleteOldSpeed, updateSpeedRates } from "./speed";
 import { getRates } from "../lib/currency";
 import { deleteOldTestPayments } from "./test-payments";
+import { runUptime, UPTIME_QUERIES } from "./uptime";
 
 /** Statements the scheduled syncs may write in one run, together. */
 const SYNC_BUDGET = 600;
@@ -201,8 +204,17 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   // Page views into the heatmaps' daily totals.
   job("heatmaps", 5 * 60_000, 7, () => foldAll(rt, now));
 
+  // Public numbers, once a day for each website that shows them. Waits for its payment provider.
+  job("public-numbers", 10 * 60_000, 12, () => readDueNumbers(rt, now));
+
+  // Which addresses crawlers have, once a day. Every hour, for the ones that couldn't be fetched.
+  job("crawler-lists", 3_600_000, 19, () => refreshCrawlerLists(rt, now));
+
   // Waits for other people's servers, up to half a minute.
   if (!rt.config.siteChecksOff) job("site-check", 10 * 60_000, SITE_CHECK_QUERIES + 2, () => runSiteChecks(rt, now));
+
+  // Every few minutes where jobs run that often: a failure is looked at again after four.
+  if (!rt.config.siteChecksOff) job("uptime", 2 * 60_000, UPTIME_QUERIES, () => runUptime(rt, now));
 
   const ran: string[] = [];
   // The end of a job is written with the claim of the next one, in one trip to the database.

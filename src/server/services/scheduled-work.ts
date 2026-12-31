@@ -7,9 +7,12 @@ import { healthDue } from "./health";
 import { siteChecksDue } from "./health-check";
 import { PICTURE_WAIT_MS } from "./heat-pictures";
 import { answersKept } from "./form-answers";
+import { listsWanted } from "./crawler-lists";
 import { foldDue } from "./heatmap";
 import { errorsKept } from "./page-errors";
+import { numbersDue } from "./public-numbers";
 import { UPLOAD_MS } from "./replay";
+import { uptimeDue } from "./uptime";
 
 /**
  * Whether the jobs that run most often have anything to do. runScheduled asks all of this in its first query, and doesn't
@@ -33,16 +36,19 @@ export function scheduledWork(rt: Runtime, now: number): Record<string, Statemen
     "heat-delete": { sql: "SELECT 1 FROM heat_pictures WHERE deleted_at IS NOT NULL AND deleted_at < ?", params: [now - PICTURE_WAIT_MS] },
     heatmaps: foldDue(rt, now),
     forms: answersKept,
+    "crawler-lists": listsWanted,
     "failed-payments": either(failedDue(rt, now), failedAlertsWaiting),
     errors: errorsKept,
     health: either(healthDue(now), waitingAlerts),
     "explain-payments": { sql: "SELECT 1 FROM payments WHERE match_reason IS NULL AND (last_session_id IS NULL OR match_method IS NULL) ORDER BY site_id, ts, id" },
+    "public-numbers": numbersDue(now),
     "site-check": either(siteChecksDue(now), waitingAlerts),
+    uptime: either(uptimeDue(now), waitingAlerts),
   };
 }
 
 /** Alerts about problems that there were no queries left for. */
-const waitingAlerts: Statement = { sql: "SELECT 1 FROM instance WHERE key IN (?, ?) AND value <> ''", params: Object.values(HEALTH_WAITING) };
+const waitingAlerts: Statement = { sql: "SELECT 1 FROM instance WHERE key IN (?, ?, ?) AND value <> ''", params: Object.values(HEALTH_WAITING) };
 
 const either = (a: Statement, b: Statement): Statement => ({
   sql: `SELECT 1 WHERE EXISTS (${a.sql}) OR EXISTS (${b.sql})`,

@@ -5,9 +5,9 @@ import type { FailedReason } from "../../shared/failed-reasons";
 import type { FailedAnswer, FailedPayment, Settled } from "../services/failed-payments";
 import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
 import { call, KeyError, keyError, type Call } from "./one-key";
-import { isListed, normalizeProducts, notAProduct, PRODUCT_PAGES, productField, productFilter, productsOf, type Product, type Sold } from "./products";
-import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RemoteWebhook, WebhookRequest } from "./types";
-import { num, parseJson, pickSessionId, pickVisitorId, str, toMs, withoutKeys } from "./util";
+import { IMPORT_PAGE, isListed, normalizeProducts, notAProduct, PRODUCT_PAGES, productField, productFilter, productsOf, type Product, type Sold } from "./products";
+import type { ImportPage, OneKey, PaymentProvider, ProviderConfig, ProviderResult, RecentSales, RemoteWebhook, WebhookRequest } from "./types";
+import { currencyCode, num, parseJson, pickSessionId, pickVisitorId, str, toMs, withoutKeys } from "./util";
 
 type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -661,6 +661,37 @@ const oneKey: OneKey = {
   },
 };
 
+/**
+ * Every charge, so nothing that was only marked as paid counts. The version is the last one whose charges name their
+ * invoice, which is how OpenRev stores a subscription's payment.
+ */
+const recentSales: RecentSales = {
+  field: "apiKey",
+  async read(config, since, cursor) {
+    const list = await call<Obj>(`https://api.stripe.com/v1/charges?limit=100&created[gte]=${Math.floor(since / 1000)}${cursor ? `&starting_after=${encodeURIComponent(cursor)}` : ""}`, {
+      provider: "Stripe",
+      key: config.apiKey ?? "",
+      permission: "Charges and Refunds: Read",
+      headers: { "Stripe-Version": "2024-06-20" },
+      problem: (_status, body) => (parseJson<Obj>(body)?.error?.code === "api_key_expired" ? "expired" : undefined),
+    });
+    if (!Array.isArray(list?.data)) throw keyError("Stripe", "down");
+    const charges = list.data as Obj[];
+    const sales = charges
+      .filter((ch) => ch.paid && ch.status === "succeeded")
+      .map((ch) => ({
+        ids: [String(ch.id), str(ch.invoice), str(ch.payment_intent)].filter((id) => id !== null),
+        // A disputed charge counts for nothing, also while it's undecided.
+        amount: ch.disputed ? 0 : (num(ch.amount_captured) ?? 0) - (num(ch.amount_refunded) ?? 0),
+        currency: currencyCode(ch.currency) ?? "USD",
+        at: toMs(ch.created) ?? 0,
+        customer: [str(ch.customer), str(ch.billing_details?.email)],
+        test: ch.livemode === false,
+      }));
+    return { sales, nextCursor: list.has_more && charges.length ? String(charges[charges.length - 1].id) : null };
+  },
+};
+
 export const stripe: PaymentProvider = {
   id: "stripe",
   name: "Stripe",
@@ -710,6 +741,7 @@ export const stripe: PaymentProvider = {
 
   marksTests: true,
   oneKey,
+  recentSales,
 
   async verify(req: WebhookRequest, config) {
     return verifyStripeSignature(req.rawBody, req.headers.get("stripe-signature"), config.webhookSecret);
@@ -767,11 +799,12 @@ export const stripe: PaymentProvider = {
     // cursor format: "<phase>:<starting_after>" where phase is sessions | invoices | charges
     const [phase = "sessions", after] = (cursor ?? "sessions:").split(":");
     if (!["sessions", "invoices", "charges"].includes(phase)) throw new Error("Invalid import cursor");
-    const qs = `limit=100${after ? `&starting_after=${encodeURIComponent(after)}` : ""}`;
+    const only = productFilter(config);
+    // With a list, the lines of a long sale may have to be asked for.
+    const qs = `limit=${only ? IMPORT_PAGE : 100}${after ? `&starting_after=${encodeURIComponent(after)}` : ""}`;
     const payments: NormalizedPayment[] = [];
     const links: PaymentLink[] = [];
     const sold = new Map<string, Sold>();
-    const only = productFilter(config);
     let list: Obj;
     if (phase === "sessions") {
       list = await stripeGet(key, `checkout/sessions?${qs}&status=complete${only ? "&expand[]=data.line_items" : ""}`);
