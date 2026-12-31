@@ -28,7 +28,7 @@ describe.each([
     for (const site of ["one", "two"]) {
       await db.run("INSERT INTO sites (id, domain, name, timezone, currency, settings, created_at) VALUES (?, ?, ?, 'UTC', 'USD', '{}', 0)", [site, `${site}.com`, site]);
       await db.run(
-        "INSERT INTO tests (id, site_id, key, name, kind, status, config, result, wrong, created_at, updated_at) VALUES (?, ?, 'pricing', 'Pricing', 'test', 'live', '{}', '{\"winner\":\"new\"}', 3, 0, 0)",
+        "INSERT INTO tests (id, site_id, key, name, kind, status, config, result, wrong, late, created_at, updated_at) VALUES (?, ?, 'pricing', 'Pricing', 'test', 'live', '{}', '{\"winner\":\"new\"}', 3, 4, 0, 0)",
         [`test-${site}`, site],
       );
     }
@@ -75,10 +75,10 @@ describe.each([
   it("stays without what was counted when a website is reset, and goes with the website", async () => {
     await saw("test-one", "visitor-jane");
     await saw("test-two", "visitor-jane");
-    const tests = () => db.all<{ id: string; wrong: number; result: string | null }>("SELECT id, wrong, result FROM tests ORDER BY id");
-    const other = { id: "test-two", wrong: 3, result: '{"winner":"new"}' };
+    const tests = () => db.all<{ id: string; wrong: number; late: number; result: string | null }>("SELECT id, wrong, late, result FROM tests ORDER BY id");
+    const other = { id: "test-two", wrong: 3, late: 4, result: '{"winner":"new"}' };
     await db.batch(deleteSiteStatements("one", false));
-    expect(await tests()).toEqual([{ id: "test-one", wrong: 0, result: null }, other]);
+    expect(await tests()).toEqual([{ id: "test-one", wrong: 0, late: 0, result: null }, other]);
     expect([await units("test-one"), await units("test-two")]).toEqual([[], ["visitor-jane"]]);
     await saw("test-one", "visitor-bob");
     await db.batch(deleteSiteStatements("one", true));

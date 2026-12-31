@@ -288,5 +288,5 @@ export const eraseFromTests = {
 /** When a website is deleted, or (`all` is false) reset: then its tests and flags stay as they are, without what was counted. */
 export const deleteTests = (siteId: string, all: boolean): Statement[] => [
   { sql: `DELETE FROM test_visitors WHERE ${OF_SITE}`, params: [siteId] },
-  all ? { sql: "DELETE FROM tests WHERE site_id = ?", params: [siteId] } : { sql: "UPDATE tests SET result = NULL, wrong = 0 WHERE site_id = ?", params: [siteId] },
+  all ? { sql: "DELETE FROM tests WHERE site_id = ?", params: [siteId] } : { sql: "UPDATE tests SET result = NULL, wrong = 0, late = 0 WHERE site_id = ?", params: [siteId] },
 ];
