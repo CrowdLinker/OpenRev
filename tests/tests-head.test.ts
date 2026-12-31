@@ -88,6 +88,8 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
     redirects: {} as Record<string, [status: number, to: string]>,
     asked: [] as string[],
     errors: [] as string[],
+    /** What a failed test should tell: requests that failed, and how the file ended on the last page. */
+    notes: [] as string[],
   };
   let html: Options = {};
   const server = createServer((req, res) => {
@@ -144,6 +146,7 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
       v.context.setDefaultTimeout(6000);
       v.page = await v.context.newPage();
       v.page.on("pageerror", (e) => v.errors.push(e.message));
+      v.page.on("requestfailed", (r) => v.notes.push(`${new URL(r.url()).pathname} from ${new URL(r.frame().url()).pathname}: ${r.failure()?.errorText}`));
     }
     await v.page.goto(base + (options.path ?? "/"), { waitUntil: "commit" });
   };
@@ -163,6 +166,7 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
   const texts = async () => ((await v.page.evaluate("frames_")) as Frame[]).filter(([, text]) => text !== null).map(([, text]) => text);
   const seen = () => v.page.evaluate("openrevTests.seen || null") as Promise<[string, string][] | null>;
   const end = async () => {
+    v.notes.push(await v.page?.evaluate("JSON.stringify([location.pathname, document.readyState, window.openrevTests || null])").catch(String) as string);
     await v.context?.close();
     server.closeAllConnections();
     server.close();
@@ -171,8 +175,9 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
 }
 
 const test = it.extend<{ v: Awaited<ReturnType<typeof newVisitor>> }>({
-  v: async ({}, use) => {
+  v: async ({ onTestFailed }, use) => {
     const v = await newVisitor(browser, files);
+    onTestFailed(() => console.log(v.notes.join("\n")));
     await use(v);
     await v.end();
   },
