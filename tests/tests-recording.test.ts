@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { Runtime } from "../src/server/context";
-import type { Database } from "../src/server/db/types";
+import type { Database, Statement } from "../src/server/db/types";
 import { createApp } from "../src/server/app";
 import { sha256Hex } from "../src/server/lib/crypto";
 import { erasePerson } from "../src/server/services/erase";
@@ -231,6 +231,27 @@ describe.each([
       await event(who, { type: "consent", sessionId: visit.sessionId });
       expect((await rows()).filter((r) => r.unit.endsWith(who))).toEqual([{ ...before, goal_at: 30 }]);
     }
+  });
+
+  it("needs no more statements with 20 tests than with one", async () => {
+    for (let n = 1; n < 20; n++) await add({ name: `Test ${n}`, goal: "signup", pages: [`/page-${n}`] });
+    const all = Object.fromEntries(site.settings.tests!.live.map((t) => [t.key, null]));
+    const visit = { visitorId: null, sessionId: "session-new-jane" };
+    await event("jane");
+    await event("jane", visit);
+    await saw("jane", all, {}, {}, start + 10);
+    await saw("jane", all, visit, {}, start + 20);
+    expect(await rows()).toHaveLength(40);
+    const batches: number[] = [];
+    rt.db = Object.assign(Object.create(db), { batch: (statements: Statement[]) => (batches.push(statements.length), db.batch(statements)) }) as Database;
+    await event("jane", { ...visit, type: "goal", name: "signup" }, {}, start + 30);
+    await event("jane", { type: "consent", sessionId: visit.sessionId });
+    expect(batches).toHaveLength(2);
+    // Cloudflare's Free plan allows 50 queries per request.
+    expect(Math.max(...batches)).toBeLessThan(25);
+    const left = await rows();
+    expect(left).toHaveLength(20);
+    expect(new Set(left.map((r) => `${r.unit} ${r.first_at} ${r.goal_at}`))).toEqual(new Set(["visitor-jane 10 30"]));
   });
 
   it("stops with the test, also where the settings are still cached", async () => {

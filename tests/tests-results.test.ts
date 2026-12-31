@@ -203,12 +203,12 @@ describe.each([
     expect(await report(END + 5 * DAY)).toMatchObject({ state: "stopped", verdict: null, answer: "Stopped before its end", versions: [{ conversions: 0 }, { conversions: 100 }] });
   });
 
-  it("is decided too when the new version was kept right after the end", async () => {
+  it("is decided too when the new version was kept before the job came by", async () => {
     await crowd(0, 3000);
     await crowd(1, 3000);
     await buy(1, 100);
-    await keepTest(db, "one", id, END + 1000);
-    await settleTests(rt, END + DAY);
+    await keepTest(db, "one", id, END + DAY);
+    await settleTests(rt, END + DAY + 1000);
     expect(await test()).toMatchObject({ status: "kept" });
     expect((await report(END + 2 * DAY)).verdict).toBe("new");
     expect((await site()).settings.tests!.live).toHaveLength(1);
