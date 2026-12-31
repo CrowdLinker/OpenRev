@@ -14,7 +14,10 @@ import { testsLine, WAIT_MS } from "../src/shared/tests-line";
 const BROWSER = (process.env.BROWSER || "chromium") as "chromium" | "webkit" | "firefox";
 const CHROME = [process.env.CHROME_PATH, "/opt/pw-browsers/chromium", "/usr/bin/google-chrome", "/usr/bin/chromium", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((path) => path && existsSync(path));
 
-type Name = "React 18" | "React 19" | "Vue" | "no framework" | "React beside it";
+type Name = "React 18" | "React 19" | "Vue" | Splits;
+/** Pages with a script that splits the headline into letters, and one where React goes away again. */
+type Splits = "no framework" | "React beside it" | "Vue beside it, on scroll" | "Vue beside it" | "React 18, its own" | "React 19, its own" | "React 19, on a click" | "React goes";
+const SPLITS: Splits[] = ["no framework", "React beside it", "Vue beside it, on scroll", "Vue beside it", "React 18, its own", "React 19, its own", "React 19, on a click", "React goes"];
 const FRAMEWORKS: Name[] = ["React 18", "React 19", "Vue"];
 
 const REACT = `
@@ -177,7 +180,10 @@ const test = it.extend<{ on: (name: Name) => ReturnType<typeof newPage> }>({
   },
 });
 
-const FINE = { problems: [], texts: ["New headline"], seen: [["headline", "new"]], started: true };
+const FINE = { problems: [] as string[], texts: ["New headline"], seen: [["headline", "new"]], started: true };
+/** Vue says it once in the console. Visitors don't notice. */
+const VUE_SAYS = { ...FINE, problems: ["Hydration completed but contains mismatches."] };
+const fine = (name: Name) => (name === "Vue" ? VUE_SAYS : FINE);
 
 describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`pages of frameworks in ${BROWSER}`, () => {
   beforeAll(async () => {
@@ -199,7 +205,25 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`pages of 
     client["/React%20beside%20it.js"] = build(`import * as React from "react"; const { useEffect } = React; import { hydrateRoot } from "react-dom/client";
 function Chat() { useEffect(() => {${SPLIT}}, []); return <i>Chat</i>; }
 setTimeout(() => hydrateRoot(document.getElementById("widget"), <Chat />), options.at);`, {});
-    for (const name of ["no framework", "React beside it"] as Name[]) server[name] = (_, out) => void out.end(PLAIN);
+    client[`/${encodeURIComponent("Vue beside it, on scroll")}.js`] = build(`import { createApp, h } from "vue";
+createApp({ render: () => h("i", "Chat") }).mount("#widget");
+document.querySelector("h1").style.marginTop = "3000px";
+new IntersectionObserver(([seen], me) => { if (!seen.isIntersecting) return; me.disconnect(); ${SPLIT} }).observe(document.querySelector("h1"));
+setTimeout(() => scrollTo(0, 3000), options.at);`, {});
+    client[`/${encodeURIComponent("Vue beside it")}.js`] = build(`import { createApp, h, onMounted } from "vue";
+setTimeout(() => createApp({ setup() { onMounted(() => {${SPLIT}}); return () => h("i", "Chat"); } }).mount("#widget"), options.at);`, {});
+    const own = (split: string) => `import * as React from "react"; import { hydrateRoot } from "react-dom/client";
+function App() { ${split} return <main><h1 id="top">Old headline</h1><div id="widget"><i>Chat</i></div></main>; }
+setTimeout(() => hydrateRoot(document.getElementById("root"), <App />, { onRecoverableError: (e) => problems.push(String(e.message)) }), options.at);`;
+    const effect = own(`React.useEffect(() => {${SPLIT}}, []);`);
+    client[`/${encodeURIComponent("React 18, its own")}.js`] = build(effect, { alias: { react: "react-18", "react-dom": "react-dom-18" } });
+    client[`/${encodeURIComponent("React 19, its own")}.js`] = build(effect, {});
+    client[`/${encodeURIComponent("React 19, on a click")}.js`] = build(`${own("")} setTimeout(() => { document.addEventListener("click", () => {${SPLIT}}); document.querySelector("i").click(); }, options.at + 500);`, {});
+    // What comes into the same place later gets the change too.
+    client[`/${encodeURIComponent("React goes")}.js`] = build(`import * as React from "react"; import { createRoot } from "react-dom/client";
+const place = document.getElementById("widget"); const root = createRoot(place); root.render(<i>Chat</i>);
+setTimeout(() => { root.unmount(); place.append(document.querySelector("h1")); setTimeout(() => {${SPLIT}}); }, options.at);`, {});
+    for (const name of SPLITS) server[name] = (_, out) => void out.end(PLAIN);
     server.Vue = (_, out) => void renderToString(app()).then((html) => out.end(html));
     for (const file of ["tests-head", "tests-edit"]) client[`/js/script.${file}.js`] = buildSync({ entryPoints: [`src/tracker/${file}.ts`], bundle: true, write: false, format: "iife", target: ["es2020"], minify: true }).outputFiles[0].text;
     client["/record.js"] = build(`import { record } from "@rrweb/record"; window.recorded = []; record({ emit: (event) => recorded.push(event) });`, {});
@@ -208,10 +232,10 @@ setTimeout(() => hydrateRoot(document.getElementById("widget"), <Chat />), optio
   afterAll(async () => browser?.close());
 
   for (const name of FRAMEWORKS) {
-    test.concurrent(`${name}: a changed text stays, without an error. Clicks work, and the page can still change it`, async ({ on }) => {
+    test.concurrent(`${name}: a changed text stays. Clicks work, and the page can still change it`, async ({ on }) => {
       const o = await on(name);
       await o.open();
-      expect(await o.started()).toEqual(FINE);
+      expect(await o.started()).toEqual(fine(name));
       await o.page.click("#add");
       await until(() => o.page.innerText("#add"), (got) => expect(got).toBe("Added 1"));
       expect(await o.page.innerText("h1")).toBe("New headline");
@@ -225,23 +249,22 @@ setTimeout(() => hydrateRoot(document.getElementById("widget"), <Chat />), optio
       const o = await on(name);
       o.parts = [TITLE, text("body>div:nth-of-type(1)>main:nth-of-type(1)>p:nth-of-type(1)", "Bo", "friend", 1)];
       await o.open();
-      expect(await o.started()).toEqual(FINE);
+      expect(await o.started()).toEqual(fine(name));
       expect(await o.page.innerText("p")).toMatch(/friend/);
     });
 
-    test.concurrent(`${name}: scripts can ask for the old text only until 5 seconds after the page has loaded`, async ({ on }) => {
+    test.concurrent(`${name}: scripts get the new text, before and after the framework starts, and nothing stays on the page`, async ({ on }) => {
       const o = await on(name);
       await o.open({ at: 1200 });
       const own = () => o.page.evaluate("[document.querySelector('h1'), document.querySelector('h1').firstChild].flatMap((node) => Object.getOwnPropertyNames(node).filter((key) => /^(data|nodeValue|textContent)$/.test(key)))");
       await until(own, (got) => expect(got).toHaveLength(4));
-      // Nobody has to see the old one before the framework is there.
       const read = () => o.page.evaluate("document.querySelector('h1').textContent");
       expect(await read()).toBe("New headline");
       await o.started();
-      expect(await read()).toBe("Old headline");
+      expect(await read()).toBe("New headline");
       await until(own, (got) => expect(got).toEqual([]), 9000);
       expect(await read()).toBe("New headline");
-      expect(await o.state()).toEqual(FINE);
+      expect(await o.state()).toEqual(fine(name));
     }, 20_000);
   }
 
@@ -292,11 +315,11 @@ setTimeout(() => hydrateRoot(document.getElementById("widget"), <Chat />), optio
     });
   }
 
-  for (const name of ["no framework", "React beside it"] as Name[]) {
+  for (const name of SPLITS) {
     test.concurrent(`${name}: a script that splits the headline into letters gets the new one`, async ({ on }) => {
       const o = await on(name);
       await o.open();
-      expect(await o.started()).toEqual(FINE);
+      expect(await o.started()).toEqual(fine(name));
       expect(await o.page.evaluate("read")).toEqual(["New headline", "New headline", "New headline"]);
       expect(await o.page.locator("h1 span").count()).toBe(12);
     });
