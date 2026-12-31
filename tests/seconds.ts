@@ -28,6 +28,7 @@ export const SECONDS: Record<string, number> = {
   "tests/one-key.test.ts": 25,
   "tests/providers/stripe-replay.test.ts": 25,
   "tests/forms-tracker.test.ts": 22,
+  "tests/tests-head.test.ts": 14,
   "tests/assistants-storage.test.ts": 21,
   "tests/error-health.test.ts": 21,
   "tests/products-to-count.test.ts": 20,

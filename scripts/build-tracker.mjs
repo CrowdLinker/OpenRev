@@ -31,9 +31,11 @@ for (const v of variants) {
 }
 
 // Optional parts of the tracker, which it loads itself when a website uses them (src/server/services/optional-files.ts).
-for (const name of ["speed", "replay", "heatmap", "forms", "errors", "tests"]) {
+// Only tests-head is loaded by a line of its own, before the page shows (src/shared/tests-line.ts).
+for (const name of ["speed", "replay", "heatmap", "forms", "errors", "tests", "tests-head"]) {
   // The forms' styles need Chrome 87 or Safari 14.1 anyway (`inset`), so newer code shuts nobody out and is smaller.
-  const target = [name === "forms" ? "es2020" : "es2017"];
+  // Where tests-head can't run, the visitor sees the original.
+  const target = [name === "forms" || name === "tests-head" ? "es2020" : "es2017"];
   const file = `script.${name}.js`;
   // rrweb's license asks for its notice in every copy.
   const banner = name === "replay" ? { js: "/*! Includes rrweb (https://github.com/rrweb-io/rrweb), MIT License, Copyright (c) 2018 Contributors */" } : {};

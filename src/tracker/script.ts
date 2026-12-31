@@ -89,6 +89,15 @@ interface Payload {
   // ---------------------------------------------------------------------------
   // Cookies & ids
   // ---------------------------------------------------------------------------
+  // A test sent the visitor here from another page: where they came from before that (tests-head.ts).
+  let from: string = d.referrer;
+  try {
+    const [page, before] = sessionStorage.openrev_from.split(" ");
+    if (page === from) from = before;
+    delete sessionStorage.openrev_from;
+  } catch {
+    /* there's none */
+  }
   const VISITOR_COOKIE = "openrev_visitor_id";
   const SESSION_COOKIE = "openrev_session_id";
   const CONSENT_COOKIE = "openrev_consent";
@@ -247,7 +256,7 @@ interface Payload {
       type,
       websiteId,
       href: address(),
-      referrer: back ? null : d.referrer || null,
+      referrer: back ? null : from || null,
       back,
       visitorId: visitorId(),
       screenWidth: w.screen ? screen.width : undefined,

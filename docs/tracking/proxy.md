@@ -45,6 +45,7 @@ These are off until you turn them on for a website. If your proxy forwards only 
 | [Errors on pages](../features/site-health.md#errors-on-your-pages) | `GET /js/script.errors.js` |
 | Forms | `GET /js/script.forms.js`, and `GET` and `POST /api/forms` with its query string |
 | A/B tests and feature flags | `GET /js/script.tests.js`, and `GET /api/tests/*` with its query string |
+| Tests in the browser | `GET /js/script.tests-head.js` and `GET /api/tests/*` with its query string |
 
 - The files come from the same folder as `script.js` and can be cached for as long. The addresses under `/api/` come from the same place as `/api/events`, so with `data-api-url="/_or/api/events"` they're under `/_or/api/`.
 - Forward the visitor's `User-Agent` and address with them, like for events.

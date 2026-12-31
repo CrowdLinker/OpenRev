@@ -88,6 +88,27 @@ jobs:
           for i in $(seq 1 30); do curl -sf http://localhost:3001/api/health && break; sleep 1; done
           curl -sf http://localhost:3001/api/health | grep -q '"platform":"vercel"'
 
+  # The file that changes a page before it shows, where most phones and the rest of the browsers would run it.
+  browsers:
+    name: Tests on a page (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [webkit, firefox]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright-core install --with-deps ${{ matrix.browser }}
+      - run: npx vitest run tests/tests-head.test.ts
+        env:
+          BROWSER: ${{ matrix.browser }}
+
   # The check that pull requests need, by this name. It has to run whatever happens to the others: GitHub skips a job
   # when one that it needs fails, and a skipped check counts as passed.
   test:
