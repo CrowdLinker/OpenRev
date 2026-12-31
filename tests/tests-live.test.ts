@@ -293,6 +293,29 @@ describe.each([
       expect((await live())[0].changes).toEqual(text("New"));
     });
 
+    it("can't slip in while a test without changes starts", async () => {
+      const { id } = await make({ pages: ["/pricing"] });
+      const key = await keyFor(id);
+      const first = db.first.bind(db);
+      let saved = false;
+      const spy = vi.spyOn(db, "first").mockImplementation((async (sql: string, params?: unknown[]) => {
+        const row = await first(sql, params as never);
+        // Right after the start has read the test for the first time.
+        if (!saved && sql.includes("FROM tests WHERE") && (row as { id?: string } | null)?.id === id) {
+          saved = true;
+          await edit({ key, changes: text("Evil") });
+          await edit({ key, checked: text("Evil") });
+        }
+        return row;
+      }) as typeof db.first);
+      const { status } = await startAt(id);
+      spy.mockRestore();
+      expect([saved, status]).toEqual([true, 409]);
+      const { test } = (await call("owner", "GET", `/${id}`)).json;
+      expect(test).toMatchObject({ status: "draft", config: { changes: text("Evil"), checked: expect.any(Number) } });
+      expect(await live()).toEqual([]);
+    });
+
     it("need a line that knows the pages of all such tests", async () => {
       const line = async (id: string) => (await call("owner", "GET", `/${id}`)).json.line;
       const a = await make({ name: "A", pages: ["/b", "/a"] });
