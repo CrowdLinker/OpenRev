@@ -38,6 +38,7 @@
 - [Session replay](features/session-replay.md) (watch what buyers did before they paid, and where others left)
 - [Heatmaps](features/heatmaps.md) (where people click and how far they scroll, buyers and others)
 - [Forms](features/forms.md) (ask buyers how they found you, and see what each answer is worth)
+- [A/B tests and feature flags](features/tests.md) (which version of a page brings more buyers, without a developer if you like)
 - [Google Search Console](features/search-console.md) (keywords and their estimated revenue; beta)
 - [Social: 𝕏 and Hacker News](features/social.md) (posts that mention you, and the revenue they bring; 𝕏 is in beta)
 - [AI crawlers](features/ai-crawlers.md) (GPTBot, ClaudeBot and others, reported by your server)

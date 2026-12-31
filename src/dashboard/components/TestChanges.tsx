@@ -28,10 +28,12 @@ export function ChangesList({ changes }: { changes: Changes }) {
       </p>
     );
   return (
-    <ol className="max-h-96 divide-y divide-zinc-100 overflow-y-auto rounded-xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+    <ol aria-label="What changes" className="divide-y divide-zinc-100 rounded-xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
       {changes.parts.map((part, i) => (
         <li key={i} className="space-y-1.5 px-4 py-3 text-sm">
-          <h3 className="font-medium">{WHAT[part.is]}</h3>
+          <h3 className="font-medium">
+            {WHAT[part.is]} <span className="font-normal text-zinc-500">({i + 1} of {changes.parts.length})</span>
+          </h3>
           <dl className="space-y-1">
             {part.to === undefined ? <Value label="Part">{part.was ? `Begins with “${part.was}”` : "A part without text"}</Value> : <Value label="Now">{part.was}</Value>}
             {part.to !== undefined && <Value label="New">{part.to}</Value>}
