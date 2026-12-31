@@ -17,6 +17,7 @@ import { attachVisitorToPayments, VISIT_EXISTS } from "./payments";
 import { lateGoalStatements } from "./rollups";
 import { recordSpeed } from "./speed";
 import { appAllowed, getSiteCached, hostAllowed, siteHosts, type Site } from "./sites";
+import { goalReached, joinSeen, recordSeen } from "./test-recording";
 
 /** Avatar URLs are shown in the dashboard, so only keep plain https:// image links. */
 function imageUrl(value: unknown): string | null {
@@ -68,6 +69,11 @@ export interface IncomingEvent {
   back?: boolean;
   /** Sent by the app SDKs with app://<app id>/<screen> URLs. */
   app?: { version?: unknown; os?: unknown; osVersion?: unknown; device?: unknown };
+  /** Which tests they saw, and how many milliseconds ago (type=tests, tracker/tests.ts). */
+  tests?: unknown;
+  ago?: unknown;
+  /** 1: the versions came too late to show one. */
+  late?: unknown;
   /** The event's own id, from the app SDKs: they send an event again when no answer came back, and it counts once. */
   id?: string;
   /** From the app SDKs, once per install (type=install). */
@@ -88,7 +94,7 @@ export interface RequestMeta {
 
 export type IngestResult = { ok: true; visitorId: string; sessionId: string } | { ok: false; reason: string };
 
-const VALID_TYPES = new Set(["pageview", "goal", "engagement", "identify", "payment", "outbound", "consent", "install", "speed", "errors"]);
+const VALID_TYPES = new Set(["pageview", "goal", "engagement", "identify", "payment", "outbound", "consent", "install", "speed", "errors", "tests"]);
 
 /** `isApp`: the app SDKs encode "?", "#" and "%" in a screen's name, as they aren't part of an address there. */
 export function normalizePath(url: URL, includeHash: boolean, isApp = false): string {
@@ -101,6 +107,15 @@ export function normalizePath(url: URL, includeHash: boolean, isApp = false): st
   if (path.length > 1 && path.endsWith("/")) path = path.slice(0, -1);
   if (includeHash && url.hash && url.hash.length > 1) path += hashWithoutClickIds(url.hash);
   return path.slice(0, 500);
+}
+
+/** The names a page has for the lists of pages of forms and tests. */
+export function pathsOf(href: string): string[] {
+  if (!URL.canParse(href)) return [];
+  const url = new URL(href);
+  const path = normalizePath(url, true);
+  // A page in the hash counts with and without what comes after its "?", as in the browser (tracker/forms.ts).
+  return [path, path.replace(/(#[^?]*)\?.*/, "$1"), normalizePath(url, false)];
 }
 
 /** Daily rotating salt for cookieless visitor ids. */
@@ -215,6 +230,7 @@ async function adoptConsentedVisitor(rt: Runtime, site: Site, body: IncomingEven
             WHERE site_id = ? AND id = ? AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND site_id = ? AND visitor_id = ?)`,
       params: [...IDENTITY_FIELDS.flatMap(() => [site.id, owner]), site.id, visitorId, sessionId, site.id, visitorId],
     },
+    ...joinSeen(site, visitorId),
     { sql: counts, params: [site.id, visitorId, owner] },
     {
       sql: `DELETE FROM visitors WHERE site_id = ? AND id = ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE site_id = ? AND visitor_id = ?)`,
@@ -271,6 +287,11 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   if (type === "errors") {
     if (isApp || !url) return { ok: false, reason: "invalid_url" };
     return recordErrors(rt, site, body, { url, page: hostname === site.domain ? path : hostname + path, optedOut: meta.optedOut }, now);
+  }
+  if (type === "tests") {
+    // Someone who asks not to be tracked still gets a version, but isn't counted.
+    if (isApp || meta.optedOut) return { ok: false, reason: isApp ? "invalid_url" : "opted_out" };
+    return recordSeen(rt, site, body, { tests: body.tests, ago: body.ago, latePaths: body.late === 1 ? pathsOf(String(body.href)) : [] }, now);
   }
   if (type === "consent") return adoptConsentedVisitor(rt, site, body, meta, now);
 
@@ -429,7 +450,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       const name = sanitizeGoalName(body.name);
       if (!name) return { ok: false, reason: "invalid_goal_name" };
       const props = sanitizeProps(body.props);
-      statements.push(eventInsert(site.id, sessionId, visitorId, now, "goal", name, path, hostname, props, eventId));
+      statements.push(eventInsert(site.id, sessionId, visitorId, now, "goal", name, path, hostname, props, eventId), ...goalReached(site, { name, visitorId, sessionId, ts: now }));
       const sid = sessionId;
       afterCommit = async () => rt.waitUntil(notifyGoal(rt, site, name, visitorId, sid).catch(() => {}));
       break;
@@ -624,6 +645,7 @@ export async function recordServerGoal(
     // First the visit: erasing the visitor then waits for the goal, and finds it.
     { sql: "UPDATE sessions SET goals = goals + 1 WHERE id = ?", params: [last.id] },
     eventInsert(site.id, last.id, goal.visitorId, ts, "goal", name, last.exit_page ?? "/", last.hostname ?? site.domain, props, id),
+    ...goalReached(site, { name, visitorId: goal.visitorId, sessionId: last.id, ts }),
     ...late.after,
   ]);
   return { ok: true, visitorId: goal.visitorId, sessionId: last.id };
