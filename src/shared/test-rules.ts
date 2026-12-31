@@ -54,6 +54,17 @@ export interface TestConfig {
   changes: Changes | null;
   /** When someone last looked at these changes on the real page. A test with changes can't start before. */
   checked: number | null;
+  /**
+   * With a second page: the test's first page that most visitors came to before it started. OpenRev looks for the second
+   * one there. It stays: later, anyone could send pageviews that name another.
+   */
+  first?: FirstPage;
+}
+
+/** `host`: only when it isn't the website's own domain. */
+export interface FirstPage {
+  path: string;
+  host?: string;
 }
 
 export const DEFAULT_TEST: TestConfig = { about: "", pages: [], not: [], goal: null, weeks: TEST_WEEKS.min, improvement: 20, share: 0, changes: null, checked: null };
@@ -72,7 +83,7 @@ const whole = (v: unknown, min: number, max: number, what: string): number => {
 };
 const pages = (v: unknown, what: string): string[] => {
   try {
-    return cleanPages(v, what);
+    return [...new Set(cleanPages(v, what).map(plainPath))];
   } catch (err) {
     throw err instanceof FormError ? new TestError(err.message) : err;
   }
@@ -102,18 +113,19 @@ export const cleanTestKey = (v: unknown): string => {
 /** The new version as a page of its own, or null. */
 export const secondPageOf = (test: { changes?: unknown }): string | null => (test.changes as { page?: string } | null | undefined)?.page ?? null;
 
-const withoutSlash = (path: string) => path.replace(/(.)\/+$/, "$1");
-/** Whether two paths are the same page: OpenRev keeps them without the slash at their end. */
-export const samePath = (a: string, b: string): boolean => {
-  const plain = (path: string) => {
-    try {
-      return withoutSlash(decodeURI(path));
-    } catch {
-      return withoutSlash(path);
-    }
-  };
-  return plain(a) === plain(b);
+/** A path or a pattern the way OpenRev keeps paths, and the way they're compared: readable, and without the slash at its end. */
+export const plainPath = (path: string): string => {
+  let plain = path;
+  try {
+    plain = decodeURI(path);
+  } catch {
+    // Stays encoded.
+  }
+  // After a star, a slash would only be asked for where there never is one.
+  return plain.replace(/([^*/])\/+$/, "$1");
 };
+/** Whether two paths are the same page. */
+export const samePath = (a: string, b: string): boolean => plainPath(a) === plainPath(b);
 
 /** The changes as they're stored. */
 export function cleanTestChanges(v: unknown): Changes | null {
@@ -146,7 +158,7 @@ export function cleanTest(kind: TestKind, input: Record<string, unknown>, before
   if (input.improvement !== undefined) next.improvement = whole(input.improvement, 1, 100, "The improvement");
   if (input.changes !== undefined) next.changes = cleanTestChanges(input.changes);
   const second = secondPageOf(next);
-  if (second && onPage({ include: next.pages, exclude: next.not }, withoutSlash(second))) throw new TestError(`The second page, ${second}, is one of the test's own pages. Visitors would be sent there again and again. Add it to the pages without the test`);
+  if (second && onPage({ include: next.pages, exclude: next.not }, plainPath(second))) throw new TestError(`The second page, ${second}, is one of the test's own pages. Visitors would be sent there again and again. Add it to the pages without the test`);
   // Someone looked at other changes, or at another page.
   if (JSON.stringify([next.changes, next.pages, next.not]) !== JSON.stringify([before.changes, before.pages, before.not])) next.checked = null;
   return next;
@@ -182,7 +194,7 @@ export function sharedPage(a: Pages, b: Pages): string | null {
   // The second page belongs to the test too, whatever its own exceptions say: they're there to keep it out of the first ones.
   const on = (t: Pages): { page: string; not: string[] }[] => {
     const second = secondPageOf(t);
-    return [...(t.pages?.length ? t.pages : ["*"]).map((page) => ({ page, not: t.not ?? [] })), ...(second ? [{ page: withoutSlash(second), not: [] }] : [])];
+    return [...(t.pages?.length ? t.pages : ["*"]).map((page) => ({ page, not: t.not ?? [] })), ...(second ? [{ page: plainPath(second), not: [] }] : [])];
   };
   for (const x of on(a)) {
     for (const y of on(b)) {
