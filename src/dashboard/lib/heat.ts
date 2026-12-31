@@ -1,4 +1,5 @@
 /** Finds the places of a heatmap (src/tracker/heatmap.ts) on the picture of a page. */
+import { reachedTenths } from "../../server/lib/reached";
 
 export interface Place {
   kind: string;
@@ -101,16 +102,7 @@ export function byElement(places: Place[], who: Who): { target: string; n: numbe
 }
 
 /** The share that saw each tenth of the page, from how far each page view got. */
-export function reached(depth: Place[], who: Who): number[] {
-  const ended = Array.from({ length: 10 }, (_, i) => depth.filter((d) => Number(d.target) === i + 1).reduce((sum, d) => sum + amount(d, who), 0));
-  const all = ended.reduce((a, b) => a + b, 0);
-  let left = all;
-  return ended.map((n) => {
-    const share = all ? left / all : 0;
-    left -= n;
-    return share;
-  });
-}
+export const reached = (depth: Place[], who: Who): number[] => reachedTenths(depth, (d) => amount(d, who));
 
 /** One hue, light to dark. Alpha grows with it, so that the page shows through. */
 const LIGHT = [255, 190, 120];

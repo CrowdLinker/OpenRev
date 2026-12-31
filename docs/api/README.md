@@ -77,6 +77,7 @@ gets the same answers as everyone else, without the revenue data:
 - `POST /payments` still records the payment, but returns only its `id` and `transaction_id`.
 - `GET /forms` and `/forms/{formId}/results` have no customers and no `bought_after`. A form that only buyers see is `hidden`:
   its results are only shares, and its single answers answer `403`.
+- `GET /heatmaps` has no `buyers`, `few_buyers` and `share_of_buyers`.
 - Over MCP, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced` and `list_visitors` with
   `customers_only` return an error, and the other tools leave out the same fields.
 
@@ -445,6 +446,35 @@ whose user is a viewer get `403`, unless the settings of forms let viewers read 
 
 Deletes one answer. It can't be undone.
 
+## Heatmaps
+
+### `GET /heatmaps`
+
+The numbers behind the [heatmaps](../features/heatmaps.md), without the pictures. Params: `path`, `device` (`desktop`, `mobile`
+or `tablet`, default `desktop`), and `period`, or `from` and `to`. They cover every day the range overlaps, in the
+website's timezone. Filters don't apply.
+
+Without `path`, `data.pages` has up to 100 measured pages, those with the most page views first: `path`, `page_views` and `few`.
+
+With `path`, `data` is about that page on one device:
+
+| Field | |
+|---|---|
+| `page_views` | How many were measured: `all`, and `buyers`. |
+| `few`, `few_buyers` | `true` with fewer than 50 page views, or fewer than 50 by buyers: too few to rely on. |
+| `devices` | Page views per device. |
+| `scroll` | For each tenth of the page, `down` (0 to 90, in percent) and the `share` (0 to 1) of page views that saw it. `share_of_buyers` is that for buyers, or `null` without any. |
+| `clicks`, `rage_clicks`, `dead_clicks` | `all` and `buyers`, up to 20 `places` with the most (`place`, `all`, `buyers`), and `elsewhere`: the clicks on all other places. |
+
+- [What a place is](../features/heatmaps.md#in-the-api-and-for-assistants), and who counts as a
+  [buyer](../features/heatmaps.md#reading-one).
+- On busy websites only [a share of the visits](../features/heatmaps.md#whats-measured) is measured. These aren't the
+  website's totals.
+- `data.on` says whether heatmaps are on. While they're off, `data.message` says so, and the numbers are from before.
+- Paths and places come from visitors' browsers. Escape them before you show them.
+- Keys whose user is a viewer get `403`, unless the website's settings let viewers see heatmaps. Pictures and recordings are never open to
+  keys.
+
 ## Crawlers
 
 ### `POST /crawls`
@@ -621,6 +651,6 @@ claude mcp add --transport http openrev https://analytics.example.com/mcp --head
 }
 ```
 
-Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_test_size`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `list_funnels`, `get_funnel`, `list_forms`, `get_form_results`, `get_form_answers`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. Those also need a [box ticked](../guides/assistants.md#what-an-assistant-can-read) for `list_visitors` and `get_visitor`, for the visits in `get_realtime` and the buyers in `list_payments`, and for `get_form_answers`. In `get_form_answers`, text from visitors is in `text_from_visitor`, without links. JSON-RPC batches are limited to 20 requests.
+Tools: `list_websites`, `get_overview`, `get_timeseries`, `get_breakdown`, `get_timing`, `get_test_size`, `get_realtime`, `list_visitors`, `get_visitor`, `list_payments`, `list_costs`, `add_costs`, `delete_costs`, `get_ltv`, `get_mrr`, `get_mrr_breakdown`, `get_retention`, `get_profit`, `get_failed_payments`, `get_revenue_traced`, `get_app_installs`, `get_search_keywords`, `get_crawlers`, `get_social_posts`, `get_page_speed`, `get_site_health`, `get_heatmap`, `list_funnels`, `get_funnel`, `list_forms`, `get_form_results`, `get_form_answers`, `add_note`. With an account token (`ort_`), pass `websiteId` to each tool (use `list_websites` first). `add_note`, `add_costs` and `delete_costs` need a key whose user is an admin of the website, and assistants connected by signing in can't use them. Those also need a [box ticked](../guides/assistants.md#what-an-assistant-can-read) for `list_visitors` and `get_visitor`, for the visits in `get_realtime` and the buyers in `list_payments`, and for `get_form_answers`. In `get_form_answers`, text from visitors is in `text_from_visitor`, without links. JSON-RPC batches are limited to 20 requests.
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.
