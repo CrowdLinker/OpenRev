@@ -34,7 +34,7 @@ import { proxySitesFor, type Role, type Site } from "../services/sites";
 import * as stats from "../services/stats";
 import { addV1CostRoutes } from "./costs";
 import { addV1FormRoutes } from "./forms";
-import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, siteForUser } from "./helpers";
+import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, siteForUser, testSizeAnswer } from "./helpers";
 import { eraseRoute } from "./erase";
 import { openApiSpec } from "./openapi";
 
@@ -352,6 +352,13 @@ export function v1Routes() {
     const q = await buildStatsQuery(db, s, { period: "all", ...c.req.query() }, { revenue: true });
     const { rows, ...report } = await retentionReport(db, q, retentionGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
     return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q, "payments") });
+  });
+
+  app.get("/analytics/test-size", async (c) => {
+    const s = await site(c);
+    const ask = { goal: c.req.query("goal"), page: c.req.query("page"), improvement: c.req.query("improvement") };
+    const { range, ...report } = await testSizeAnswer(forReports(c.get("rt").db, s), s, ask, { revenue: c.get("canSeeRevenue") });
+    return ok(c, report, { range });
   });
 
   app.get("/analytics/traced", async (c) => {

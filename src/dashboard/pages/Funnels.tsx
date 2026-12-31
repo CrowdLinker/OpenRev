@@ -2,6 +2,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { RangeNote } from "../components/RangeNote";
+import { TestSizeCard } from "../components/TestSize";
 import { Button, Card, Empty, ErrorBox, Field, Modal, Spinner } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { canEdit, useGoalNames, useSite } from "../lib/context";
@@ -201,6 +202,7 @@ export function FunnelsPage() {
           ))}
         </div>
       )}
+      <TestSizeCard />
       {editing && <FunnelEditor funnel={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={reloadMeta} />}
     </div>
   );

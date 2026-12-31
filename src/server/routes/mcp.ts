@@ -30,7 +30,7 @@ import * as stats from "../services/stats";
 import { mcpAddress, signInHint } from "./assistants";
 import { COST_TOOLS, onConflictOf } from "./costs";
 import { formList, pageSize } from "./forms";
-import { buildStatsQuery, rangeInfo } from "./helpers";
+import { buildStatsQuery, rangeInfo, testSizeAnswer } from "./helpers";
 import { resolveDimension } from "./v1";
 
 /** Each batch entry can run a full stats query, so keep batches small. */
@@ -83,6 +83,20 @@ const TOOLS = [
     description:
       "When people come and buy, and who comes back: visitors and purchases (without renewals) by weekday and hour in the website's timezone, 24 numbers per weekday from midnight on, and new against returning visitors with what they bought. Use it to say when to post, send an email or run an ad. Weekdays aren't in a range equally often: divide by `times` before you compare hours. When `enough` is false, say that it's too early to read a pattern, and don't name a best time.",
     inputSchema: { type: "object", properties: { ...websiteProp, ...rangeProps } },
+  },
+  {
+    name: "get_test_size",
+    description:
+      "Whether an A/B test, with any tool, would give an answer on this website and how many weeks it takes, from the last 28 full days. Two versions with half of the visitors each, 95% confidence, 80% chance to find the improvement. `answer` and `advice` say it in words, `smallest_improvement` is the smallest one (in percent) that shows within 8 weeks. Use it before you suggest a test. Without a goal it's about purchases, never renewals. When `cookieless` is true, someone who comes back counts as a new visitor each day: say so. It only does the sums: OpenRev doesn't run tests.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...websiteProp,
+        goal: { type: "string", description: "A goal's name. Leave it out for a purchase." },
+        page: { type: "string", description: "The page the change is on, such as /pricing. Then only visitors who saw it count, and what they did afterwards." },
+        improvement: { type: "number", enum: [10, 20, 50], description: "Percent more conversions the new version should bring (default 20)" },
+      },
+    },
   },
   { name: "get_realtime", description: "Visitors online right now with their current page, location, source and buyer-intent score.", inputSchema: { type: "object", properties: { ...websiteProp } } },
   {
@@ -222,6 +236,7 @@ const READ_ONLY = new Set([
   ...["get_mrr", "get_mrr_breakdown", "get_retention", "get_profit", "get_failed_payments", "get_revenue_traced", "get_app_installs", "get_search_keywords", "get_crawlers", "get_social_posts", "list_funnels", "get_funnel", "list_costs"],
   "get_page_speed",
   "get_timing",
+  "get_test_size",
   "get_site_health",
   ...["list_forms", "get_form_results", "get_form_answers"],
 ]);
@@ -367,6 +382,10 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
     }
     case "get_timing":
       return { range: rangeInfo(q), ...money, ...(await timingReport(rt.db, q)) };
+    case "get_test_size": {
+      const text = (v: unknown) => (v === undefined || v === null ? undefined : String(v));
+      return testSizeAnswer(forReports(rt.db, site), site, { goal: text(args.goal), page: text(args.page), improvement: text(args.improvement) }, { revenue: canSeeRevenue });
+    }
     case "get_realtime": {
       const r = await stats.realtime(rt.db, site, Date.now(), { revenue: canSeeRevenue });
       if (!people) return { visitors_online: r.visitors, ...leftOut("The visits and the latest payments aren't included."), ...money };

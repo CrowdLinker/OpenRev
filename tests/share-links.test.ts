@@ -56,6 +56,7 @@ const ENDPOINTS: [string, string[], { body?: unknown }?][] = [
   ["stats/notes?period=today", ["dashboard"]],
   ["stats/realtime", ["realtime"]],
   ["stats/payments?period=today", ["revenue"]],
+  ["stats/test-size?goal=signup", ["funnels"]],
   ["stats/ltv?period=today", ["revenue"]],
   ["stats/failed-payments?period=today", ["revenue"]],
   ["stats/mrr?period=today", ["mrr"]],
@@ -150,6 +151,8 @@ describe.each([
     expect(hidden.revenue).toBeUndefined();
     expect(hidden.customers).toBeUndefined();
     for (const path of ["payments", "ltv", "mrr", "mrr/breakdown", "failed-payments", "retention"]) expect((await visit(without.token, `stats/${path}?period=today`)).status, path).toBe(403);
+    // How many visitors buy is about buyers too; a goal isn't.
+    expect([(await visit(without.token, "stats/test-size")).status, (await visit(without.token, "stats/test-size?goal=signup")).status, (await visit(withIt.token, "stats/test-size")).status]).toEqual([403, 200, 200]);
     expect((await visit(without.token, "stats/realtime")).text).not.toContain("4900");
     // When people buy is about buyers: only with revenue.
     const [blind, full] = [await visit(without.token, "stats/timing?period=today"), await visit(withIt.token, "stats/timing?period=today")];
