@@ -477,8 +477,14 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       const report = await speedReport(rt.db, q, { timezone: site.timezone, device: typeof args.device === "string" ? args.device : null, limit: Number(args.limit ?? 20) });
       return { range: rangeInfo(q), ...money, ...report };
     }
-    case "get_site_health":
-      return { ...money, ...(await healthReport(rt.db, site, { revenue: canSeeRevenue, errors: errorAccess(role, site, true), checksOff: rt.config.siteChecksOff, jobsWait: rt.config.jobsWait })) };
+    case "get_site_health": {
+      const may = errorAccess(role, site, true);
+      // Cleaning can't recognize a name in the text of an error, so that needs the permission too.
+      const report = await healthReport(rt.db, site, { revenue: canSeeRevenue, errors: may && { ...may, texts: may.texts && people }, checksOff: rt.config.siteChecksOff, jobsWait: rt.config.jobsWait });
+      // Not for a member who can't see the texts either: the permission wouldn't help.
+      const without = !people && may?.texts && [...report.problems, ...report.ignored, ...report.ended].some((p) => p.kind === "script_error");
+      return { ...money, ...(without ? leftOut("The messages and files of errors on pages aren't included, as they can have personal data in them.") : {}), ...report };
+    }
     case "get_heatmap": {
       const { period, from, to } = queryArgs(args);
       const text = (v: unknown) => (typeof v === "string" ? v : undefined);
