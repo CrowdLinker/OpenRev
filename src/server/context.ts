@@ -3,6 +3,7 @@ import type { Database } from "./db/types";
 import { configuredPublicUrl, type BasePathConfig } from "./lib/base-path";
 import type { DemoPage } from "./lib/demo-page";
 import type { GeoResolver } from "./lib/geo";
+import type { reportPace } from "./lib/report-pace";
 import type { ResponseCache } from "./lib/share-cache";
 import { isPublicIp } from "./lib/net";
 import type { ProxyAuthConfig } from "./lib/proxy-auth";
@@ -161,6 +162,8 @@ export type AppEnv = {
     rt: Runtime;
     user: AuthUser | null;
     apiKey: ApiKeyAuth | null;
+    /** Reports of a busy website take turns with other requests' reports. Set on /api/v1 once the key is known. */
+    reportPace?: ReturnType<typeof reportPace>;
     /** Website resolved for stats routes (dashboard, public share links, API). */
     site: Site;
     /** True on public share links: personal data (names, emails) is hidden. */
