@@ -106,7 +106,7 @@ function shown(test: Test, caller: ApiKeyAuth) {
 
 const previewLink = (site: Site, test: Test) => {
   const page = test.config.pages[0]?.replace(/\*.*/, "") || "/";
-  return `https://${site.domain}${page.startsWith("/") ? page : "/"}#openrev_test=${test.key}:new${test.status === "draft" && test.preview ? `:${test.preview}` : ""}`;
+  return `https://${site.domain}${page.startsWith("/") ? page : "/"}${test.config.changes ? "#" : "?"}openrev_test=${test.key}:new${test.status === "draft" && test.preview ? `:${test.preview}` : ""}`;
 };
 
 /** The assistant that calls and its limits on this website, or why it may not change tests here. */

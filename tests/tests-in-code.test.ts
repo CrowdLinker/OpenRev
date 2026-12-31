@@ -69,7 +69,7 @@ describe("versions on a server", () => {
 
   it("are only on the test's pages", async () => {
     const tests = make();
-    for (const [path, on] of [["/pricing", true], ["/pricing/", true], ["/plans/a", true], ["/plans/old", false], ["/", false]] as const) {
+    for (const [path, on] of [["/pricing", true], ["/pricing/", true], ["/plans/a", true], ["/plans/old", false], ["/Plans/Old/", false], ["/", false]] as const) {
       const v = await tests.forRequest(by(NEW, path));
       expect([v.on("pricing-headline"), v.mark("pricing-headline") !== ""], path).toEqual([on, on]);
     }

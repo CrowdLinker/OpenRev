@@ -6,8 +6,7 @@
  * A page never waits long for it and never breaks because of it: without an answer from OpenRev, everyone gets the
  * original, and nobody counts.
  */
-import { onPage } from "../shared/forms";
-import { isUnit, PREVIEW_PARAM, pickVersion, readPreview, type LiveTests, type Pick } from "../shared/tests";
+import { isOnPage, isUnit, PREVIEW_PARAM, pickVersion, readPreview, type LiveTests, type Pick } from "../shared/tests";
 import { pathOf } from "../tracker/page";
 
 export interface Options {
@@ -76,7 +75,7 @@ export function openrevTests({ url, website, setCookie = false, timeout = 1000 }
   function versions(list: LiveTests | null, unit: string | null, paths: () => string[], preview: ReturnType<typeof readPreview>, cookie: string | null = null): Versions {
     const pick = (key: string): Pick | null => {
       const test = list?.tests.find((t) => t.key === key);
-      return test && onPage({ include: test.pages ?? [], exclude: test.not ?? [] }, ...paths()) ? pickVersion(test, unit, Date.now(), preview) : null;
+      return test && isOnPage(test, ...paths()) ? pickVersion(test, unit, Date.now(), preview) : null;
     };
     return {
       on: (key) => ["new", "on"].includes(pick(key)?.version ?? ""),

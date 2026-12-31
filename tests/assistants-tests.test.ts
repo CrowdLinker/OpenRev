@@ -220,7 +220,9 @@ describe.each([
     const token = await connect();
     const made = await make(token, { about: "Shorter" });
     expect(made.test).toMatchObject({ key: "landing", status: "draft", pages: ["/landing"], weeks: 2, about: "Shorter", decides: "purchases", assistant: "Chat", made_by_you: true });
-    expect(made.preview_link).toMatch(/^https:\/\/shop\.example\/landing#openrev_test=landing:new:\w+/);
+    // The website's own code shows it, so its server has to get this. What OpenRev changes in the browser comes after a #.
+    expect(made.preview_link).toMatch(/^https:\/\/shop\.example\/landing\?openrev_test=landing:new:\w+/);
+    expect((await make(await connect(), { name: "Text", changes: PARTS })).preview_link).toMatch(/\/landing#openrev_test=text:new:\w+/);
     expect(sent).toEqual([]);
     // A lost answer: asking again gives the same test. With other content, the key is taken.
     expect((await make(token, { about: "Shorter" })).test.id).toBe(made.test.id);

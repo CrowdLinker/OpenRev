@@ -93,7 +93,8 @@ export interface LiveTests {
 
 /**
  * In a page's address: `#openrev_test=pricing-headline:new` shows that version, for the visit and without counting it.
- * After the #, because a draft's link has a secret in it, and that part reaches no server's log.
+ * After the #, because a draft's link has a secret in it, and that part reaches no server's log. Where the website's own
+ * server shows the version, it has to know, so there it comes after a `?` (helpers/openrev-tests.ts).
  */
 export const PREVIEW_PARAM = "openrev_test";
 
