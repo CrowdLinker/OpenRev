@@ -432,8 +432,12 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
       e.preventDefault();
       e.stopImmediatePropagation();
       if (e.type === "click" && page === null && e.target instanceof Element && e.target !== d.documentElement && e.target !== d.body) {
+        const { clientX, clientY } = e as MouseEvent;
+        // Often an empty link lies over a whole card. They mean the text or picture they see through it.
+        const seen = d.elementsFromPoint(clientX, clientY).find((el) => el.localName === "img" || (textsOf(el).length && getComputedStyle(el).opacity !== "0"));
+        const el = textsOf(e.target).length ? e.target : (seen ?? e.target);
         // A drawing counts as one thing.
-        pick(e.target instanceof SVGElement ? (e.target.closest("svg")!.parentElement ?? d.body) : e.target);
+        pick(el instanceof SVGElement ? (el.closest("svg")?.parentElement ?? d.body) : el);
       }
     };
     for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "touchend", "click", "auxclick", "dblclick", "submit"]) w.addEventListener(type, catchAll, { capture: true, passive: false });

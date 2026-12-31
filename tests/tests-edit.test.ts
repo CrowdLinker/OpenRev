@@ -194,6 +194,16 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     expect(o.errors).toEqual([]);
   }, 40_000);
 
+  test.concurrent("a text under an empty link", async ({ o }) => {
+    o.bodies["/"] = `<div style="position:relative;width:400px;height:200px"><h2>Winter sale</h2><a href="/other" style="position:absolute;inset:0"></a></div>`;
+    await o.open(`openrev_edit=${KEY}`);
+    await until(() => o.bar().textContent(), (text) => expect(text).toContain("Changing"));
+    const at = (await o.page.locator("h2").boundingBox())!;
+    await o.page.mouse.click(at.x + 20, at.y + at.height / 2);
+    expect(await o.page.locator("openrev-editor textarea").inputValue()).toBe("Winter sale");
+    expect(o.page.url()).toBe(`${o.base}/`);
+  });
+
   test.concurrent("a page that puts its own text back doesn't pass", async ({ o }) => {
     o.bodies["/"] = `<h1>Old headline</h1><script nonce="abc">setTimeout(() => setInterval(() => (document.querySelector("h1").textContent = "Price " + Date.now()), 100), 1500)</script>`;
     o.saved = { parts: [{ is: "text", at: ["body>h1:nth-of-type(1)"], was: "Old headline", to: "New" }] };
