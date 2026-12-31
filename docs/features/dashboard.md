@@ -78,3 +78,21 @@ Net revenue, new revenue, renewals, refunds, payments, average order value and c
 ## Funnels
 
 Build funnels from page visits (equals / starts with / contains), goals and payments, with a live preview. Each step shows visitors, conversion from the first step, drop-off and revenue.
+
+## Can this website test?
+
+An A/B test shows two versions of a page and sees which one brings more sales. With too few sales it never gives an answer. The card at the bottom of **Funnels** tells you before you start, whatever tool you test with.
+
+Pick what the change should bring (a purchase or one of your goals), the page it's on if it's on one, and how much better the new version would be: 10, 20 or 50%. The card says how many weeks that takes, such as "About 5 weeks", and the smallest improvement that shows within 8 weeks. For anything longer than 8 weeks it says "Too long", with the number of weeks, and what to do instead: look for a bigger change, or measure an earlier step, such as a signup instead of a purchase.
+
+How it counts:
+
+- It takes the last 28 full days. With fewer days of visits it takes those, and with fewer than 7 it's too early to say.
+- Half of the visitors see each version. If the versions are the same, a test finds a difference in 5% of cases (95% confidence). If the new one is as much better as you picked, a test finds that in 80%.
+- A test runs whole weeks, and at least two, because weekdays differ.
+- Purchases are one-time payments and the first payment of a subscription. Renewals happen by themselves, so they don't count.
+- With a page, only visitors who saw it count, and only what they did after they saw it. So sales without a known visitor aren't in there. Without a page, they are.
+- A goal or page you added in the last 28 days looks rarer than it is. Look again once it's 28 days old.
+- In [cookieless mode](../tracking/privacy-and-cookies.md) someone who comes back counts as a new visitor each day. So there seem to be more visitors, who buy less often, and the answer is less certain.
+
+Members who can't see revenue can ask about goals, not about purchases. The same answer is in the [API](../api/README.md#can-this-website-test) and in the MCP tool `get_test_size`. OpenRev doesn't show the versions itself: that's what your testing tool does.
