@@ -171,11 +171,15 @@ interface Running extends Changing {
   };
   const isHere = (test: LiveTest) => onPage({ include: test.pages || [], exclude: test.not || [] }, ...paths());
 
+  /** Tests of the page before, whose changes are still there. */
+  let left: Running[] = [];
+  const putBack = () => left.splice(0).forEach(takeBack);
+
   /** The tests of the page the visitor is on now. True when they're on their way to a second one. */
   function choose(): boolean {
     address = location.pathname + location.hash;
     const here = tests.filter(isHere);
-    for (const run of running) if (here.indexOf(run.test) < 0) takeBack(run);
+    left = left.concat(running.filter((run) => here.indexOf(run.test) < 0));
     const next: Running[] = [];
     for (const test of here) {
       const now = running.filter((run) => run.test === test)[0];
@@ -202,14 +206,16 @@ interface Running extends Changing {
   }
 
   let waiting = true;
-  function look() {
+  /** With `early`, the next page may not be drawn yet: what the last one had is only put back when it is, or it would be seen. */
+  function look(early?: boolean) {
     if (t!.late) {
       // The time ran out while a text was still arriving: this visit gets the original.
-      running.forEach(takeBack);
+      left = running;
       running = tests = [];
-      return;
+      return putBack();
     }
     if (address !== location.pathname + location.hash && choose()) return;
+    if (!early) putBack();
     let arriving = false;
     for (const run of running) {
       const found = change(run);
@@ -242,14 +248,15 @@ interface Running extends Changing {
       if (!t.timer && tests.some(isHere)) return t.show(true);
       if (choose()) return;
       look();
-      watch(look, tests.some(({ changes }) => ((changes as { parts?: PartChange[] }).parts || []).some((part) => part.is === "hide")));
-      d.addEventListener("DOMContentLoaded", look);
+      watch(() => look(), tests.some(({ changes }) => ((changes as { parts?: PartChange[] }).parts || []).some((part) => part.is === "hide")));
+      d.addEventListener("DOMContentLoaded", () => look());
       // Some websites draw the next page first and change the address after that.
       for (const name of ["pushState", "replaceState"] as const) {
         const change = history[name];
         history[name] = function (this: History, ...args) {
           change.apply(this, args);
-          quietly(look);
+          quietly(() => look(true));
+          if (left.length) setTimeout(look, 300);
         };
       }
       ["popstate", "hashchange"].forEach((type) => w.addEventListener(type, () => setTimeout(look)));
