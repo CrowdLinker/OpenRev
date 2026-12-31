@@ -356,6 +356,7 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
     // Recordings before the visits: they're found through them.
     await deleteVisitorRecordings(rt, site.id, part);
     const own = (table: string): Statement => ({ sql: `DELETE FROM ${table} WHERE site_id = ? AND ${theirs}`, params: [site.id, ...part] });
+    const hold = (table: string, column: string): Statement => ({ sql: `UPDATE ${table} SET site_id = site_id WHERE site_id = ? AND ${inList(column, part)}`, params: [site.id, ...part] });
     await db.batch([
       // Everything stored per visitor is in this list. First the daily totals: the days are found through the visits.
       ...eraseStatements(site.id, part),
@@ -368,6 +369,8 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
       { sql: `UPDATE customers SET visitor_id = NULL WHERE site_id = ? AND ${theirs}`, params: [site.id, ...part] },
       own("test_payments"),
       // Before the visits: where there were no cookies, they're found through them.
+      // On PostgreSQL a test can be noted for a visit at this very moment. It holds the visit: after this it's there.
+      ...(db.dialect === "postgres" ? [hold("sessions", "visitor_id"), hold("visitors", "id"), hold("sessions", "visitor_id")] : []),
       eraseFromTests.byVisit(site.id, part),
       // First the visits and the visitor, then what's stored for them. On PostgreSQL something can be saved at this very
       // moment: it holds its visit, or the visitor when the visit is new, so this waits for it. What follows then finds
