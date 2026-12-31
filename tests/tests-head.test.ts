@@ -421,6 +421,8 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     expect(await v.page.evaluate("openrevTests.unit")).toBe(unit);
     expect((await v.context.cookies()).filter((c) => c.name === "openrev_visitor_id")).toHaveLength(1);
     // An id from another website of the owner goes first, as in the tracker.
+    // The tracker writes its cookies once more when a page is left.
+    await v.page.goto("about:blank");
     await v.context.clearCookies();
     await v.open({ path: "/?_or_vid=visitor-from-elsewhere&_or_sid=visit-from-elsewhere" });
     await v.ready();
@@ -471,6 +473,7 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     const half = live({ parts: [text()] }, { versions: [["original", 5000], ["new", 5000]] });
     v.tests = [half];
     for (let i = 0; i < 6; i++) {
+      await v.page?.goto("about:blank");
       await v.context?.clearCookies();
       await v.open();
       await v.ready();

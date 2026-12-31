@@ -41,8 +41,8 @@ export function testsLine(base: string, websiteId: string, pages: string[]): str
       look.removeProperty("opacity");
       if (late && !t.late) {
         t.late = 1;
-        // Not at once: when the visitor leaves, Safari and Firefox call what was still loading failed.
-        setTimeout(function () { try { sessionStorage.openrev_late = 1; } catch (e) {} }, 100);
+        // Only if they stay: when a visitor leaves, Safari and Firefox call what was still loading failed.
+        setTimeout(function () { try { sessionStorage.openrev_late = 1; } catch (e) {} }, 1000);
       }
     }
   });
