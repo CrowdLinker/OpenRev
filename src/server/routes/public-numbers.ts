@@ -5,7 +5,7 @@ import { getRates } from "../lib/currency";
 import { randomId } from "../lib/ids";
 import { growthText, inDollars, publicNumbers, revenueText, type PublicNumbers } from "../lib/public-numbers";
 import { labelSvg } from "../services/badge";
-import { look, lookOf, mayLook, problemOf, repeatedNumbers, settingsOf, type NumbersRow } from "../services/public-numbers";
+import { asksProvider, look, lookOf, mayLook, problemOf, repeatedNumbers, settingsOf, type NumbersRow } from "../services/public-numbers";
 import type { Site } from "../services/sites";
 import { fail, readJson, siteForUser } from "./helpers";
 
@@ -78,14 +78,17 @@ export function publicNumberRoutes() {
     return answer(c, site);
   });
 
-  /** Reads the numbers now, if a look is due. On Cloudflare the scheduled job does it: there a request may ask others too little. */
+  /**
+   * Reads the numbers now, if a look is due. On Cloudflare the scheduled job does it: there a request may ask others too
+   * little. When no provider has to be asked, as with none connected, the reason is known and said at once there too.
+   */
   app.post("/read", async (c) => {
     const site = await owned(c);
     const rt = c.get("rt");
     const row = await rowOf(rt.db, site.id);
     if (!row || !Number(row.enabled)) fail(409, "Public numbers are off");
     if (await mayLook(rt, row)) {
-      if (!rt.db.limitedQueries) await look(rt, row);
+      if (!rt.db.limitedQueries || !(await asksProvider(rt, site.id))) await look(rt, row);
       else await rt.db.run("UPDATE public_numbers SET tried_at = NULL WHERE site_id = ?", [site.id]);
     }
     return answer(c, site);
