@@ -1,5 +1,5 @@
 import { onPage } from "../../shared/forms";
-import type { TestConfig, TestKind, TestStatus } from "../../shared/test-rules";
+import { plainPath, type TestConfig, type TestKind, type TestStatus } from "../../shared/test-rules";
 
 /** A test or flag, as the server gives it (services/tests.ts). */
 export interface TestItem {
@@ -78,6 +78,6 @@ export function whyNotHere(address: string, domain: string, { pages, not }: Pick
   }
   if (url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname)) return "The address must start with https://";
   if (url.username || url.password || (url.hostname !== own && !url.hostname.endsWith(`.${own}`))) return `The page must be on ${own}`;
-  const path = url.pathname.replace(/(.)\/+$/, "$1");
+  const path = plainPath(url.pathname);
   return onPage({ include: pages, exclude: not }, path, ...(url.hash ? [path + url.hash.split("?")[0]] : [])) ? null : `${path} isn't one of the test's pages. Pick one that is, or change the test's pages first`;
 }

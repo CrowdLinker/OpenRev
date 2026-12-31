@@ -70,6 +70,7 @@ describe("the link to the editor", () => {
     expect(go("https://example.com/pricing/", ["/pricing"])).toBeNull();
     expect(go("https://example.com/blog/a", ["/blog/*"])).toBeNull();
     expect(go("https://example.com/app#/pricing?a=b", ["/app#/pricing"])).toBeNull();
+    expect(go("https://example.com/kav%C3%A1rna", ["/kavárna"])).toBeNull();
     expect(go("https://example.com/", ["/pricing"])).toMatch(/isn't one of the test's pages/);
     expect(go("https://example.com/blog/b", ["/blog/*"], ["/blog/b"])).toMatch(/isn't one/);
   });

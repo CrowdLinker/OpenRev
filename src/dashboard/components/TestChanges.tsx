@@ -92,7 +92,7 @@ function Line({ pages }: { pages: string[] }) {
     <div className="mt-2 space-y-2">
       <CodeBlock code={testsLine(base, site!.id, pages)} className="max-h-48 overflow-y-auto" />
       <p className="text-xs text-zinc-500">
-        It holds {pages.length ? "the pages of your tests" : "every page"} back until the versions are there, for half a second at most. Other pages don't wait. Take it out when you have no more tests like this.
+        It holds {pages.length ? "the pages of your tests" : "every page"} back until the versions are there, for half a second at most.{pages.length > 0 && " Other pages don't wait."} Take it out when you have no more tests like this.
       </p>
     </div>
   );

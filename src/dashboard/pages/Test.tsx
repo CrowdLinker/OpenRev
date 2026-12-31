@@ -37,6 +37,9 @@ export function TestPage({ id }: { id: string }) {
     document.addEventListener("visibilitychange", look);
     return () => document.removeEventListener("visibilitychange", look);
   }, [reload]);
+  // What's in the dialog must be what they've read, so it closes when the test has changed.
+  const version = data?.test.updated_at;
+  useEffect(() => setAsking(null), [version]);
   if (!site || !base || (loading && !data)) return <Loading />;
   if (!data) return <ErrorBox error={error} />;
   const { test, report, line, canEdit } = data;
