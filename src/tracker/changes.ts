@@ -45,8 +45,9 @@ export const dataOf = (node: Node): string => data.get!.call(node);
 /**
  * React and Vue take over pages that a server has drawn. They then read each text once, and when it isn't what they expect,
  * they report an error and React draws the page again. So texts that a test changed say what they said before, but only to
- * scripts that ask for exactly this text or its element. People see the new text, and so do search engines, screen readers
- * and recordings. It's over when someone sets the text, and for all of them 5 seconds after the page has loaded.
+ * scripts that ask for exactly this text or its element. People see the new text, and recordings have it. It's over when
+ * someone sets the text, and for all of them 5 seconds after the page has loaded. Not as soon as React has an element: it
+ * can start again with a part, and then reads its texts once more.
  */
 let covers: (() => void)[] | null = d.readyState === "complete" ? null : [];
 addEventListener("load", () =>
