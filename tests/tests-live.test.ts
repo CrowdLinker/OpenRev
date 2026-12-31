@@ -113,7 +113,7 @@ describe.each([
     // Its pages are free again.
     const next = await make({ name: "Next", pages: ["/pricing"] });
     expect((await start(next.id)).status).toBe(200);
-    expect((await call("owner", "POST", `/${id}/keep`)).json.test).toMatchObject({ status: "kept", ended_at: over.ends_at, end_reason: "time" });
+    expect((await call("owner", "POST", `/${id}/keep`)).json.test).toMatchObject({ status: "kept", ended_at: over.ends_at, end_reason: "time", kept_at: Date.now() });
     expect((await live()).find((t: any) => t.key === "pricing")).toEqual({ key: "pricing", kind: "flag", versions: [["original", 0], ["new", 10_000]], otherwise: "original", pages: ["/pricing"], not: [] });
     expect((await call("owner", "POST", `/${id}/stop`)).json.test).toMatchObject({ status: "ended", end_reason: "time", ended_at: over.ends_at });
     expect(await live()).toHaveLength(1);

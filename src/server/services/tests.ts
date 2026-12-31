@@ -44,6 +44,8 @@ export interface Test {
   ends_at: number | null;
   ended_at: number | null;
   end_reason: string | null;
+  /** Since when everyone gets the new version. */
+  kept_at: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -67,6 +69,7 @@ function parseTest(row: Row, now: number): Test {
     ends_at,
     ended_at: over ? ends_at : ended_at,
     end_reason: over ? "time" : row.end_reason,
+    kept_at: time(row.kept_at),
     created_at: Number(row.created_at),
     updated_at: Number(row.updated_at),
   };
@@ -215,7 +218,7 @@ export async function keepTest(db: Database, siteId: string, id: string, now = D
   if (before.kind !== "test" || before.status !== "ended") throw new TestError("Only a test that's over can be kept");
   if ((await listTests(db, siteId, now)).filter(isOn).length >= TEST_LIMITS.live) throw new TestError(`At most ${TEST_LIMITS.live} tests and flags can be on at the same time. Stop one first`);
   // It may be over only by the clock so far.
-  const after = await save(db, siteId, before, { status: "kept", ended_at: before.ended_at, end_reason: before.end_reason }, now);
+  const after = await save(db, siteId, before, { status: "kept", kept_at: now, ended_at: before.ended_at, end_reason: before.end_reason }, now);
   await publishTests(db, siteId, now);
   return after;
 }

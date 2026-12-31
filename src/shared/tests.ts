@@ -81,7 +81,10 @@ export interface LiveTests {
   tests: LiveTest[];
 }
 
-/** In a page's address: `?openrev_test=pricing-headline:new` shows that version, for the visit and without counting it. */
+/**
+ * In a page's address: `#openrev_test=pricing-headline:new` shows that version, for the visit and without counting it.
+ * After the #, because a draft's link has a secret in it, and that part reaches no server's log.
+ */
 export const PREVIEW_PARAM = "openrev_test";
 
 export interface Preview {
