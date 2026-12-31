@@ -1,10 +1,13 @@
+import { needsOf } from "../../shared/test-changes";
 import type { LiveTests } from "../../shared/tests";
 import {
   cleanTest,
+  cleanTestChanges,
   cleanTestKey,
   cleanTestName,
   DEFAULT_TEST,
   keyFrom,
+  secondPageOf,
   sharedPage,
   TEST_KINDS,
   TEST_LIMITS,
@@ -178,12 +181,24 @@ export async function updateTest(db: Database, siteId: string, id: string, input
   return after;
 }
 
+/**
+ * Notes that someone looked at a draft's changes on the real page. `changes` are the ones they saw: if others were saved
+ * meanwhile, it throws TestChanged.
+ */
+export async function markChecked(db: Database, siteId: string, id: string, changes: unknown, now = Date.now()): Promise<Test | null> {
+  const before = await getTest(db, siteId, id, now);
+  if (!before) return null;
+  if (before.status !== "draft" || !before.config.changes || JSON.stringify(before.config.changes) !== JSON.stringify(cleanTestChanges(changes))) throw new TestChanged();
+  return changeTest(db, siteId, before, { config: JSON.stringify({ ...before.config, checked: now }) }, now);
+}
+
 const isOn = (test: Test) => test.status === "live" || test.status === "kept";
 
 /** Why a test can't start, or null. */
 function notReady(test: Test, others: Test[], retentionDays: number | undefined): string | null {
   if (others.filter(isOn).length >= TEST_LIMITS.live) return `At most ${TEST_LIMITS.live} tests and flags can be on at the same time. Stop one first`;
   if (test.kind === "flag") return null;
+  if (test.config.changes && test.config.checked === null) return "Look at the new version on your page first, on a phone and a computer";
   const longest = retentionDays && retentionDays > 0 ? Math.floor(retentionDays / 7) : TEST_WEEKS.max;
   if (test.config.weeks > longest) {
     const why = `This server deletes visits after ${retentionDays} days (RETENTION_DAYS)`;
@@ -197,8 +212,21 @@ function notReady(test: Test, others: Test[], retentionDays: number | undefined)
   return null;
 }
 
+interface LookAt {
+  /** Opens the test's second page: why nobody should be sent there, and what to write down (services/test-page.ts). */
+  lookAt?: (test: Test) => Promise<{ problem?: string; state?: object }>;
+}
+/** What to write down about it. */
+async function lookFirst(test: Test, { lookAt }: LookAt): Promise<{ result?: string }> {
+  if (!secondPageOf(test.config)) return {};
+  if (!lookAt) throw new Error("Nobody can be sent to a second page without a look at it");
+  const { problem, state } = await lookAt(test);
+  if (problem) throw new TestError(problem);
+  return { result: JSON.stringify({ ...(test.result ? (JSON.parse(test.result) as object) : {}), ...state }) };
+}
+
 /** Starts a draft, or turns a flag on. */
-export async function startTest(db: Database, siteId: string, id: string, opts: TestAccess & { retentionDays?: number }, now = Date.now()): Promise<Test | null> {
+export async function startTest(db: Database, siteId: string, id: string, opts: TestAccess & LookAt & { retentionDays?: number }, now = Date.now()): Promise<Test | null> {
   const before = await getTest(db, siteId, id, now);
   if (!before) return null;
   if (before.status !== "draft") throw new TestError(before.status === "live" ? "It's on already" : "A test runs once. Make a new one with another key, so that visitors are split again");
@@ -206,7 +234,8 @@ export async function startTest(db: Database, siteId: string, id: string, opts: 
   const others = async () => (await listTests(db, siteId, now)).filter((t) => t.id !== before.id);
   const problem = notReady(before, await others(), opts.retentionDays);
   if (problem) throw new TestError(problem);
-  const started = await changeTest(db, siteId, before, { status: "live", started_at: now, ends_at: before.kind === "test" ? now + before.config.weeks * WEEK : null, ended_at: null, end_reason: null }, now);
+  const looked = await lookFirst(before, opts);
+  const started = await changeTest(db, siteId, before, { ...looked, status: "live", started_at: now, ends_at: before.kind === "test" ? now + before.config.weeks * WEEK : null, ended_at: null, end_reason: null }, now);
   // Another one may have started at this very moment. No visitor has seen this one yet.
   const late = notReady(before, await others(), opts.retentionDays);
   if (late) {
@@ -229,7 +258,7 @@ export async function stopTest(db: Database, siteId: string, id: string, now = D
 }
 
 /** Shows the new version to everyone, once the test is over and until the owner has built it in. */
-export async function keepTest(db: Database, siteId: string, id: string, now = Date.now()): Promise<Test | null> {
+export async function keepTest(db: Database, siteId: string, id: string, now = Date.now(), opts: LookAt = {}): Promise<Test | null> {
   const before = await getTest(db, siteId, id, now);
   if (!before) return null;
   if (before.kind !== "test" || before.status !== "ended") throw new TestError("Only a test that's over can be kept");
@@ -237,8 +266,9 @@ export async function keepTest(db: Database, siteId: string, id: string, now = D
   if (before.end_reason !== "time") throw new TestError("This test was stopped before its end, so nobody knows which version is better. To find out, make a new test");
   if (leaves(before, now)) throw new TestError("It's decided a day after its end. Until then, what visitors do still counts");
   if ((await listTests(db, siteId, now)).filter(isOn).length >= TEST_LIMITS.live) throw new TestError(`At most ${TEST_LIMITS.live} tests and flags can be on at the same time. Stop one first`);
+  const looked = await lookFirst(before, opts);
   // It may be over only by the clock so far.
-  const after = await changeTest(db, siteId, before, { status: "kept", kept_at: now, ended_at: before.ended_at, end_reason: before.end_reason }, now);
+  const after = await changeTest(db, siteId, before, { ...looked, status: "kept", kept_at: now, ended_at: before.ended_at, end_reason: before.end_reason }, now);
   await publishTests(db, siteId, now);
   return after;
 }
@@ -256,7 +286,7 @@ export async function deleteTest(db: Database, siteId: string, id: string, now =
 /** How a test that's on is stored in the settings. */
 function stored(test: Test): StoredTest {
   const live = test.kind === "test" && (test.status === "live" || test.status === "ended");
-  const { pages, not, goal, share } = test.config;
+  const { pages, not, goal, share, changes } = test.config;
   return {
     id: test.id,
     key: test.key,
@@ -265,6 +295,7 @@ function stored(test: Test): StoredTest {
     ...versionsOf(test.kind, test.status, share),
     ...(live ? { until: test.ends_at!, goal } : {}),
     ...(test.kind === "test" ? { pages, not } : {}),
+    ...(changes ? { needs: needsOf(changes), changes } : {}),
   };
 }
 
