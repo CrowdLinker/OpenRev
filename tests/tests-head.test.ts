@@ -30,7 +30,7 @@ const tracker = (consent = false, cookieless = false) => build("script", { __HAS
 
 it("stays small", () => {
   // Raise it only on purpose: a page waits for this file.
-  expect(gzipSync(build("tests-head"), { level: 9 }).length).toBeLessThanOrEqual(4700);
+  expect(gzipSync(build("tests-head"), { level: 9 }).length).toBeLessThanOrEqual(4750);
 });
 
 const OLD = "Old headline";

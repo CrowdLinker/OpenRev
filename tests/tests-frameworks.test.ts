@@ -14,7 +14,7 @@ import { testsLine, WAIT_MS } from "../src/shared/tests-line";
 const BROWSER = (process.env.BROWSER || "chromium") as "chromium" | "webkit" | "firefox";
 const CHROME = [process.env.CHROME_PATH, "/opt/pw-browsers/chromium", "/usr/bin/google-chrome", "/usr/bin/chromium", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((path) => path && existsSync(path));
 
-type Name = "React 18" | "React 19" | "Vue";
+type Name = "React 18" | "React 19" | "Vue" | "no framework" | "React beside it";
 const FRAMEWORKS: Name[] = ["React 18", "React 19", "Vue"];
 
 const REACT = `
@@ -64,6 +64,14 @@ export const app = () => createSSRApp({
     return () => h("main", [h("h1", { id: "top" }, title.value), h("p", ["Hello ", h("b", "you"), " Bo"]), h("button", { id: "add", onClick: () => n.value++ }, "Added " + n.value)]);
   },
 });`;
+/** A headline that no framework draws, and a script that reads it and writes it back in letters, as many animations do. */
+const SPLIT = `
+const h1 = document.querySelector("h1");
+window.read = [h1.textContent, h1.firstChild.data, h1.firstChild.nodeValue];
+h1.textContent = "";
+for (const letter of read[0]) h1.append(Object.assign(document.createElement("span"), { textContent: letter }));
+window.started = true;`;
+const PLAIN = `<main><h1 id="top">Old headline</h1><div id="widget"><i>Chat</i></div></main>`;
 
 interface Options {
   /** React draws the whole document, and not only a part of the body. */
@@ -187,6 +195,11 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`pages of 
     }
     client["/Vue.js"] = build(`${VUE}\nsetTimeout(() => app().mount("#root"), window.options.at);`, {});
     const { app, renderToString } = node(build(`${VUE}\nexport { renderToString } from "vue/server-renderer";`, forNode)) as { app: () => unknown; renderToString: (app: unknown) => Promise<string> };
+    client["/no%20framework.js"] = `setTimeout(() => {${SPLIT}}, options.at);`;
+    client["/React%20beside%20it.js"] = build(`import * as React from "react"; const { useEffect } = React; import { hydrateRoot } from "react-dom/client";
+function Chat() { useEffect(() => {${SPLIT}}, []); return <i>Chat</i>; }
+setTimeout(() => hydrateRoot(document.getElementById("widget"), <Chat />), options.at);`, {});
+    for (const name of ["no framework", "React beside it"] as Name[]) server[name] = (_, out) => void out.end(PLAIN);
     server.Vue = (_, out) => void renderToString(app()).then((html) => out.end(html));
     for (const file of ["tests-head", "tests-edit"]) client[`/js/script.${file}.js`] = buildSync({ entryPoints: [`src/tracker/${file}.ts`], bundle: true, write: false, format: "iife", target: ["es2020"], minify: true }).outputFiles[0].text;
     client["/record.js"] = build(`import { record } from "@rrweb/record"; window.recorded = []; record({ emit: (event) => recorded.push(event) });`, {});
@@ -218,12 +231,16 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`pages of 
 
     test.concurrent(`${name}: scripts can ask for the old text only until 5 seconds after the page has loaded`, async ({ on }) => {
       const o = await on(name);
-      await o.open();
+      await o.open({ at: 1200 });
       const own = () => o.page.evaluate("[document.querySelector('h1'), document.querySelector('h1').firstChild].flatMap((node) => Object.getOwnPropertyNames(node).filter((key) => /^(data|nodeValue|textContent)$/.test(key)))");
       await until(own, (got) => expect(got).toHaveLength(4));
-      expect(await o.page.evaluate("document.querySelector('h1').textContent")).toBe("Old headline");
+      // Nobody has to see the old one before the framework is there.
+      const read = () => o.page.evaluate("document.querySelector('h1').textContent");
+      expect(await read()).toBe("New headline");
+      await o.started();
+      expect(await read()).toBe("Old headline");
       await until(own, (got) => expect(got).toEqual([]), 9000);
-      expect(await o.page.evaluate("document.querySelector('h1').textContent")).toBe("New headline");
+      expect(await read()).toBe("New headline");
       expect(await o.state()).toEqual(FINE);
     }, 20_000);
   }
@@ -272,6 +289,16 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`pages of 
       await owner.open({ whole: true, link: "openrev_test=headline:new:a-secret-of-this-draft" });
       expect(await owner.started()).toEqual({ ...FINE, seen: [] });
       expect(await owner.page.locator("openrev-editor .bar").isVisible()).toBe(true);
+    });
+  }
+
+  for (const name of ["no framework", "React beside it"] as Name[]) {
+    test.concurrent(`${name}: a script that splits the headline into letters gets the new one`, async ({ on }) => {
+      const o = await on(name);
+      await o.open();
+      expect(await o.started()).toEqual(FINE);
+      expect(await o.page.evaluate("read")).toEqual(["New headline", "New headline", "New headline"]);
+      expect(await o.page.locator("h1 span").count()).toBe(12);
     });
   }
 
