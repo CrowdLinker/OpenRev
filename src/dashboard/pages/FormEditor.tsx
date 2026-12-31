@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { FORM_LIMITS, notReady, type FormConfig, type FormStatus, type Question, type QuestionType, type Repeat, type Trigger } from "../../shared/forms";
 import { FormPreview } from "../components/FormPreview";
+import { PageList } from "../components/PageList";
 import { Button, Card, cx, ErrorBox, Loading, Tabs, Toggle } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { useSite } from "../lib/context";
@@ -34,7 +35,6 @@ const TRIGGERS: { value: Trigger; label: string; help: string }[] = [
   { value: "code", label: "From your code", help: "Your website decides." },
 ];
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => "0123456789abcdefghijklmnopqrstuvwxyz"[b % 36]).join("");
-const lines = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);
 /** Moves one entry of a list. */
 function moved<T>(list: T[], from: number, by: number): T[] {
   const out = list.slice();
@@ -388,28 +388,6 @@ function Look({ config, set }: Setter) {
 }
 
 // ---- when and where ---------------------------------------------------------------------
-
-/** Pages, one per line. Kept as typed: a line that's half there isn't thrown away. */
-function PageList({ label, help, value, example = "/pricing\n/blog/*", onChange }: { label: string; help: string; value: string[]; example?: string; onChange: (v: string[]) => void }) {
-  const [text, setText] = useState(value.join("\n"));
-  const bad = lines(text).find((l) => !/^[/*]/.test(l));
-  return (
-    <label className="block">
-      <span className="label">{label}</span>
-      <textarea
-        className="input font-mono"
-        rows={3}
-        value={text}
-        placeholder={example}
-        onChange={(e) => {
-          setText(e.target.value);
-          onChange(lines(e.target.value));
-        }}
-      />
-      <span className={cx("help block", bad && "!text-amber-700 dark:!text-amber-400")}>{bad ? `"${bad}" must start with a slash, like /pricing.` : help}</span>
-    </label>
-  );
-}
 
 function When({ config, set, id }: Setter & { id: string }) {
   const { when } = config;

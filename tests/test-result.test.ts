@@ -120,7 +120,7 @@ describe("a result", () => {
 
   it("is said in plain words", () => {
     const n = numbers(side(10_000, 200), side(10_000, 260));
-    expect(verdictText("new", n, null)).toMatchObject({ answer: "The new version won", advice: expect.stringContaining("More visitors bought: 2.6% against 2%.") });
+    expect(verdictText("new", n, null)).toMatchObject({ answer: "The new version won", advice: expect.stringContaining("More visitors bought: 2.60% against 2.00%.") });
     expect(verdictText("original", n, "signup").advice).toContain("fewer visitors reached “signup”");
     for (const verdict of ["none", "too_few"] as const) expect(verdictText(verdict, n, null).answer).not.toMatch(/won/);
   });
