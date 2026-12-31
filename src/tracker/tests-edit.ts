@@ -5,7 +5,7 @@
  *
  * It's drawn in a part of the page of its own, and everything from the page is put in as text.
  */
-import { cleanChanges, isPlace, mayChange, pictureAddress, squash, START, type Changes, type PartChange } from "../shared/test-changes";
+import { cleanChanges, isPlace, MAX_PLACES, mayChange, pictureAddress, squash, START, type Changes, type PartChange } from "../shared/test-changes";
 import { CHANNEL, SIZES, type Checked, type EditAnswer, type EditRequest, type Size } from "../shared/tests-edit";
 import type { TestsHead } from "../shared/tests-line";
 import { change, find, isReact, startOf, takeBack, textsOf, watch, type Changing } from "./changes";
@@ -15,7 +15,9 @@ const STYLE = `
 *{box-sizing:border-box}
 .bar,.panel{pointer-events:auto;position:fixed;background:#fff;border:1px solid #d4d4d8;box-shadow:0 8px 30px rgba(0,0,0,.18)}
 .bar{left:12px;right:12px;bottom:12px;border-radius:14px;padding:12px 14px;max-height:45vh;overflow:auto}
-.panel{right:12px;top:12px;width:340px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);overflow:auto;border-radius:14px;padding:14px}
+.panel{right:12px;top:12px;width:340px;max-width:calc(100vw - 24px);max-height:calc(55vh - 36px);overflow:auto;border-radius:14px;padding:14px}
+.top .bar{top:12px;bottom:auto}
+.top .panel{top:auto;bottom:12px}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .grow{flex:1;min-width:180px}
 b{font-weight:600}
@@ -73,7 +75,15 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
   root.adoptedStyleSheets = [sheet];
   const bar = h("div", { class: "bar", role: "region", "aria-label": "OpenRev test" });
   const box = h("div", { class: "box" });
-  root.append(box, bar);
+  const all = h("div", {}, box, bar);
+  root.append(all);
+  /** It lies over the end of the page, or over its start. */
+  const mover = () => button(all.className ? "Move down" : "Move up", () => {
+    all.className = all.className ? "" : "top";
+    const next = mover();
+    root.activeElement?.replaceWith(next);
+    next.focus();
+  });
   const begin = (run: () => void) => {
     const go = () => {
       d.documentElement.append(host);
@@ -104,7 +114,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
     };
     const result = h("p", { class: "small", role: "status" }, "This look at the page isn't counted.");
     bar.append(
-      h("div", { class: "row" }, h("b", { class: "grow" }, "You're looking at a test"), ...[["original", "Original"], ["new", "New version"]].map(([name, label]) => button(label, () => open(name), { "aria-pressed": String(name === version) })), button("Close", close)),
+      h("div", { class: "row" }, h("b", { class: "grow" }, "You're looking at a test"), ...[["original", "Original"], ["new", "New version"]].map(([name, label]) => button(label, () => open(name), { "aria-pressed": String(name === version) })), mover(), button("Close", close)),
       result,
     );
     const size = (Object.keys(SIZES) as Size[]).find((name) => w.name === `openrev-${name}`);
@@ -171,6 +181,8 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
     let bad = false;
     let busy = false;
     let dirty = false;
+    /** Clicks reach the page: to close a cookie banner, or to open a menu. */
+    let using = false;
     const checks: Partial<Record<Size, Checked>> = {};
 
     async function call(body: Omit<EditRequest, "key">): Promise<EditAnswer> {
@@ -262,7 +274,15 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
         h(
           "div",
           { class: "row" },
-          h("div", { class: "grow" }, h("b", {}, saved ? `Changing: ${saved.name}` : "OpenRev"), h("div", { class: "small" }, page === null ? "Click a text, a picture or a part of the page." : `Half of the visitors go to ${page}.`)),
+          h("div", { class: "grow" }, h("b", {}, saved ? `Changing: ${saved.name}` : "OpenRev"), h("div", { class: "small" }, using ? "Open or close what's in the way. Links and forms do nothing. Then go back to changing." : page === null ? "Click a text, a picture or a part of the page." : `Half of the visitors go to ${page}.`)),
+          mover(),
+          ...([["Change the page", false], ["Use the page", true]] as const).map(([label, on]) =>
+            button(label, () => {
+              using = on;
+              close();
+              draw();
+            }, { "aria-pressed": String(using === on), disabled: page !== null }),
+          ),
           button("Hidden parts", pickHidden, { disabled: page !== null }),
           button("Second page", pickPage),
           button(`Phone${state("phone")}`, () => void open("phone"), { disabled: busy || !changes() }),
@@ -284,7 +304,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
     function side(title: string, ...children: Child[]) {
       panel?.remove();
       panel = h("div", { class: "panel", role: "dialog", "aria-label": title }, h("b", {}, title), ...children);
-      root.append(panel);
+      all.append(panel);
       panel.querySelector<HTMLElement>("textarea,input,button")?.focus();
     }
     function outline(el: Element) {
@@ -311,11 +331,10 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
         const others = Array.from(d.querySelectorAll(el.localName))
           .filter((other) => other !== el && textsOf(other)[n] && squash(textsOf(other)[n].data) === was)
           .map(placeOf)
-          .filter((other): other is string => !!other)
-          .slice(0, 9);
+          .filter((other): other is string => !!other);
         const input = h("textarea", { value: now?.to ?? was, maxLength: 1000, "aria-label": "The new text" });
-        const all = h("input", { type: "checkbox", checked: true });
-        return { was, n, others, input, all };
+        const all = h("input", { type: "checkbox", checked: now ? now.at.length > 1 : others.length < MAX_PLACES });
+        return { was, n, others: others.slice(0, MAX_PLACES - 1), total: others.length, input, all };
       });
       const address = src !== null ? h("input", { type: "text", value: parts.find((part) => part.is === "picture" && part.at.includes(place))?.to ?? src, "aria-label": "The address of the new picture" }) : null;
       const problem = h("p", { class: "bad", role: "alert" });
@@ -341,7 +360,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
       };
       side(
         address ? "Picture" : fields.length ? "Text" : "Part of the page",
-        ...fields.map((field) => h("div", {}, h("label", {}, field.input), field.others.length > 0 && h("label", { class: "small" }, field.all, ` Also in the ${field.others.length} other place${field.others.length > 1 ? "s" : ""} with the same text`))),
+        ...fields.map((field) => h("div", {}, h("label", {}, field.input), field.others.length > 0 && h("label", { class: "small" }, field.all, field.total > field.others.length ? ` Also in ${field.others.length} of the ${field.total} other places with the same text. A test can change ${MAX_PLACES}.` : ` Also in the ${field.total} other place${field.total > 1 ? "s" : ""} with the same text`))),
         address && h("label", {}, "Its address", address),
         address && h("p", { class: "small" }, "From your website, or from where the picture is now."),
         problem,
@@ -429,6 +448,13 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
     /** The page does nothing while it's being changed: a click on a link must not leave it. */
     const catchAll = (e: Event) => {
       if (e.target === host || !saved) return;
+      if (using) {
+        // The page gets the click, so that a menu made of links opens. Only what would leave the page doesn't happen.
+        const link = e.composedPath().find((el): el is HTMLAnchorElement => el instanceof Element && el.matches("a[href],area[href]"));
+        const away = link && String(link.getAttribute("href")).charAt(0) !== "#";
+        if (e.type === "submit" || (away && /click$/.test(e.type))) e.preventDefault();
+        return;
+      }
       e.preventDefault();
       e.stopImmediatePropagation();
       if (e.type === "click" && page === null && e.target instanceof Element && e.target !== d.documentElement && e.target !== d.body) {
@@ -441,7 +467,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
       }
     };
     for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "touchend", "click", "auxclick", "dblclick", "submit"]) w.addEventListener(type, catchAll, { capture: true, passive: false });
-    w.addEventListener("mousemove", (e) => !panel && saved && page === null && (e.target instanceof Element && e.target !== host && e.target !== d.body && e.target !== d.documentElement ? outline(e.target) : (box.style.display = "none")), true);
+    w.addEventListener("mousemove", (e) => !panel && !using && saved && page === null && (e.target instanceof Element && e.target !== host && e.target !== d.body && e.target !== d.documentElement ? outline(e.target) : (box.style.display = "none")), true);
     w.addEventListener("keydown", (e) => e.key === "Escape" && close(), true);
     w.addEventListener("beforeunload", (e) => dirty && e.preventDefault());
 
