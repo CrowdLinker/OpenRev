@@ -31,6 +31,7 @@ export const REVENUE_FIELDS = [
   "cost_per_customer",
   // Payments and customers: a list of payments, or how many there were
   "payments",
+  "new_payments",
   "recent_payments",
   "customers",
   "bought_after",

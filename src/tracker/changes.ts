@@ -43,12 +43,13 @@ const data = Object.getOwnPropertyDescriptor(CharacterData.prototype, "data")!;
 export const dataOf = (node: Node): string => data.get!.call(node);
 
 /**
- * React and Vue take over pages that a server has drawn. They then read each text once, and when it isn't what they expect,
- * they report an error and React draws the page again. So texts that a test changed say what they said before, but only to
- * scripts that ask for exactly this text or its element, and only once one of the two is there: a script that splits a
- * headline into letters reads it too, and writes back what it got. People see the new text, and recordings have it. It's over when
- * someone sets the text, and for all of them 5 seconds after the page has loaded. Not as soon as React has an element: it
- * can start again with a part, and then reads its texts once more.
+ * React takes over pages that a server has drawn. It then reads each text once, and when it isn't what it expects, it
+ * reports an error and draws the page again. So while React is at work there, texts that a test changed say what they said
+ * before, but only to scripts that ask for exactly this text or its element. People see the new text, and recordings have
+ * it. It's over when someone sets the text, and for all of them 5 seconds after the page has loaded.
+ *
+ * Anyone else gets the new text: a script that splits a headline into letters writes back what it has read. Vue needs none
+ * of this. It says once in the console that a text was another one, and goes on.
  */
 let covers: (() => void)[] | null = d.readyState === "complete" ? null : [];
 addEventListener("load", () =>
@@ -57,10 +58,17 @@ addEventListener("load", () =>
     covers = null;
   }, 5000),
 );
-/** React marks where it draws before it reads the first text, even the whole document. Of Vue, one can only tell that it's on the page. */
+/**
+ * React marks where it draws before it reads the first text, even the whole document. Null there: it was taken away again.
+ * Without anything left to do, it has read all of them. If a version of React doesn't say that, it's until the 5 seconds.
+ */
 function isTaken(node: Node | null): boolean {
-  if ("__VUE__" in window) return true;
-  for (; node; node = node.parentNode) if (Object.keys(node).some((key) => /^__reactContainer/.test(key))) return true;
+  for (; node; node = node.parentNode)
+    for (const key of Object.keys(node))
+      if (/^__reactContainer/.test(key)) {
+        const root = (node as unknown as Record<string, { stateNode?: { pendingLanes?: number } } | null>)[key];
+        return !!root && root.stateNode?.pendingLanes !== 0;
+      }
   return false;
 }
 function cover(node: Node, names: ("data" | "nodeValue" | "textContent")[], get: () => string) {
@@ -125,8 +133,7 @@ function match(run: Changing, part: PartChange, place: string): Put | null {
     return () => {
       known.set(node, [next, old, part]);
       node.data = next;
-      let taken = false;
-      cover(node, ["data", "nodeValue", "textContent"], () => (dataOf(node) === next && (taken = taken || isTaken(node)) ? old : dataOf(node)));
+      cover(node, ["data", "nodeValue", "textContent"], () => (dataOf(node) === next && isTaken(node) ? old : dataOf(node)));
       cover(el, ["textContent"], () => Array.from(el.childNodes, (child) => (child.nodeType === 8 ? "" : child.textContent)).join(""));
       undo.push(() => dataOf(node) === next && (node.data = old));
     };

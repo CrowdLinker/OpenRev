@@ -45,8 +45,11 @@ When you have no more tests like this, take the line out.
 
 - **Parts in a frame,** such as an embedded video or a booking form, and parts made with web components (shadow DOM).
 - **A text that the page keeps changing itself,** such as a countdown. The check says that the change didn't stay.
+- **A text that a script takes apart later,** such as a headline that a React component animates on scroll. In the first seconds, the old text can come back, and the check may not see it. So scroll and click once in the preview.
 - **Pages with a strict content policy** need the line's address in it, and its nonce if the policy asks for one. Ask your developer.
 - **It hasn't been tried on a real iPhone yet.** It's tested with the engines of Chrome, Safari and Firefox.
+
+On a website made with Vue, the browser's console may say once that the page "contains mismatches". Visitors don't notice.
 
 For anything larger, use a second page. Give it a canonical link to the first one, so that search engines don't show both.
 

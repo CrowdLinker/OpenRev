@@ -1,10 +1,11 @@
 import { BarChart3, Bot, ClipboardList, DollarSign, EyeOff, Gauge, HeartPulse, Megaphone, Filter as FunnelIcon, Flame, FlaskConical, Radio, Repeat, Settings, Users, Video } from "lucide-react";
 import type { ComponentType } from "react";
-import { Link, Route, Switch, useLocation } from "wouter";
+import { Route, Switch, useLocation } from "wouter";
 import { Boundary } from "../components/Boundary";
+import { NavTabs } from "../components/NavTabs";
 import { useReplay } from "../components/RecordingsLink";
 import { url } from "../lib/base";
-import { cx, Empty, ErrorBox, Loading } from "../components/ui";
+import { Empty, ErrorBox, Loading } from "../components/ui";
 import { useApi } from "../lib/api";
 import { canEdit, SiteContext, useSite } from "../lib/context";
 import type { Role, ShareSection, Site, SiteMeta } from "../lib/types";
@@ -53,7 +54,7 @@ export function SiteNav({
   const [location] = useLocation();
   const replay = useReplay();
   const { pageBase } = useSite();
-  const items: { href: string; label: string; icon: typeof BarChart3; section?: ShareSection; match?: (l: string) => boolean; reload?: string }[] = [
+  const items: { href: string; label: string; icon: typeof BarChart3; section?: ShareSection; match?: (l: string) => boolean; reload?: string; pinned?: boolean }[] = [
     { href: "/", label: "Dashboard", icon: BarChart3, section: "dashboard" as const, match: (l: string) => l === "/" || l === "" },
     { href: "/realtime", label: "Realtime", icon: Radio, section: "realtime" as const },
     ...(visitors ? [{ href: "/visitors", label: "Visitors", icon: Users, section: "visitors" as const }] : []),
@@ -73,35 +74,9 @@ export function SiteNav({
     ...(speed ? [{ href: "/speed", label: "Speed", icon: Gauge, section: "speed" as const }] : []),
     // On a share link only when `sections` has it.
     ...(!isPublic || sections?.includes("health") ? [{ href: "/health", label: "Health", icon: HeartPulse, section: "health" as const }] : []),
-    ...(!isPublic && canEdit(role) ? [{ href: "/settings", label: "Settings", icon: Settings }] : []),
+    ...(!isPublic && canEdit(role) ? [{ href: "/settings", label: "Settings", icon: Settings, pinned: true }] : []),
   ].filter((item) => !sections || !item.section || sections.includes(item.section));
-  return (
-    <nav className="print:hidden scrollbar-thin -mx-1 mb-5 flex gap-1 overflow-x-auto border-b border-zinc-200 dark:border-zinc-800">
-      {items.map((item) => {
-        const active = item.match ? item.match(location) : location.startsWith(item.href);
-        const Icon = item.icon;
-        const look = cx(
-          "-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium transition",
-          active ? "border-brand-600 text-zinc-900 dark:text-white" : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200",
-        );
-        const inside = (
-          <>
-            <Icon className="h-4 w-4" />
-            {item.label}
-          </>
-        );
-        return item.reload ? (
-          <a key={item.href} href={item.reload} className={look}>
-            {inside}
-          </a>
-        ) : (
-          <Link key={item.href} href={item.href} className={look}>
-            {inside}
-          </Link>
-        );
-      })}
-    </nav>
-  );
+  return <NavTabs tabs={items.map(({ match, ...item }) => ({ ...item, active: match ? match(location) : location.startsWith(item.href) }))} />;
 }
 
 /** A revenue page (Revenue, MRR), or a note for viewers who can't see revenue and opened its address. */
