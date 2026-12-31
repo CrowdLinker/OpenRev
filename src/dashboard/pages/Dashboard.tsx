@@ -4,6 +4,7 @@ import { Link } from "wouter";
 import { HeatmapLink, WatchLink } from "../components/RecordingsLink";
 import { BreakdownList, BreakdownPanel, RowsWait } from "../components/Breakdown";
 import { formatMetric, MainChart, METRIC_LABELS, type ChartMetric } from "../components/Chart";
+import { NoteEffectModal } from "../components/NoteEffect";
 import { ProfitStrip } from "../components/Profit";
 import { SearchKeywords } from "../components/SearchConsole";
 import { FilterBar, PeriodPicker } from "../components/Filters";
@@ -433,6 +434,7 @@ export function DashboardPage() {
   const [metric, setMetric] = useLocalStorage<ChartMetric>("openrev_metric", "visitors");
   const [revenueBars, setRevenueBars] = useLocalStorage("openrev_revenue_bars", true);
   const [noteOpen, setNoteOpen] = useState(false);
+  const [opened, setOpened] = useState<Note[]>([]);
   const search = toSearch(q);
   // What's at the top of the page goes first. The lists below would, as React runs their effects before this one's.
   const overview = useApi<Overview>(`${statsBase}/overview?${search}`, { first: true });
@@ -490,6 +492,7 @@ export function DashboardPage() {
               metric={effectiveMetric}
               showRevenue={showRevenue && revenueBars}
               notes={notes.data?.notes}
+              onNotes={setOpened}
             />
           ) : (
             <div className="flex h-[300px] items-center justify-center">
@@ -552,6 +555,7 @@ export function DashboardPage() {
         <TimingPanels />
       </div>
       {site && <NoteModal open={noteOpen} onClose={() => setNoteOpen(false)} siteId={site.id} onSaved={notes.reload} />}
+      <NoteEffectModal notes={opened} statsBase={statsBase} onClose={() => setOpened([])} />
     </div>
   );
 }

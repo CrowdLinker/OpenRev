@@ -4,6 +4,7 @@ import { withoutRevenue } from "../lib/revenue";
 import { retentionGroup, retentionReport } from "../services/customer-retention";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { tracedRevenue } from "../services/traced";
+import { noteEffect } from "../services/before-after";
 import { aiPages } from "../services/ai-pages";
 import { crawlerReport } from "../services/crawlers";
 import { hasInstalls, installGroup, installReport } from "../services/installs";
@@ -358,6 +359,15 @@ export function statsRoutes() {
     shared(c, "dashboard");
     const q = await statsQuery(c, c.get("site"));
     return c.json({ notes: await stats.notesInRange(c.get("rt").db, q) });
+  });
+
+  /** Read when someone opens a note, so that the dashboard itself doesn't wait for it. */
+  app.get("/notes/:noteId/effect", async (c) => {
+    shared(c, "dashboard");
+    const site = c.get("site");
+    const effect = await noteEffect(c.get("rt").db, site, c.req.param("noteId"), { revenue: c.get("canSeeRevenue") });
+    if (!effect) fail(404, "Note not found");
+    return send(c, { currency: site.currency, ...effect });
   });
 
   /** The goals of the last year, to pick from: in the visitor filter, funnels, alerts and the #1 KPI. */

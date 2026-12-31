@@ -49,6 +49,33 @@ On an instance that keeps [daily totals](../self-hosting/configuration.md) (`RAW
 
 Use **Note** to annotate the chart ("Launched on Product Hunt", "Started Google Ads"). Notes appear as markers on the chart for everyone on the team.
 
+### Before and after a note
+
+Click a note's marker on the chart, or the note under **Settings → Chart notes**, to see what changed after it: visitors,
+new sales, the share of visitors who bought, revenue from new sales, refunds, and the share who completed your #1 KPI
+goal, if you set one. People who open a [share link](team-and-sharing.md) with the Dashboard tab can do this too, without
+what the link hides.
+
+- **The weeks:** the same number of whole weeks on both sides, up to 4. The note's own day belongs to neither. Until a
+  whole week has passed, it says when to look again. On a new website there are only as many weeks as it had before the note.
+- **New sales only:** renewals aren't counted, and refunds have their own line.
+- **The verdict:** *more* and *less* only when chance gives such a difference less than once in a hundred times, and
+  when it's larger than what your website usually changes from one week to the next (from up to 8 weeks before the note).
+  Otherwise it says *could be chance*. With very small numbers it says *too few to tell*: fewer than 10 on both sides
+  together, and for shares fewer than 100 visitors or 5 expected conversions on a side.
+- **The likely range:** where the true change is in about 19 of 20 cases, if nothing but chance played a part. It counts
+  chance only. The verdict asks for more, so it can say *could be chance* although the range is all above zero. With 80
+  sales before and 80 after, the range is about 31% either way; with 800, about 10%.
+- **Revenue has no verdict:** a few large orders decide it.
+- **Already going this way:** when the weeks before the note changed the same way, it says so.
+- **Sales or a goal that OpenRev only knows of from later on,** for example since you connected your payment provider,
+  aren't compared: before that, there would seem to be none.
+- **Imported history isn't used,** since other tools count visitors differently. Visitors of days that only have
+  [daily totals](../self-hosting/busy-websites.md) left are estimated.
+
+Ads, the season and other changes count in these numbers too, so it isn't proof. Other notes in the same weeks are listed
+for that reason.
+
 ## Realtime
 
 A live globe of current visitors, a list of active visitors with their current page, source, location, device and a **buyer-intent score** (based on how often their channel converts, whether they're returning, pages like pricing/checkout, goals and identification), plus an activity feed of pageviews, goals and payments.

@@ -18,6 +18,7 @@ import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { forReports } from "../services/rollup-reports";
 import { tracedRevenue } from "../services/traced";
 import { AI_PAGE_SORTS, aiPages } from "../services/ai-pages";
+import { listNotes, noteEffect } from "../services/before-after";
 import { crawlerReport } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
@@ -237,6 +238,13 @@ const TOOLS = [
     },
   },
   ...COST_TOOLS(websiteProp, rangeProps),
+  { name: "list_notes", description: "The notes on the website's chart, such as launches and price changes, with their ids. Without a range: the latest 100, newest first.", inputSchema: { type: "object", properties: { ...websiteProp, period: rangeProps.period, from: rangeProps.from, to: rangeProps.to } } },
+  {
+    name: "get_note_effect",
+    description:
+      "What changed after a note on the chart: the same number of whole weeks before and after its day (up to 4, the day itself left out). Visitors, the #1 KPI goal and, for members who see revenue, new sales, the share who bought (customers), revenue from new sales and refunds. change and range (where the true change likely is) are fractions: 0.25 is 25% more. verdict: more, less, none (could be chance) or too_little (too few to tell). usual is how much it changes from week to week anyway; already: it was going that way before. first instead of numbers: OpenRev only knows of sales, or that goal, from that date, so there's nothing to compare. Revenue has no verdict, as a few large orders decide it. Always pass on the caveat, and other_notes when there are any. state too_early: look again on look_again. no_before: the website has no whole week before the note.",
+    inputSchema: { type: "object", required: ["note_id"], properties: { ...websiteProp, note_id: { type: "string", description: "From list_notes" } } },
+  },
   {
     name: "add_note",
     description: "Add an annotation to the website chart (e.g. 'Launched on Product Hunt').",
@@ -255,6 +263,7 @@ const READ_ONLY = new Set([
   "get_timing",
   "get_test_size",
   "get_site_health",
+  ...["list_notes", "get_note_effect"],
   "get_heatmap",
   ...["list_forms", "get_form_results", "get_form_answers"],
 ]);
@@ -494,6 +503,13 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       if (!roleAtLeast(role, "admin")) throw new Error("Deleting costs requires the admin role");
       if (!Array.isArray(args.ids) || !args.ids.length || args.ids.length > MAX_COSTS_PER_REQUEST) throw new Error("ids is required");
       return { deleted: await deleteCosts(rt.db, site.id, args.ids.map(String)) };
+    }
+    case "list_notes":
+      return { timezone: site.timezone, notes: args.period || args.from ? await stats.notesInRange(rt.db, q) : await listNotes(rt.db, site.id, 100) };
+    case "get_note_effect": {
+      const effect = await noteEffect(rt.db, site, String(args.note_id ?? ""), { revenue: canSeeRevenue });
+      if (!effect) throw new Error("Note not found. Call list_notes first.");
+      return { ...money, ...effect };
     }
     case "add_note": {
       if (!roleAtLeast(role, "admin")) throw new Error("Adding notes requires the admin role");
