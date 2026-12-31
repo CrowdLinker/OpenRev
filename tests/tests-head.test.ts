@@ -233,6 +233,24 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     expect(await v.texts()).toEqual([OLD]);
     expect(v.errors).toEqual([]);
   });
+  // Someone who blocks or removes OpenRev sees the original, with nothing hidden, and doesn't wait for it.
+  for (const [what, blocked, headers] of [
+    ["the file", /tests-head/, {}],
+    ["the tests", /api\/tests/, {}],
+    ["everything", /\/(js|api)\//, {}],
+    ["the file by the page's policy", null, { "Content-Security-Policy": "script-src 'unsafe-inline'" }],
+  ] as [string, RegExp | null, Record<string, string>][])
+    test.concurrent(`blocked: ${what}`, async ({ v }) => {
+      v.answer = 0;
+      await v.open({ path: "/about", line: false, script: null });
+      if (blocked) await v.context.route(blocked, (route) => route.abort());
+      await v.open({ headers });
+      await v.wait(900);
+      expect(await v.texts()).toEqual([OLD]);
+      expect(((await v.page.evaluate("frames_")) as Frame[]).find(([, text]) => text)![0]).toBeLessThan(400);
+      expect(await v.page.evaluate("document.documentElement.style.opacity")).toBe("");
+      expect(v.errors).toEqual([]);
+    });
   test.concurrent("a server that never answers shows the original", async ({ v }) => {
     v.answer = "hangs";
     await v.open();
