@@ -105,6 +105,15 @@ describe("a preview link", () => {
 });
 
 describe("the changes of a test", () => {
+  it("knows a page in every spelling of its address", () => {
+    const make = (input: Record<string, unknown>) => cleanTest("test", input, DEFAULT_TEST, () => null);
+    expect(make({ pages: ["/preise-f%C3%BCr-alle/", "/preise-für-alle", "/", "/blog/*", "/50%"], not: ["/pricing-b/"] })).toMatchObject({ pages: ["/preise-für-alle", "/", "/blog/*", "/50%"], not: ["/pricing-b"] });
+    expect(() => make({ pages: ["/café"], changes: { page: "/caf%C3%A9" } })).toThrow("one of the test's own pages");
+    // The exception as an owner would copy it.
+    expect(make({ pages: ["/pricing*"], not: ["/pricing-b/"], changes: { page: "/pricing-b/" } }).not).toEqual(["/pricing-b"]);
+    expect(sharedPage({ pages: ["/x"], changes: { page: "/caf%C3%A9/" } }, { pages: ["/café"] })).toBe("/café");
+  });
+
   const clean = (input: Record<string, unknown>, before = DEFAULT_TEST) => cleanTest("test", input, before, (v) => String(v));
   const text = (to: string) => ({ parts: [{ is: "text", at: ["#hero"], was: "Old", to }] });
 

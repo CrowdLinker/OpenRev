@@ -63,14 +63,14 @@ That's also why "it looks like it's winning" is no reason to stop. A test that s
 A test can send the visitors of the new version to a second page, such as from `/pricing` to `/pricing-b`. OpenRev makes sure that nobody ends up at an error:
 
 - **Before it starts,** OpenRev opens the second page once. If the page doesn't exist, shows an error or leads somewhere else, the test doesn't start.
-- **While it runs,** OpenRev opens it once an hour. When three visitors get an error there within an hour, it opens the page right away. If the page is gone, the test stops, everyone gets the original again, and the owners get an email. That test has no result.
+- **While it runs,** OpenRev opens it once an hour, and right away when three visitors get an error there within an hour. If the page is gone twice, at least 5 minutes apart, the test stops. So a short outage, such as during an update of your website, doesn't end it. Everyone gets the original again, and the owners get an email. That test has no result.
 - **No other test can use that page,** neither as its own nor as its second page.
 
-OpenRev opens it the way [Site Health](site-health.md) opens pages, at the address where most visitors saw the first page. When your whole website is down, the test goes on.
+OpenRev looks at the address where most visitors saw the first page. It opens the second page also when your robots.txt keeps search engines away from it, because you named that page yourself. When your whole website is down, the test goes on.
 
-If a firewall turns OpenRev away, the test's page says so, and OpenRev goes by the errors of visitors alone. When three of them get one within an hour, the owners get an email. If the page still works for nobody 20 minutes later, and others still get errors there, the test stops.
+**When OpenRev can't tell,** the test's page says so. A firewall may turn it away, or this server never opens websites ([`SITE_CHECKS=off`](../self-hosting/configuration.md)). Then only the errors of visitors count. When three of them get one within an hour while other pages work, the owners get an email. If the page still works for nobody 20 minutes later, and three more visitors get an error, the test stops.
 
-The same look comes before the new version is shown to everyone, and goes on for the first weeks after that.
+The same look comes before the new version is shown to everyone, and goes on for as long as it is. Until you've built the new page in and stopped that, no new test can run on either of the two pages.
 
 ## The result
 

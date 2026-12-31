@@ -169,7 +169,7 @@ function Result({ report, test, tz }: { report: TestReport; test: TestItem; tz: 
     ...(report.problem === "split" && report.verdict === null ? ["One version was counted for far more visitors than the other. Chance doesn't explain that, so the result can't be trusted. Often one version is slower, fails for some visitors, sends them back or isn't reported everywhere."] : []),
     ...(report.problem === "wrong" && report.verdict === null ? ["Some pages said they showed another version than the visitor should have had. Check how your website picks the version."] : []),
     ...(report.late_many ? [`In ${num(report.late, false)} visits the versions came too late, so they saw the original and don't count. That's more than one in ten: the result says less about people with a slow connection.`] : []),
-    ...(report.unwatched ? [`OpenRev can't open ${report.unwatched} itself, for example because of a firewall. So it only notices that the page is gone when several visitors keep getting an error there. If the page leads somewhere else, it doesn't notice. Look at it now and then while visitors are sent there.`] : []),
+    ...(report.unwatched ? [`OpenRev can't open ${report.unwatched} itself, for example because of a firewall, or because its checks are off. So it only notices that the page is gone when several visitors keep getting an error there. If the page leads somewhere else, it doesn't notice. Look at it now and then while visitors are sent there.`] : []),
     ...(report.converting ? ["Older payments are still being converted to your new currency, so there are no amounts yet."] : []),
   ];
   return (

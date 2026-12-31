@@ -2,17 +2,19 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { createApp } from "../src/server/app";
 import type { PublicResponse, Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
+import { deleteSiteStatements } from "../src/server/routes/sites";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { ingestEvent } from "../src/server/services/ingest";
 import { getSite, invalidateSite } from "../src/server/services/sites";
-import { lookAtPage } from "../src/server/services/test-page";
+import { lookAtPage, lookBefore } from "../src/server/services/test-page";
 import { settleTests, testReport } from "../src/server/services/test-results";
-import { createTest, getTest, keepTest, markChecked, startTest, updateTest } from "../src/server/services/tests";
+import { createTest, getTest, keepTest, markChecked, startTest, stopTest, updateTest } from "../src/server/services/tests";
 import { sharedD1 } from "./d1";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
 const HOUR = 3_600_000;
+const MIN = 60_000;
 const DAY = 24 * HOUR;
 const START = Date.UTC(2026, 9, 5, 12);
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
@@ -126,6 +128,10 @@ describe.each([
       ["/pricing", /leads to \/pricing\b/],
       ["https://elsewhere.test/pricing-b", /leads to elsewhere/],
       [Object.assign(new Error("x"), { code: "ECONNREFUSED" }), /can't be opened/],
+      // Some storage answers this for a file that was deleted.
+      [403, /it answers 403, although \/pricing opens/],
+      [400, /it answers 400/],
+      ["/pricing-b", /leads back to itself/],
     ];
     for (const [answer, why] of refused) {
       website["/pricing-b"] = answer;
@@ -141,9 +147,23 @@ describe.each([
     expect(opened).toEqual(["https://one.com/pricing-b", "https://www.one.com/pricing-b/"]);
   });
 
+  it("starts when OpenRev can't tell: too many requests, or a server that never opens websites", async () => {
+    await draft();
+    website["/pricing-b"] = 429;
+    expect((await call(`/${id}/start`)).json.test.status).toBe("live");
+    await call(`/${id}/stop`);
+    rt.config.siteChecksOff = true;
+    opened = [];
+    await draft({ name: "Off" });
+    expect((await call(`/${id}/start`)).json.test.status).toBe("live");
+    await settleTests(rt, START + HOUR);
+    expect(opened).toEqual([]);
+    expect((await call(`/${id}`, "GET")).json.report.unwatched).toBe("/pricing-b");
+  });
+
   it("starts when a firewall turns OpenRev away: someone has looked at it", async () => {
     await draft();
-    website["/pricing-b"] = 403;
+    website = { "/pricing": 403, "/pricing-b": 403 };
     expect((await call(`/${id}/start`)).json.test.status).toBe("live");
     // The owner is told that nobody watches the page, as long as that's so.
     const unwatched = async () => (await call(`/${id}`, "GET")).json.report.unwatched;
@@ -161,21 +181,27 @@ describe.each([
     website["/logout"] = 200;
     expect(await lookAtPage(rt, await site(), "/logout")).toBe("unsure");
     website["/pricing-b"] = "http://127.0.0.1/pricing-b";
-    expect(await lookAtPage(rt, await site(), "/pricing-b")).toEqual({ gone: expect.stringContaining("leads to") });
+    expect(await lookAtPage(rt, await site(), "/pricing-b")).toEqual({ gone: expect.stringContaining("leads to"), alone: true });
     expect(opened).toEqual(["https://one.com/pricing-b"]);
   });
 
-  it("stops at once when three visitors get an error there, and it's really gone", async () => {
+  it("stops when three visitors get an error there, and it's gone twice", async () => {
     await begin();
     website["/pricing-b"] = 404;
     await visit("a", 404, START + HOUR);
     await visit("a", 404, START + HOUR + 1000);
     await visit("b", 404, START + HOUR + 2000);
     expect(opened).toEqual([]);
-    expect((await test()).status).toBe("live");
     await visit("c", 404, START + HOUR + 3000);
-    const stopped = await test(START + HOUR + 3000);
-    expect(stopped).toMatchObject({ status: "ended", end_reason: "page_gone", ended_at: START + HOUR + 3000 });
+    // The first page is asked too.
+    expect(opened).toEqual(["https://one.com/pricing-b", "https://one.com/pricing"]);
+    await visit("d", 404, START + HOUR + 4 * MIN);
+    expect((await test()).status).toBe("live");
+    expect(sent).toEqual([]);
+    const at = START + HOUR + 6 * MIN;
+    await visit("e", 404, at);
+    const stopped = await test(at);
+    expect(stopped).toMatchObject({ status: "ended", end_reason: "page_gone", ended_at: at });
     expect((await site()).settings.tests).toBeUndefined();
     expect(sent.map((m) => [m.to, m.subject])).toEqual([[["ann@example.com"], expect.stringContaining("The second page is gone")]]);
     expect(sent[0].html).toContain("404");
@@ -184,6 +210,48 @@ describe.each([
     expect(report.advice).toContain("it doesn't exist (404)");
     expect(report).not.toHaveProperty("difference");
     await expect(keepTest(db, "one", id, START + 40 * DAY)).rejects.toThrow("make a new test");
+  });
+
+  it("isn't stopped by a deploy, whatever it answers meanwhile", async () => {
+    await begin();
+    for (const [i, status] of [502, 404, 502].entries()) {
+      const at = START + (i + 1) * HOUR + 30 * MIN;
+      website["/pricing-b"] = status;
+      for (const who of ["a", "b", "c"]) await visit(`${who}${i}`, status, at + who.charCodeAt(0));
+      // Over by the next look. The one failure before doesn't count for the next deploy.
+      website["/pricing-b"] = 200;
+      await visit(`later${i}`, 200, at + 6 * MIN);
+      await settleTests(rt, at + 70 * MIN);
+      expect((await test(at)).status).toBe("live");
+    }
+    expect(sent).toEqual([]);
+  });
+
+  it("forgets one failure when OpenRev can't tell any more", async () => {
+    await begin();
+    website["/pricing-b"] = 404;
+    await settleTests(rt, START + HOUR);
+    website["/pricing-b"] = 429;
+    await settleTests(rt, START + 2 * HOUR);
+    website["/pricing-b"] = 404;
+    await settleTests(rt, START + 3 * HOUR);
+    expect((await test()).status).toBe("live");
+    await settleTests(rt, START + 4 * HOUR);
+    expect((await test()).status).toBe("ended");
+  });
+
+  it("blames the second page only when the first one says enough", async () => {
+    // OpenRev never opens /subscribe, so it can't know whether the website is down.
+    await draft({ pages: ["/subscribe"] });
+    await startTest(db, "one", id, { revenue: true, lookAt: async () => ({}) }, START);
+    website = { "/pricing-b": 503 };
+    for (let i = 1; i < 5; i++) await settleTests(rt, START + i * HOUR);
+    expect((await test()).status).toBe("live");
+    expect((await call(`/${id}`, "GET")).json.report.unwatched).toBe("/pricing-b");
+    // A page that doesn't exist says enough by itself.
+    website = { "/pricing-b": 404 };
+    for (let i = 5; i < 7; i++) await settleTests(rt, START + i * HOUR);
+    expect((await test()).status).toBe("ended");
   });
 
   it("isn't stopped by pageviews that only say so", async () => {
@@ -196,22 +264,29 @@ describe.each([
 
   it("goes by visitors where OpenRev is turned away, but only when it lasts", async () => {
     await begin();
-    website["/pricing-b"] = 403;
+    website = { "/pricing": 403, "/pricing-b": 403 };
     const T = START + 2 * HOUR;
-    const MIN = 60_000;
+    for (const [i, who] of ["a", "b", "c"].entries()) await visit(who, 403, T - 20 * MIN + i);
+    // No other page works, so it may be the whole website.
+    expect(sent).toEqual([]);
+    await visit("z", 200, T - MIN, "/other");
     for (const [i, who] of ["a", "b", "c", "d"].entries()) await visit(who, 500, T + i);
     expect((await test()).status).toBe("live");
     expect(sent.map((m) => m.subject)).toEqual([expect.stringContaining("Please look at /pricing-b")]);
     // It works for someone: that was no lasting problem. The next errors begin anew, without another email.
     await visit("e", 200, T + 10 * MIN);
-    for (const [i, who] of ["f", "g", "h"].entries()) await visit(who, 500, T + 25 * MIN + i);
+    await visit("y", 200, T + 26 * MIN, "/other");
+    for (const [i, who] of ["f", "g", "h", "i"].entries()) await visit(who, 500, T + 25 * MIN + i * MIN);
+    expect((await test()).status).toBe("live");
+    // One visitor who tries again and again isn't enough.
+    for (let i = 0; i < 4; i++) await visit("j", 500, T + (50 + i) * MIN);
     expect((await test()).status).toBe("live");
     // Still so, but no other page works either.
-    for (const [i, who] of ["i", "j"].entries()) await visit(who, 500, T + 50 * MIN + i);
+    for (const [i, who] of ["k", "l"].entries()) await visit(who, 500, T + 54 * MIN + i);
     expect((await test()).status).toBe("live");
-    await visit("k", 200, T + 55 * MIN, "/other");
+    await visit("m", 200, T + 55 * MIN, "/other");
     expect(sent).toHaveLength(1);
-    await visit("l", 500, T + 56 * MIN);
+    await visit("n", 500, T + 59 * MIN + 30_000);
     expect(await test(T + HOUR)).toMatchObject({ status: "ended", end_reason: "page_gone" });
     expect(sent[1].html).toContain("several visitors got an error there");
   });
@@ -227,9 +302,21 @@ describe.each([
     await draft();
     expect((await call(`/${id}/start`)).json.test.status).toBe("live");
     expect(opened).toEqual(["https://shop.one.com/pricing-b"]);
-    // It stays there, whatever pageviews say later.
-    for (const who of ["x", "y", "z", "w"]) await visit(who, 200, START + 1000, "/pricing");
+    // It leads to the same address with www., and that's opened too.
+    const plain = rt.openPage;
+    rt.openPage = async (url, ...rest) => (url.hostname === "shop.one.com" ? (opened.push(url.href), { status: 301, headers: { location: url.href.replace("shop.", "www.shop.") }, body: "", truncated: false, certificateEnds: null }) : plain!(url, ...rest));
+    hosts["www.shop.one.com"] = hosts["shop.one.com"];
+    opened = [];
     await settleTests(rt, START + HOUR);
+    expect(opened).toEqual(["https://shop.one.com/pricing-b", "https://www.shop.one.com/pricing-b"]);
+    expect((await call(`/${id}`, "GET")).json.report.unwatched).toBeUndefined();
+    rt.openPage = plain;
+    opened = ["https://shop.one.com/pricing-b"];
+    // It stays there, whatever pageviews say later, and when the website's data is reset.
+    await db.batch(deleteSiteStatements("one", false));
+    invalidateSite("one");
+    for (const who of ["x", "y", "z", "w"]) await visit(who, 200, START + 1000, "/pricing");
+    await settleTests(rt, START + 2 * HOUR);
     expect(opened).toEqual(["https://shop.one.com/pricing-b", "https://shop.one.com/pricing-b"]);
     // Pageviews can't make it open another website.
     await db.run("UPDATE events SET hostname = 'elsewhere.test'");
@@ -286,9 +373,70 @@ describe.each([
     expect((await call(`/${id}/keep`)).json.test.status).toBe("kept");
     website["/pricing-b"] = 404;
     for (const who of ["a", "b", "c"]) await visit(who, 404, START + 17 * DAY + who.charCodeAt(0));
+    expect((await test(START + 17 * DAY)).status).toBe("kept");
+    await visit("d", 404, START + 17 * DAY + 6 * MIN);
     expect(await test(START + 17 * DAY)).toMatchObject({ status: "ended", end_reason: "time" });
     expect((await site()).settings.tests).toBeUndefined();
     expect(sent.at(-1)!.html).toContain("sending everyone there");
+  });
+
+  it("is watched as long as everyone is sent there, also long after the test", async () => {
+    await begin();
+    vi.setSystemTime(START + 60 * DAY);
+    for (let i = 0; i < 6; i++) await settleTests(rt, START + 60 * DAY);
+    expect((await test()).result).toContain('"cleared":true');
+    expect((await keepTest(db, "one", id, START + 60 * DAY, { lookAt: async (t) => lookBefore(rt, await site(), t) }))!.status).toBe("kept");
+    opened = [];
+    await settleTests(rt, START + 61 * DAY);
+    expect(opened).toEqual(["https://one.com/pricing-b"]);
+    await stopTest(db, "one", id, START + 61 * DAY);
+    await settleTests(rt, START + 62 * DAY);
+    expect(opened).toHaveLength(1);
+  });
+
+  it("is looked at before a large test is tidied up", async () => {
+    await begin();
+    const old = await createTest(db, "one", { name: "Old", pages: ["/old"] }, { revenue: true }, START - 60 * DAY);
+    await startTest(db, "one", old.id, { revenue: true }, START - 60 * DAY);
+    await db.run("UPDATE tests SET status = 'ended', end_reason = 'time', ended_at = ends_at, result = '{\"final\":{}}', updated_at = 1 WHERE id = ?", [old.id]);
+    // The tidying fails or takes several rounds: the page is looked at all the same.
+    const run = db.run.bind(db);
+    db.run = async (sql, params) => {
+      if (sql.startsWith("DELETE FROM test_visitors")) throw new Error("busy");
+      return run(sql, params);
+    };
+    await expect(settleTests(rt, START + HOUR)).rejects.toThrow("busy");
+    db.run = run;
+    expect(opened).toEqual(["https://one.com/pricing-b"]);
+  });
+
+  it("keeps new tests off both pages while everyone is still sent on, and a change on the page itself doesn't", async () => {
+    const access = { revenue: true };
+    const [LATER, look] = [START + 16 * DAY, { lookAt: async () => ({}) }];
+    const over = async (input: Record<string, unknown>) => {
+      await draft(input);
+      await startTest(db, "one", id, { ...access, ...look }, START);
+      return id;
+    };
+    const next = async (page: string, input: Record<string, unknown> = {}) => {
+      const made = await createTest(db, "one", { name: `On ${page} ${Math.random()}`, pages: [page], ...input }, access, LATER);
+      return () => startTest(db, "one", made.id, { ...access, ...look }, LATER);
+    };
+    const parts = { parts: [{ is: "text", at: ["#h"], was: "Old", to: "New" }] };
+    const moved = await over({});
+    const changed = await over({ name: "Headline", pages: ["/start"], changes: parts });
+    await keepTest(db, "one", changed, LATER);
+    expect((await (await next("/start"))())!.status).toBe("live");
+
+    // Kept while another test runs on its page.
+    const running = (await (await next("/pricing"))())!;
+    await expect(keepTest(db, "one", moved, LATER, look)).rejects.toThrow("would send everyone to /pricing-b. Wait for it to end");
+    await stopTest(db, "one", running.id, LATER);
+    await keepTest(db, "one", moved, LATER, look);
+    for (const page of ["/pricing", "/pricing-b", "/pri*"]) await expect((await next(page))(), page).rejects.toThrow('"Pricing" still sends everyone from /pricing to /pricing-b. Build the new page in, then stop it');
+    expect((await (await next("/other"))())!.status).toBe("live");
+    await stopTest(db, "one", moved, LATER);
+    expect((await (await next("/pricing"))())!.status).toBe("live");
   });
 
   it("keeps other tests off its second page, in both directions", async () => {

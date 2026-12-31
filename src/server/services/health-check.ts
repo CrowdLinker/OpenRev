@@ -223,7 +223,7 @@ export function checker(rt: Pick<Runtime, "openPage" | "platform">, site: Site, 
   };
   const get = async (url: URL): Promise<Outcome> => {
     const safe = publicUrl(url.href);
-    if (!safe || safe.port || (!isOwnHost(site, safe.hostname) && safe.hostname.toLowerCase() !== opts.host)) return { failed: "elsewhere", url };
+    if (!safe || safe.port || !(isOwnHost(site, safe.hostname) || (opts.host && [opts.host, `www.${opts.host}`].includes(safe.hostname.toLowerCase())))) return { failed: "elsewhere", url };
     const send = rt.openPage ?? (rt.platform === "cloudflare" ? fetchPublic : null);
     if (!send || !allowed(safe)) return { failed: "unsure", url };
     const left = opts.deadline - Date.now();
