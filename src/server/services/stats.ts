@@ -135,6 +135,9 @@ const BOUNCE = "CASE WHEN s.pageviews <= 1 AND s.goals = 0 THEN 1 ELSE 0 END";
 /** Visitors who became customers (first purchases only — renewals of older customers don't inflate conversion rates). */
 const PAYING = "CASE WHEN p.type = 'new' AND p.visitor_id IS NOT NULL THEN p.visitor_id END";
 
+/** New sales: without renewals, and refunds don't come off. */
+const NEW_SALES = "SUM(CASE WHEN p.type = 'new' THEN 1 ELSE 0 END) AS new_payments, SUM(CASE WHEN p.type = 'new' THEN p.revenue ELSE 0 END) AS new_revenue";
+
 export interface StatsQuery {
   site: Site;
   range: ResolvedRange;
@@ -209,7 +212,10 @@ export interface OverviewMetrics {
   refunds: number;
   new_revenue: number;
   renewal_revenue: number;
+  /** Renewals too. */
   payments: number;
+  new_payments: number;
+  /** Whoever paid, for a renewal too, known visitor or not. In the reports over time and by group it's only visitors with a first purchase. */
   customers: number;
   conversion_rate: number;
   revenue_per_visitor: number;
@@ -238,7 +244,7 @@ async function overviewFor(db: Database, q: StatsQuery, from: number, to: number
       ? db.first<Record<string, number>>(
           `SELECT SUM(p.revenue) AS revenue,
                   SUM(CASE WHEN p.type = 'refund' THEN -p.revenue ELSE 0 END) AS refunds,
-                  SUM(CASE WHEN p.type = 'new' THEN p.revenue ELSE 0 END) AS new_revenue,
+                  ${NEW_SALES},
                   SUM(CASE WHEN p.type = 'renewal' THEN p.revenue ELSE 0 END) AS renewal_revenue,
                   SUM(CASE WHEN p.type <> 'refund' THEN 1 ELSE 0 END) AS payments,
                   COUNT(DISTINCT ${PAYING}) AS paying_visitors,
@@ -300,6 +306,7 @@ async function overviewFor(db: Database, q: StatsQuery, from: number, to: number
     new_revenue: n(p?.new_revenue),
     renewal_revenue: n(p?.renewal_revenue),
     payments: n(p?.payments),
+    new_payments: n(p?.new_payments),
     customers: n(p?.customers),
     conversion_rate: visitors ? Math.min(1, n(p?.paying_visitors) / visitors) : 0,
     revenue_per_visitor: visitors ? revenue / visitors : 0,
@@ -333,7 +340,9 @@ export interface TimeseriesPoint {
   bounce_rate: number;
   avg_session_duration: number;
   revenue: number;
+  new_revenue: number;
   payments: number;
+  new_payments: number;
   customers: number;
   conversions?: number;
 }
@@ -362,7 +371,7 @@ export async function timeseries(db: Database, q: StatsQuery, interval?: Interva
     includesRevenue(q)
       ? db.all<Record<string, number>>(
           `SELECT ${plan.sql("p.ts")} AS b, SUM(p.revenue) AS revenue,
-                  SUM(CASE WHEN p.type <> 'refund' THEN 1 ELSE 0 END) AS payments,
+                  SUM(CASE WHEN p.type <> 'refund' THEN 1 ELSE 0 END) AS payments, ${NEW_SALES},
                   COUNT(DISTINCT ${PAYING}) AS customers
            FROM payments p ${hasFilters ? `JOIN sessions s ON s.id = p.${attr}` : ""}
            WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ?${f.sql}
@@ -414,7 +423,9 @@ export async function timeseries(db: Database, q: StatsQuery, interval?: Interva
       bounce_rate: sess ? (n(s?.bounces) + n(i?.bounces)) / sess : 0,
       avg_session_duration: sess ? (n(s?.duration) / 1000 + n(i?.duration)) / sess : 0,
       revenue: n(p?.revenue),
+      new_revenue: n(p?.new_revenue),
       payments: n(p?.payments),
+      new_payments: n(p?.new_payments),
       customers: n(p?.customers),
       ...(q.site.settings.kpiGoal ? { conversions: n(g?.conversions) + n(igMap.get(bucket.key)?.visitors) } : {}),
     };
@@ -497,7 +508,9 @@ export interface BreakdownRow {
   avg_session_duration?: number;
   completions?: number;
   revenue: number;
+  new_revenue: number;
   payments: number;
+  new_payments: number;
   customers: number;
   conversion_rate: number;
   revenue_per_visitor: number;
@@ -525,7 +538,7 @@ export async function breakdown(
     const k = key(value, meta);
     let r = rows.get(k);
     if (!r) {
-      r = { value, meta: meta ?? null, visitors: 0, revenue: 0, payments: 0, customers: 0, conversion_rate: 0, revenue_per_visitor: 0 };
+      r = { value, meta: meta ?? null, visitors: 0, revenue: 0, new_revenue: 0, payments: 0, new_payments: 0, customers: 0, conversion_rate: 0, revenue_per_visitor: 0 };
       rows.set(k, r);
     }
     return r;
@@ -587,7 +600,7 @@ export async function breakdown(
     const revenue = !withRevenue ? [] : await db.all<Record<string, unknown>>(
       `SELECT CASE WHEN s.id IS NULL THEN '${UNATTRIBUTED}' ELSE COALESCE(${col}, '') END AS value
               ${withCountry ? ", COALESCE(s.country, '') AS meta" : dim === "source" ? ", MAX(s.referrer_domain) AS meta" : ""},
-              SUM(p.revenue) AS revenue, SUM(CASE WHEN p.type <> 'refund' THEN 1 ELSE 0 END) AS payments,
+              SUM(p.revenue) AS revenue, SUM(CASE WHEN p.type <> 'refund' THEN 1 ELSE 0 END) AS payments, ${NEW_SALES},
               COUNT(DISTINCT ${PAYING}) AS customers
        FROM payments p ${join} sessions s ON s.id = p.${attr}
        WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ?${f.sql}
@@ -604,7 +617,9 @@ export async function breakdown(
         r = get(value, withCountry ? (v.meta as string | null) : null);
       }
       r.revenue = n(v.revenue);
+      r.new_revenue = n(v.new_revenue);
       r.payments = n(v.payments);
+      r.new_payments = n(v.new_payments);
       r.customers = n(v.customers);
     }
   } else if (dim === "page") {
@@ -634,10 +649,10 @@ export async function breakdown(
     }
     // Revenue influenced by a page: payments whose visitor viewed the page before paying.
     const revenue = !withRevenue ? [] : await db.all<Record<string, unknown>>(
-      `SELECT x.path AS value, SUM(x.revenue) AS revenue, SUM(x.is_payment) AS payments, COUNT(DISTINCT x.paying) AS customers
+      `SELECT x.path AS value, SUM(x.revenue) AS revenue, SUM(x.is_payment) AS payments, SUM(x.is_new) AS new_payments, SUM(x.is_new * x.revenue) AS new_revenue, COUNT(DISTINCT x.paying) AS customers
        FROM (
          SELECT DISTINCT p.id, p.revenue, e.path,
-                CASE WHEN p.type <> 'refund' THEN 1 ELSE 0 END AS is_payment,
+                CASE WHEN p.type <> 'refund' THEN 1 ELSE 0 END AS is_payment, CASE WHEN p.type = 'new' THEN 1 ELSE 0 END AS is_new,
                 ${PAYING} AS paying
          FROM payments p
          JOIN events e ON e.site_id = p.site_id AND e.visitor_id = p.visitor_id AND e.type = 'pageview' AND e.ts <= p.ts
@@ -650,7 +665,9 @@ export async function breakdown(
     for (const v of revenue) {
       const r = get(String(v.value ?? ""));
       r.revenue = n(v.revenue);
+      r.new_revenue = n(v.new_revenue);
       r.payments = n(v.payments);
+      r.new_payments = n(v.new_payments);
       r.customers = n(v.customers);
     }
   } else {
@@ -682,10 +699,10 @@ export async function breakdown(
       // distinct (goal, visitor) pairs instead made SQLite read every payment in the range once per pair, which on
       // D1 is enough to overload the database.
       const revenue = await db.all<Record<string, unknown>>(
-        `SELECT x.name AS value, SUM(x.revenue) AS revenue, SUM(x.is_payment) AS payments, COUNT(DISTINCT x.paying) AS customers
+        `SELECT x.name AS value, SUM(x.revenue) AS revenue, SUM(x.is_payment) AS payments, SUM(x.is_new) AS new_payments, SUM(x.is_new * x.revenue) AS new_revenue, COUNT(DISTINCT x.paying) AS customers
          FROM (
            SELECT DISTINCT p.id, e.name, p.revenue,
-                  CASE WHEN p.type <> 'refund' THEN 1 ELSE 0 END AS is_payment,
+                  CASE WHEN p.type <> 'refund' THEN 1 ELSE 0 END AS is_payment, CASE WHEN p.type = 'new' THEN 1 ELSE 0 END AS is_new,
                   ${PAYING} AS paying
            FROM payments p
            JOIN events e ON e.site_id = p.site_id AND e.visitor_id = p.visitor_id AND e.type = 'goal' AND e.ts >= ? AND e.ts < ?
@@ -698,7 +715,9 @@ export async function breakdown(
       for (const v of revenue) {
         const r = get(String(v.value ?? ""));
         r.revenue = n(v.revenue);
+        r.new_revenue = n(v.new_revenue);
         r.payments = n(v.payments);
+        r.new_payments = n(v.new_payments);
         r.customers = n(v.customers);
       }
     }

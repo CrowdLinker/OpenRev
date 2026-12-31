@@ -65,7 +65,7 @@ Keys also follow their user's **Can see revenue** on each website
 gets the same answers as everyone else, without the revenue data:
 
 - These fields are left out wherever they appear: `revenue`, `refunds`, `new_revenue`, `renewal_revenue`,
-  `revenue_per_visitor`, `payments` (a count or a list), `recent_payments`, `customers`, `credited_revenue`,
+  `revenue_per_visitor`, `payments` (a count or a list), `new_payments`, `recent_payments`, `customers`, `credited_revenue`,
   `organic_revenue`, `ai_revenue`, `cost`, `costs`, `profit`, `roas` and `cost_per_customer`. So is `conversion_rate` in the overview and in breakdowns other than goals,
   where it's the share of visitors who paid. Goal, KPI and funnel conversion rates stay.
 - `GET /payments`, `/costs`, `GET /ltv`, `GET /analytics/mrr`, `GET /analytics/mrr/breakdown`, `GET /analytics/retention`, `GET /analytics/profit`, `GET /analytics/failed-payments`, `GET /analytics/traced` and
@@ -143,7 +143,7 @@ Without that header there's no need to rest.
     "visitors": 1532, "new_visitors": 1290, "returning_visitors": 242,
     "sessions": 1904, "pageviews": 4711, "bounce_rate": 0.41, "avg_session_duration": 73.2,
     "revenue": 412300, "refunds": 4900, "new_revenue": 298000, "renewal_revenue": 119200,
-    "payments": 38, "customers": 35, "conversion_rate": 0.021, "revenue_per_visitor": 269.1,
+    "payments": 38, "new_payments": 24, "customers": 35, "conversion_rate": 0.021, "revenue_per_visitor": 269.1,
     "kpi": { "goal": "signup", "conversions": 96, "visitors": 91, "conversion_rate": 0.059 },
     "currency": "USD"
   },
@@ -152,7 +152,7 @@ Without that header there's no need to rest.
 }
 ```
 
-`conversion_rate` = visitors who made a first purchase ÷ visitors (renewals are excluded). `revenue_per_visitor` = revenue ÷ visitors. `kpi` is `null` unless the website has a [#1 KPI](../tracking/goals.md#1-kpi) goal; then `kpi.conversions` = completions of that goal in the range, `kpi.visitors` = distinct visitors who completed it, and `kpi.conversion_rate` = `kpi.visitors` ÷ `visitors`. In `range`, `from` and `to` are epoch milliseconds and `to` is exclusive. Add `compare=0` to skip the previous period.
+`conversion_rate` = visitors who made a first purchase ÷ visitors (renewals are excluded). `revenue_per_visitor` = revenue ÷ visitors. `payments` and `revenue` include renewals. `new_payments` and `new_revenue` are new sales only, before refunds. `customers` here is everyone who paid in the range, for a renewal too, and also without a known visitor. `kpi` is `null` unless the website has a [#1 KPI](../tracking/goals.md#1-kpi) goal; then `kpi.conversions` = completions of that goal in the range, `kpi.visitors` = distinct visitors who completed it, and `kpi.conversion_rate` = `kpi.visitors` ÷ `visitors`. In `range`, `from` and `to` are epoch milliseconds and `to` is exclusive. Add `compare=0` to skip the previous period.
 
 By default a period that isn't over, like today, is compared with the whole previous one. With `compare=elapsed` it's compared with the same part of it: at 10:00, `period=today` compares with yesterday until 10:00. `previous_range` then has the `from` and `to` (exclusive) that `previous` covers.
 
@@ -160,7 +160,7 @@ With [`RAW_MAX_GB`](../self-hosting/configuration.md) set, `range` can say two m
 
 ### `GET /analytics/timeseries`
 
-Returns `data: [{ date, start, visitors, sessions, pageviews, bounce_rate, avg_session_duration, revenue, payments, customers, conversions? }]` — one point per bucket, including empty ones.
+Returns `data: [{ date, start, visitors, sessions, pageviews, bounce_rate, avg_session_duration, revenue, new_revenue, payments, new_payments, customers, conversions? }]` — one point per bucket, including empty ones. `payments` and `revenue` include renewals, `new_payments` and `new_revenue` don't. `customers` here is the visitors who made a first purchase, so it can be lower than in the overview, which counts everyone who paid.
 
 ### `GET /analytics/breakdowns/{dimension}`
 
@@ -168,7 +168,7 @@ Returns `data: [{ date, start, visitors, sessions, pageviews, bounce_rate, avg_s
 curl "$OPENREV/api/v1/analytics/breakdowns/source?period=30d&sort=revenue&limit=20" -H "Authorization: Bearer $KEY"
 ```
 
-Each row: `value`, `meta` (favicon domain for sources, country code for regions/cities), `visitors`, `revenue`, `payments`, `customers`, `conversion_rate`, `revenue_per_visitor`, and when relevant `sessions`, `pageviews`, `bounce_rate`, `avg_session_duration`, `completions` (goals). `sort` = `visitors` (default), `revenue`, `conversion_rate`, `completions`. Revenue that couldn't be linked to a visitor appears as `__unattributed__`.
+Each row: `value`, `meta` (favicon domain for sources, country code for regions/cities), `visitors`, `revenue`, `new_revenue`, `payments`, `new_payments`, `customers`, `conversion_rate`, `revenue_per_visitor`, and when relevant `sessions`, `pageviews`, `bounce_rate`, `avg_session_duration`, `completions` (goals). `customers`, `new_payments` and `new_revenue` count as in the [timeseries](#get-analyticstimeseries). `sort` = `visitors` (default), `revenue`, `conversion_rate`, `completions`. Revenue that couldn't be linked to a visitor appears as `__unattributed__`.
 
 DataFast-style aliases also work: `/analytics/pages`, `/analytics/referrers`, `/analytics/countries`, `/analytics/regions`, `/analytics/cities`, `/analytics/devices`, `/analytics/browsers`, `/analytics/operating-systems`, `/analytics/campaigns`, `/analytics/hostnames`, `/analytics/exit-clicks`, `/analytics/channels`, `/analytics/goals`.
 
