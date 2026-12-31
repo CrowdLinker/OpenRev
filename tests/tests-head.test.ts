@@ -30,7 +30,7 @@ const tracker = (consent = false, cookieless = false) => build("script", { __HAS
 
 it("stays small", () => {
   // Raise it only on purpose: a page waits for this file.
-  expect(gzipSync(build("tests-head"), { level: 9 }).length).toBeLessThanOrEqual(3750);
+  expect(gzipSync(build("tests-head"), { level: 9 }).length).toBeLessThanOrEqual(4150);
 });
 
 const OLD = "Old headline";
@@ -409,7 +409,7 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     v.answer = 0;
     v.tests = [live({ page: "/b" })];
     v.bodies = { "/b": "<h1>Second</h1>" };
-    await v.open({ path: "/", body: ["<header>Shop</header>", "<p>Slow</p>", "<p>Page</p>"] });
+    await v.open({ path: "/", body: ["<header>Shop</header>", ...Array<string>(12).fill("<p>Slow</p>")] });
     await v.page.waitForURL("**/b");
     await v.ready();
     expect(await v.seen()).toEqual(YES);
@@ -496,6 +496,182 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     await v.page.waitForURL("**/c");
     await v.event();
     expect(v.events[0]).toMatchObject({ href: `${v.base}/c`, referrer: `${v.base}/b` });
+  });
+
+  // ---- what a review found ----
+
+  test.concurrent("a page behind a #, opened directly", async ({ v }) => {
+    v.tests = [live({ parts: [text()] }, { pages: ["/#/plans"] })];
+    await v.open({ path: "/#/plans", pages: ["/#/plans"] });
+    await v.ready();
+    expect([await v.texts(), await v.seen()]).toEqual([[NEW], YES]);
+  });
+
+  test.concurrent("the tests fail while the file is still on its way", async ({ v }) => {
+    await v.open({ path: "/about", line: false, script: null });
+    let go = () => {};
+    await v.context.route(/tests-head/, async (route) => {
+      await new Promise<void>((done) => (go = done));
+      await route.continue();
+    });
+    await v.context.route(/api\/tests/, (route) => route.fulfill({ status: 500, json: { v: 1, tests: v.tests } }));
+    await v.open();
+    // Long before the limit, which is 8 s here.
+    await until(v.texts, (got) => expect(got).toEqual([OLD]));
+    go();
+    await v.ready();
+    expect([await v.texts(), await v.seen()]).toEqual([[OLD], []]);
+  });
+
+  test.concurrent("a text that arrives in halves is never seen", async ({ v }) => {
+    v.answer = 0;
+    const body = ["<h1>Old head", "", "", "line</h1>", "<p>More</p>"];
+    await v.open({ body });
+    await v.ready();
+    expect([await v.texts(), await v.seen()]).toEqual([[NEW], YES]);
+  });
+  test.concurrent("a text that arrives in halves when the time runs out: the original, not counted", async ({ v }) => {
+    v.answer = 0;
+    await v.open({ body: ["<h1>Old head", "", "", "", "line</h1>", "<p>More</p>"], limit: 300 });
+    await v.page.waitForLoadState("load");
+    await v.wait(300);
+    expect((await v.texts()).at(-1)).toBe(OLD);
+    expect([await v.texts(), await v.seen()]).toEqual([expect.not.arrayContaining([NEW]), []]);
+  });
+
+  test.concurrent("a part that's shown, with a text in it that changes, in pieces", async ({ v }) => {
+    v.answer = 0;
+    v.tests = [live({ parts: [text({ at: ["body>section:nth-of-type(1)>h1:nth-of-type(1)"] }), { is: "show", at: ["body>section:nth-of-type(1)"], was: `${OLD} More` }] })];
+    await v.open({ body: [`<section style="display:none"><h1>${OLD}</h1>`, "", "", "<p>More</p></section>"] });
+    await v.ready();
+    expect([await v.page.locator("section").isVisible(), await v.seen()]).toEqual([true, YES]);
+  });
+
+  test.concurrent("the website's address changes after the page is drawn", async ({ v }) => {
+    await v.open({ path: "/about", body: "<h1>About</h1>" });
+    await v.ready();
+    await v.page.evaluate(`document.querySelector("h1").textContent = "${OLD}"; setTimeout(() => history.pushState(null, "", "/"))`);
+    await v.wait(200);
+    expect([await v.texts(), await v.seen()]).toEqual([expect.arrayContaining(["About", NEW]), YES]);
+  });
+
+  test.concurrent("leaving for a page that takes a moment to draw: the old text isn't seen in between", async ({ v }) => {
+    await v.open();
+    await v.ready();
+    await v.page.evaluate(`history.pushState(null, "", "/other"); setTimeout(() => (document.querySelector("h1").textContent = "Another page"), 150)`);
+    await v.wait(500);
+    expect(await v.texts()).toEqual([NEW, "Another page"]);
+  });
+
+  const offer = "body>section:nth-of-type(1)";
+  const display = (v: { page: Page }) => v.page.evaluate("getComputedStyle(document.querySelector('section')).display");
+
+  test.concurrent("another test doesn't trust what the one before had found", async ({ v }) => {
+    v.tests = [live({ parts: [{ is: "hide", at: [offer], was: "Winter" }] }), live({ parts: [{ is: "hide", at: [offer], was: "Spring" }] }, { key: "spring", pages: ["/b"] })];
+    await v.open({ body: "<section>Winter</section>" });
+    await v.ready();
+    expect(await display(v)).toBe("none");
+    await v.page.evaluate(`history.pushState(null, "", "/b"); document.querySelector("section").textContent = "Prices"`);
+    await v.wait(200);
+    expect([await display(v), await v.seen()]).toEqual(["block", YES]);
+  });
+
+  test.concurrent("two changes for one element: each has to be right", async ({ v }) => {
+    const hide = (was: string): PartChange => ({ is: "hide", at: [offer], was });
+    for (const [parts, seen] of [
+      [[hide("Winter"), hide("Spring")], []],
+      [[text(), text({ was: "Another", to: "x" })], []],
+      [[hide("Winter"), text()], YES],
+    ] as [PartChange[], unknown][]) {
+      v.tests = [live({ parts })];
+      await v.open({ body: `<section>Winter</section>${PAGE}` });
+      await v.ready();
+      // Another look, now that the first change is there.
+      await v.page.evaluate(`document.querySelector("p").textContent = "x"`);
+      await v.wait(100);
+      expect(await v.seen()).toEqual(seen);
+    }
+  });
+
+  test.concurrent("what's hidden stays hidden, what was closed stays closed, and leaving the page puts it all back", async ({ v }) => {
+    v.tests = [live({ parts: [{ is: "hide", at: [offer], was: "Offer" }, { is: "show", at: ["body>aside:nth-of-type(1)"], was: "Banner" }] })];
+    await v.open({ body: '<section>Offer</section><aside style="display:none!important">Banner</aside><p>More</p>' });
+    await v.ready();
+    const aside = () => v.page.evaluate("getComputedStyle(document.querySelector('aside')).display");
+    expect([await display(v), await aside()]).toEqual(["none", "block"]);
+    await v.page.evaluate(`document.querySelector("section").setAttribute("style", "color: red")`);
+    await v.wait(100);
+    expect(await display(v)).toBe("none");
+    await v.page.evaluate(`document.querySelector("aside").style.display = "none"; document.querySelector("p").textContent = "x"`);
+    await v.wait(100);
+    expect(await aside()).toBe("none");
+    await v.page.evaluate(`history.pushState(null, "", "/other")`);
+    await v.wait(500);
+    expect([await display(v), await v.page.evaluate("document.querySelector('aside').style.getPropertyPriority('display')")]).toEqual(["block", "important"]);
+  });
+
+  test.concurrent("hiding a part doesn't set itself off again, and ends when the page fights back", async ({ v }) => {
+    v.tests = [live({ parts: [{ is: "hide", at: [offer], was: "Offer" }] })];
+    await v.open({ path: "/about", line: false, script: null });
+    await v.context.addInitScript(() => {
+      const set = CSSStyleDeclaration.prototype.setProperty;
+      const w = window as unknown as { writes: number };
+      w.writes = 0;
+      CSSStyleDeclaration.prototype.setProperty = function (name, value, priority) {
+        if (name === "display") w.writes++;
+        set.call(this, name, value, priority);
+      };
+    });
+    const writes = () => v.page.evaluate("writes");
+    await v.open({ body: "<section>Offer</section>" });
+    await v.ready();
+    expect([await display(v), await writes()]).toEqual(["none", 1]);
+    // An animation on another part of the page changes its style all the time.
+    await v.page.evaluate(`for (let i = 0; i < 50; i++) setTimeout(() => (document.body.style.top = i + "px"), i)`);
+    await v.wait(200);
+    expect(await writes()).toBe(1);
+    await v.page.evaluate(`new MutationObserver(() => { const s = document.querySelector("section"); if (s.style.display) s.removeAttribute("style"); }).observe(document, { attributes: true, subtree: true }); document.querySelector("section").removeAttribute("style")`);
+    await v.wait(300);
+    expect([await display(v), await writes()]).toEqual(["block", 200]);
+  });
+
+  for (const policy of ["origin", "no-referrer"])
+    test.concurrent(`the real source with Referrer-Policy: ${policy}`, async ({ v }) => {
+      v.tests = [live({ page: "/b" }, { pages: ["/a"] })];
+      v.bodies = { "/b": "<h1>Second</h1>" };
+      await v.open({ path: "/about", line: false, script: null });
+      const other = v.base.replace("127.0.0.1", "localhost");
+      await v.set({ headers: { "Referrer-Policy": policy }, pages: ["/a"] });
+      await v.page.goto(`${v.base}/a`, { referer: `${other}/`, waitUntil: "commit" });
+      await v.page.waitForURL("**/b");
+      await v.ready();
+      const last = () => v.events.filter((e) => e.type === "pageview" && e.href.endsWith("/b")).at(-1)?.referrer;
+      await until(last, (got) => expect(got).toBe(`${other}/`));
+    });
+
+  test.concurrent("a second page whose address has dots", async ({ v }) => {
+    v.tests = [live({ page: "/offer/../b" })];
+    v.bodies = { "/b": "<h1>Second</h1>" };
+    await v.open();
+    await v.page.waitForURL("**/b");
+    await v.ready();
+    expect(await v.seen()).toEqual(YES);
+  });
+
+  test.concurrent("no second page when the browser can't note the jump", async ({ v }) => {
+    v.tests = [live({ page: "/b" })];
+    v.bodies = { "/b": "<h1>Second</h1>" };
+    await v.open({ path: "/about", line: false, script: null });
+    await v.context.addInitScript(() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === "openrev_jump") throw new Error("full");
+        set.call(this, key, value);
+      };
+    });
+    await v.open();
+    await v.ready();
+    expect([new URL(v.page.url()).pathname, await v.texts(), await v.seen()]).toEqual(["/", [OLD], []]);
   });
 
   test.concurrent("the tracker goes on with the id that chose the version", async ({ v }) => {

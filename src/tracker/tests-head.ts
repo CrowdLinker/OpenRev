@@ -32,6 +32,10 @@ interface Running {
   /** What puts the page back, for a single-page website that goes on to another page. */
   undo: (() => void)[];
   left: number;
+  /** Texts and pictures as this test changed them: what's there now, what was, and by which change. */
+  known: WeakMap<Node, [now: string, was: string, part: PartChange]>;
+  /** Elements to hide or show that were what the owner had seen, and the change that found them. */
+  met: WeakMap<Node, PartChange>;
 }
 
 (function () {
@@ -122,19 +126,33 @@ interface Running {
     return el && mayChange(el.localName) ? el : null;
   }
 
-  /** How the text of a part begins. */
-  function startOf(el: Element): string {
+  /** How the text of a part begins, without what this test changed in it. */
+  function startOf(el: Element, { known }: Running): string {
     const walker = d.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let text = "";
-    while (squash(text).length < START && walker.nextNode()) text += " " + (walker.currentNode as Text).data;
+    while (squash(text).length < START && walker.nextNode()) {
+      const { data } = walker.currentNode as Text;
+      const mine = known.get(walker.currentNode);
+      text += " " + (mine && mine[0] === data ? mine[1] : data);
+    }
     return squash(text).slice(0, START).trim();
   }
 
-  /** Elements and texts that were what the owner had seen, and what they became. */
-  const known = new WeakMap<Node, string>();
+  /** Only the start of a tested text has arrived. The page stays hidden, or that would be seen before the new one. */
+  let arriving = false;
+  function isWas(text: string, part: PartChange): boolean {
+    if (text && d.readyState === "loading" && text !== part.was && part.was.indexOf(text) === 0) arriving = true;
+    return text === part.was;
+  }
 
   /** Whether a part is there as the owner saw it. Then this puts the change in place. */
-  function match(part: PartChange, place: string): ((run: Running) => void) | null {
+  function match(run: Running, part: PartChange, place: string): (() => void) | null {
+    const { known, met, undo } = run;
+    /** This change was made here, and it's still there. */
+    const isMine = (node: Node, now: string) => {
+      const mine = known.get(node);
+      return !!mine && mine[0] === now && mine[2] === part;
+    };
     const el = find(place);
     if (!el) return null;
     const to = part.to || "";
@@ -142,57 +160,59 @@ interface Running {
       const node = Array.from(el.childNodes).filter((n) => n.nodeType === 3 && squash((n as Text).data))[part.n || 0] as Text | undefined;
       if (!node) return null;
       const old = node.data;
-      if (known.get(node) === old) return () => {};
-      if (squash(old) !== part.was) return null;
+      if (isMine(node, old)) return () => {};
+      if (!isWas(squash(old), part)) return null;
       // Only the characters: the text itself stays, because the page may still hold on to it.
       const next = old.replace(/\S(?:[\s\S]*\S)?/, () => to);
-      return (run) => {
-        known.set(node, next);
+      return () => {
+        known.set(node, [next, old, part]);
         node.data = next;
-        run.undo.push(() => node.data === next && (node.data = old));
+        undo.push(() => node.data === next && (node.data = old));
       };
     }
     if (part.is === "picture") {
       const src = el.getAttribute("src") || "";
-      if (el.localName !== "img" || (src !== part.was && known.get(el) !== src)) return null;
+      if (el.localName !== "img" || (src !== part.was && !isMine(el, src))) return null;
       const next = pictureAddress(to, part.was, location.href);
       if (!next) return null;
       const box = el.parentElement;
       const all = [el, ...(box && box.localName === "picture" ? Array.from(box.querySelectorAll("source")) : [])];
-      return (run) => {
+      return () => {
         // Other sizes of the old picture would win.
         for (const one of all) {
           const set = one.getAttribute("srcset");
           if (set === null) continue;
           one.removeAttribute("srcset");
-          run.undo.push(() => one.setAttribute("srcset", set));
+          undo.push(() => one.setAttribute("srcset", set));
         }
         if (src === next) return;
-        known.set(el, next);
+        known.set(el, [next, src, part]);
         el.setAttribute("src", next);
-        run.undo.push(() => el.getAttribute("src") === next && el.setAttribute("src", part.was));
+        undo.push(() => el.getAttribute("src") === next && el.setAttribute("src", part.was));
       };
-    }
-    if (!known.has(el)) {
-      if (startOf(el) !== part.was) return null;
-      known.set(el, part.is);
     }
     const { style } = el as HTMLElement;
     const display = part.is === "hide" ? "none" : "block";
-    return (run) => {
-      const old = style.display;
-      if (old === display && style.getPropertyPriority("display")) return;
+    const [old, priority] = [style.display, style.getPropertyPriority("display")];
+    const mine = met.get(el) === part;
+    if (old === display && priority && mine) return () => {};
+    if (mine) {
+      // Closed by the visitor, or by the page: it stays closed.
+      if (part.is === "show" && run.on) return null;
+    } else if (!isWas(startOf(el, run), part)) return null;
+    met.set(el, part);
+    return () => {
       style.setProperty("display", display, "important");
-      run.undo.push(() => (style.display = old));
+      undo.push(() => style.setProperty("display", old, priority));
     };
   }
 
   function apply(run: Running) {
     // First look at all of them, then change: one part can be inside another.
-    const found = run.parts.map((part) => part.at.map((place) => match(part, place)).filter((put): put is (run: Running) => void => !!put));
+    const found = run.parts.map((part) => part.at.map((place) => match(run, part, place)).filter((put): put is () => void => !!put));
     if (run.on && run.left > 0) {
       const before = run.undo.length;
-      for (const places of found) for (const put of places) put(run);
+      for (const places of found) for (const put of places) put();
       run.left -= run.undo.length - before;
     }
     if (run.counted && found.every((places) => places.length)) t!.saw!(run.test.key, run.version);
@@ -245,21 +265,20 @@ interface Running {
     return false;
   }
 
-  /** Sends the visitor to the second page. Campaign tags and the rest of the address go with them. */
-  function leave(run: Running, page: string) {
+  /** Sends the visitor to the second page. Campaign tags and the rest of the address go with them. False when the browser can't remember it. */
+  function leave(run: Running, url: URL): boolean {
     const { key } = run.test;
-    const url = new URL(page, location.href);
     url.search = location.search;
     url.hash = location.hash;
     jumps[key] = [(jumps[key] || [0])[0] + 1, Date.now()];
-    keep(JUMPS, jumps);
-    keep(JUMP, [key, run.counted ? run.version : null, pathOf(page)]);
+    if (!keep(JUMPS, jumps) || !keep(JUMP, [key, run.counted ? run.version : null, pathOf(url.pathname)])) return false;
     // The browser will say that they came from here. The tracker needs to know where they really came from.
     quietly(() => sessionStorage.setItem("openrev_from", location.href.split("#")[0] + " " + d.referrer));
     clearTimeout(t!.timer);
     d.documentElement.style.setProperty("opacity", "0", "important");
     t!.timer = w.setTimeout(t!.show, 3000);
     location.replace(url.href);
+    return true;
   }
 
   const paths = () => {
@@ -268,11 +287,15 @@ interface Running {
   };
   const isHere = (test: LiveTest) => onPage({ include: test.pages || [], exclude: test.not || [] }, ...paths());
 
+  /** Tests of the page before, whose changes are still there. */
+  let left: Running[] = [];
+  const putBack = () => left.splice(0).forEach((run) => run.undo.reverse().forEach((undo) => undo()));
+
   /** The tests of the page the visitor is on now. True when they're on their way to a second one. */
   function choose(): boolean {
     address = location.pathname + location.hash;
     const here = tests.filter(isHere);
-    for (const run of running) if (here.indexOf(run.test) < 0) run.undo.reverse().forEach((undo) => undo());
+    left = left.concat(running.filter((run) => here.indexOf(run.test) < 0));
     const next: Running[] = [];
     for (const test of here) {
       const now = running.filter((run) => run.test === test)[0];
@@ -282,13 +305,14 @@ interface Running {
       }
       const changes = test.changes as Changes;
       const page = "page" in changes ? changes.page : null;
+      const url = new URL(page || "", location.href);
       // Someone who came to the second page by themselves isn't part of the test.
-      if (page !== null && (!isOwnPath(page) || pathOf(page) === paths()[0] || sent || !mayJump(test.key))) continue;
+      if (page !== null && (!isOwnPath(page) || pathOf(url.pathname) === paths()[0] || sent || !mayJump(test.key))) continue;
       const { version, counted } = pickVersion({ ...test, needs: (test.needs || []).filter((need) => KNOWN.indexOf(need) < 0) }, t!.unit, Date.now());
-      const run: Running = { test, version, counted, on: version !== test.otherwise, parts: "parts" in changes ? changes.parts : [], undo: [], left: MAX_CHANGES };
+      const run: Running = { test, version, counted, on: version !== test.otherwise, parts: "parts" in changes ? changes.parts : [], undo: [], left: MAX_CHANGES, known: new WeakMap(), met: new WeakMap() };
       if (page !== null && run.on) {
-        leave(run, page);
-        return true;
+        if (leave(run, url)) return true;
+        run.on = run.counted = false;
       }
       next.push(run);
     }
@@ -297,9 +321,23 @@ interface Running {
     return false;
   }
 
-  function look() {
+  let waiting = true;
+  /** With `early`, the next page may not be drawn yet: what the last one had is only put back when it is, or it would be seen. */
+  function look(early?: boolean) {
+    if (t!.late) {
+      // The time ran out while a text was still arriving: this visit gets the original.
+      left = running;
+      running = tests = [];
+      return putBack();
+    }
     if (address !== location.pathname + location.hash && choose()) return;
+    if (!early) putBack();
+    arriving = false;
     running.forEach(apply);
+    if (waiting && !arriving) {
+      waiting = false;
+      t!.show();
+    }
   }
 
   Promise.resolve(t.data)
@@ -315,9 +353,19 @@ interface Running {
       if (!t.timer && tests.some(isHere)) return t.show(true);
       if (choose()) return;
       look();
-      new MutationObserver(look).observe(d, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["src", "srcset"] });
+      const hides = tests.some(({ changes }) => ((changes as { parts?: PartChange[] }).parts || []).some((part) => part.is === "hide"));
+      new MutationObserver(() => look()).observe(d, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["src", "srcset"].concat(hides ? "style" : []) });
+      d.addEventListener("DOMContentLoaded", () => look());
+      // Some websites draw the next page first and change the address after that.
+      for (const name of ["pushState", "replaceState"] as const) {
+        const change = history[name];
+        history[name] = function (this: History, ...args) {
+          change.apply(this, args);
+          quietly(() => look(true));
+          if (left.length) setTimeout(look, 300);
+        };
+      }
       ["popstate", "hashchange"].forEach((type) => w.addEventListener(type, () => setTimeout(look)));
-      t.show();
     })
     .catch(() => t.show(!!t.timer));
 })();
