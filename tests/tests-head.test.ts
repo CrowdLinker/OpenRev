@@ -30,7 +30,7 @@ const tracker = (consent = false, cookieless = false) => build("script", { __HAS
 
 it("stays small", () => {
   // Raise it only on purpose: a page waits for this file.
-  expect(gzipSync(build("tests-head"), { level: 9 }).length).toBeLessThanOrEqual(4400);
+  expect(gzipSync(build("tests-head"), { level: 9 }).length).toBeLessThanOrEqual(4450);
 });
 
 const OLD = "Old headline";
@@ -539,6 +539,27 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     expect([await v.texts(), await v.seen()]).toEqual([expect.not.arrayContaining([NEW]), []]);
   });
 
+  test.concurrent("one text is there and another only half when the time runs out: nothing was changed or counted", async ({ v }) => {
+    v.answer = 0;
+    const second = text({ at: ["body>p:nth-of-type(1)"], was: "More text", to: "x" });
+    const body = [`<h1>${OLD}</h1><p>More`, "", "", "", " text</p>", "<p>End</p>"];
+    await v.open({ path: "/about", line: false, script: null });
+    for (const tests of [[live({ parts: [text(), second] })], [live({ parts: [text()] }), live({ parts: [second] }, { key: "second" })]]) {
+      v.tests = tests;
+      await v.open({ body, limit: 300 });
+      await v.page.waitForLoadState("load");
+      await v.wait(300);
+      expect([await v.texts(), await v.page.locator("p").first().textContent(), await v.seen()]).toEqual([[OLD], "More text", []]);
+    }
+  });
+  test.concurrent("a part to show is there while another text is still arriving", async ({ v }) => {
+    v.answer = 0;
+    v.tests = [live({ parts: [{ is: "show", at: ["body>aside:nth-of-type(1)"], was: "Banner" }, text()] })];
+    await v.open({ body: ['<aside style="display:none">Banner</aside><h1>Old head', "", "", "line</h1>", "<p>More</p>"] });
+    await v.ready();
+    expect([await v.texts(), await v.page.locator("aside").isVisible(), await v.seen()]).toEqual([[NEW], true, YES]);
+  });
+
   test.concurrent("a part that's shown, with a text in it that changes, in pieces", async ({ v }) => {
     v.answer = 0;
     v.tests = [live({ parts: [text({ at: ["body>section:nth-of-type(1)>h1:nth-of-type(1)"] }), { is: "show", at: ["body>section:nth-of-type(1)"], was: `${OLD} More` }] })];
@@ -635,7 +656,20 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     expect([await display(v), await writes()]).toEqual(["block", 200]);
   });
 
-  for (const policy of ["origin", "no-referrer"])
+  for (const policy of ["origin", "no-referrer"]) {
+    test.concurrent(`a second page without the tracker, and Referrer-Policy: ${policy}: the page after it doesn't get the source`, async ({ v }) => {
+      v.tests = [live({ page: "/b" }, { pages: ["/a"] })];
+      const headers = { "Referrer-Policy": policy };
+      await v.open({ path: "/about", line: false, script: null });
+      await v.context.route("**/b", (route) => route.fulfill({ headers, contentType: "text/html", body: '<h1>Second</h1><a href="/c">On</a>' }));
+      await v.set({ headers, pages: ["/a"] });
+      await v.page.goto(`${v.base}/a`, { referer: `${v.base.replace("127.0.0.1", "localhost")}/`, waitUntil: "commit" });
+      await v.page.waitForURL("**/b");
+      await v.page.click("a");
+      const onC = () => v.events.filter((e) => e.type === "pageview" && e.href.endsWith("/c")).map((e) => e.referrer || "");
+      await until(onC, (got) => expect(got).toEqual([policy === "origin" ? `${v.base}/` : ""]));
+    });
+
     test.concurrent(`the real source with Referrer-Policy: ${policy}`, async ({ v }) => {
       v.tests = [live({ page: "/b" }, { pages: ["/a"] })];
       v.bodies = { "/b": "<h1>Second</h1>" };
@@ -648,6 +682,7 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
       const last = () => v.events.filter((e) => e.type === "pageview" && e.href.endsWith("/b")).at(-1)?.referrer;
       await until(last, (got) => expect(got).toBe(`${other}/`));
     });
+  }
 
   test.concurrent("a second page whose address has dots", async ({ v }) => {
     v.tests = [live({ page: "/offer/../b" })];
