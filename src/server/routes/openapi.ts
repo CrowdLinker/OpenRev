@@ -410,6 +410,26 @@ export function openApiSpec(base: string) {
         get: { summary: "Goals with completions, conversion rate and revenue", parameters: rangeParams, responses: ok("Goals") },
         post: { summary: "Track a goal server-side", parameters: [websiteId], requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/GoalInput" } } } }, responses: { 201: { description: "Created" } } },
       },
+      "/tests/{key}/seen": {
+        post: {
+          summary: "Tell that a visitor saw a test, from a server that shows its versions. They count once",
+          parameters: [{ name: "key", in: "path", required: true, schema: { type: "string" } }, websiteId],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  description: "Needs `openrev_visitor_id`, or `openrev_session_id` on a website without cookies.",
+                  anyOf: [{ required: ["openrev_visitor_id"] }, { required: ["openrev_session_id"] }],
+                  properties: { openrev_visitor_id: { type: "string" }, openrev_session_id: { type: "string" }, version: { type: "string", description: "The version you showed. It's compared with the one the visitor should have." }, timestamp: { type: "string", description: "When you showed it, up to 30 minutes ago: ISO 8601 or unix timestamp; defaults to now." } },
+                },
+              },
+            },
+          },
+          responses: { 201: { description: "Noted" }, 404: { description: "No test with this key is running" }, 422: { description: "No visit recorded for this visitor yet" } },
+        },
+      },
       "/goals/{goal}/properties": {
         get: {
           summary: "The properties sent with a goal: each value with its completions and visitors",
