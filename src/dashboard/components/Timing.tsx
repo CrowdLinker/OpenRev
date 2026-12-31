@@ -1,8 +1,9 @@
 import { CalendarClock, History } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { useApi } from "../lib/api";
 import { useSite } from "../lib/context";
 import { money, num, pct } from "../lib/format";
+import { useNear } from "../lib/near";
 import { toSearch, useDashQuery } from "../lib/query";
 import type { RangeInfo } from "../lib/types";
 import { RangeNote } from "./RangeNote";
@@ -39,19 +40,6 @@ interface TimingReport {
   renewal_revenue?: number;
   refunds?: number;
   hours: { visitors: Grid & { people: number; visitors: Week }; payments?: (Grid & { payments: Week; revenue: Week }) | null };
-}
-
-/** True once the element is close to the screen. These reports are at the bottom, and read all visits of the period. */
-function useNear() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [near, setNear] = useState(false);
-  useEffect(() => {
-    if (!ref.current || typeof IntersectionObserver === "undefined") return setNear(true);
-    const observer = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setNear(true), { rootMargin: "400px" });
-    observer.observe(ref.current);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, near] as const;
 }
 
 /** Who comes back, and when people come and buy. */
