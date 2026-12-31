@@ -1,4 +1,4 @@
-import { BarChart3, Bot, ClipboardList, DollarSign, EyeOff, Gauge, HeartPulse, Megaphone, Filter as FunnelIcon, Flame, Radio, Repeat, Settings, Users, Video } from "lucide-react";
+import { BarChart3, Bot, ClipboardList, DollarSign, EyeOff, FlaskConical, Gauge, HeartPulse, Megaphone, Filter as FunnelIcon, Flame, Radio, Repeat, Settings, Users, Video } from "lucide-react";
 import type { ComponentType } from "react";
 import { Link, Route, Switch, useLocation } from "wouter";
 import { Boundary } from "../components/Boundary";
@@ -24,6 +24,9 @@ import { SocialPage } from "./Social";
 import { SellerReportPage } from "./SellerReports";
 import { SettingsPage } from "./Settings";
 import { SpeedPage } from "./Speed";
+import { TestEditorPage } from "./TestEditor";
+import { TestPage } from "./Test";
+import { TestsPage } from "./Tests";
 import { VisitorProfilePage, VisitorsPage } from "./Visitors";
 
 export function SiteNav({
@@ -64,7 +67,7 @@ export function SiteNav({
           { href: "/mrr", label: "MRR", icon: Repeat, section: "mrr" as const },
         ]),
     { href: "/funnels", label: "Funnels", icon: FunnelIcon, section: "funnels" as const },
-    ...(isPublic ? [] : [{ href: "/forms", label: "Forms", icon: ClipboardList }]),
+    ...(isPublic ? [] : [{ href: "/forms", label: "Forms", icon: ClipboardList }, { href: "/tests", label: "Tests", icon: FlaskConical }]),
     ...(social ? [{ href: "/social", label: "Social", icon: Megaphone, section: "social" as const }] : []),
     ...(crawlers ? [{ href: "/crawlers", label: "Crawlers", icon: Bot, section: "crawlers" as const }] : []),
     ...(speed ? [{ href: "/speed", label: "Speed", icon: Gauge, section: "speed" as const }] : []),
@@ -150,6 +153,10 @@ export function SiteLayout({ siteId }: { siteId: string }) {
           <Route path="/forms">{() => <FormsPage key={ctx.site?.id} />}</Route>
           <Route path="/forms/:id">{(p) => <FormResultsPage key={p.id} id={p.id} />}</Route>
           <Route path="/forms/:id/edit">{(p) => <FormEditorPage key={p.id} id={p.id} />}</Route>
+          <Route path="/tests">{() => <TestsPage key={ctx.site?.id} />}</Route>
+          <Route path="/tests/new">{() => <TestEditorPage key={ctx.site?.id} />}</Route>
+          <Route path="/tests/:id">{(p) => <TestPage key={p.id} id={p.id} />}</Route>
+          <Route path="/tests/:id/edit">{(p) => <TestEditorPage key={p.id} id={p.id} />}</Route>
           <Route path="/social" component={SocialPage} />
           <Route path="/crawlers" component={CrawlersPage} />
           <Route path="/reports/:reportId">{(p) => <SellerReportPage key={p.reportId} reportId={p.reportId} />}</Route>

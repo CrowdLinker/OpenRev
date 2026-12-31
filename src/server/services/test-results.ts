@@ -183,6 +183,16 @@ export async function testReport(db: Database, site: Site, test: Test, revenue: 
   return { ...report, ...verdictText(report.verdict, numbers, goal) };
 }
 
+/** What came of it in a few words, for a list. Null while there's nothing to say, or nothing for this reader. */
+export function outcomeOf(test: Test, revenue: boolean): string | null {
+  if (test.kind !== "test" || test.status === "draft" || test.status === "live" || (test.config.goal === null && !revenue)) return null;
+  if (test.end_reason === "harm") return "Stopped as a precaution";
+  if (test.end_reason !== "time") return "Stopped before its end";
+  const verdict = resultOf(test).decided?.verdict;
+  if (!verdict) return "Over, and not decided yet";
+  return { new: "The new version won", original: "The original won", none: "No winner", mixed: "No winner", too_few: "Too few to tell", untrusted: "Don't trust this result" }[verdict];
+}
+
 /** What a test needs now, or null. */
 export function dueFor(test: Test, now: number): "look" | "decide" | "finish" | "clear" | null {
   const { looked_at = 0, decided, final, cleared } = resultOf(test);

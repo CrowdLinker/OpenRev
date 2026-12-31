@@ -7,7 +7,7 @@ import { ingestEvent } from "../src/server/services/ingest";
 import { recordPayment } from "../src/server/services/payments";
 import { runScheduled } from "../src/server/services/scheduler";
 import { changeSettings, getSite, invalidateSite } from "../src/server/services/sites";
-import { settleTests, testReport } from "../src/server/services/test-results";
+import { outcomeOf, settleTests, testReport } from "../src/server/services/test-results";
 import { createTest, getTest, keepTest, startTest, stopTest } from "../src/server/services/tests";
 import { sharedD1 } from "./d1";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -165,6 +165,34 @@ describe.each([
     await rest(START + 40 * DAY);
     expect(await report(START + 41 * DAY)).toEqual(seen);
     expect(await db.all("SELECT unit FROM test_visitors LIMIT 1")).toEqual([]);
+  });
+
+  it("isn't shown to everyone after it did harm", async () => {
+    await crowd(0, 3000);
+    await crowd(1, 3000);
+    await buy(0, 100);
+    await buy(1, 40);
+    await settleTests(rt, START + 7 * DAY);
+    await expect(keepTest(db, "one", id, START + 8 * DAY)).rejects.toThrow("make a new test");
+    expect(await test()).toMatchObject({ status: "ended", kept_at: null });
+  });
+
+  it("is in the list in a few words, for who may know", async () => {
+    const outcome = async (now: number, revenue = true) => outcomeOf(await test(now), revenue);
+    await crowd(0, 3000);
+    await crowd(1, 3000);
+    await buy(0, 60);
+    await buy(1, 100);
+    expect(await outcome(START + DAY)).toBeNull();
+    expect(await outcome(END)).toBe("Over, and not decided yet");
+    await settleTests(rt, END + DAY);
+    expect(await outcome(END + DAY)).toBe("The new version won");
+    expect(await outcome(END + DAY, false)).toBeNull();
+    await keepTest(db, "one", id, END + 2 * DAY);
+    expect(await outcome(END + 2 * DAY)).toBe("The new version won");
+    await start({ name: "Signup", goal: "signup", pages: ["/b"] });
+    await stopTest(db, "one", id, START + DAY);
+    expect(await outcome(START + DAY, false)).toBe("Stopped before its end");
   });
 
   it("looks for harm once a day, and leaves a better version alone", async () => {
