@@ -69,6 +69,13 @@ describe("two tests on one page", () => {
     // Only a part of them is left out.
     expect(sharedPage({ pages: ["/shop/*"] }, { not: ["/shop/a*"] })).toBe("/shop/*");
     expect(sharedPage({ pages: ["/a", "/b"] }, { pages: ["/c"] })).toBeNull();
+    // The second page belongs to a test like its own ones, whatever its exceptions say.
+    const second = { pages: ["/pricing*"], not: ["/pricing-b"], changes: { page: "/pricing-b/" } };
+    expect(sharedPage(second, { pages: ["/pricing-b"] })).toBe("/pricing-b");
+    expect(sharedPage({ pages: ["/pricing-b"] }, second)).toBe("/pricing-b");
+    expect(sharedPage({ pages: ["/a"], changes: { page: "/new" } }, { pages: ["/b"], changes: { page: "/new" } })).toBe("/new");
+    expect(sharedPage({ pages: ["/a"], changes: { page: "/new" } }, { not: ["/a", "/new"] })).toBeNull();
+    expect(sharedPage({ pages: ["/a"], changes: { page: "/new" } }, { pages: ["/b"], changes: { parts: [] } })).toBeNull();
   });
 
   it("are found quickly, whatever the patterns", () => {
@@ -94,5 +101,36 @@ describe("a preview link", () => {
     }
     // Another test, or a version there isn't: as without a link.
     for (const other of ["hero:new", "pricing:blue"]) expect(pickVersion(test, "visitor-0001", 0, readPreview(other))).toEqual(pickVersion(test, "visitor-0001", 0));
+  });
+});
+
+describe("the changes of a test", () => {
+  const clean = (input: Record<string, unknown>, before = DEFAULT_TEST) => cleanTest("test", input, before, (v) => String(v));
+  const text = (to: string) => ({ parts: [{ is: "text", at: ["#hero"], was: "Old", to }] });
+
+  it("are stored in their clean form, and refused with a sentence for the owner", () => {
+    expect(clean({ changes: text("  New   words ") }).changes).toEqual(text("New words"));
+    expect(clean({ changes: null }, { ...DEFAULT_TEST, changes: text("x") as never }).changes).toBeNull();
+    expect(() => clean({ changes: { parts: [{ is: "script" }] } })).toThrow(TestError);
+    expect(() => clean({ changes: { page: "//elsewhere.test" } })).toThrow(/a path on your website/);
+    const long = { parts: Array.from({ length: 12 }, () => ({ is: "text", at: ["#hero"], was: "Old", to: "x".repeat(1000) })) };
+    expect(() => clean({ changes: long })).toThrow(/too long/);
+    // A flag has none.
+    expect(cleanTest("flag", { changes: text("New") }, DEFAULT_TEST, () => null).changes).toBeNull();
+  });
+
+  it("can't send visitors to one of the test's own pages", () => {
+    for (const input of [{ pages: ["/pricing"] }, { pages: ["/pricing*"], not: ["/pricing-b"] }, { not: ["/pricing-b"] }]) expect(clean({ ...input, changes: { page: "/pricing-b" } }).changes).toEqual({ page: "/pricing-b" });
+    for (const input of [{}, { pages: ["/pricing*"] }, { pages: ["/a", "/pricing-b"] }]) expect(() => clean({ ...input, changes: { page: "/pricing-b/" } })).toThrow(/again and again/);
+    // Nor by a change of the pages later.
+    expect(() => clean({ pages: [] }, clean({ pages: ["/pricing"], changes: { page: "/pricing-b" } }))).toThrow(/again and again/);
+  });
+
+  it("have to be looked at again after anything changed that someone looked at", () => {
+    const looked = { ...clean({ pages: ["/pricing"], changes: text("New") }), checked: 5 };
+    expect(clean({ about: "x", weeks: 3, changes: text("New") }, looked).checked).toBe(5);
+    for (const input of [{ changes: text("Other") }, { changes: null }, { pages: ["/b"] }, { not: ["/pricing/x"] }]) expect(clean(input, looked).checked, JSON.stringify(input)).toBeNull();
+    // Whoever saves can't say so themselves.
+    expect(clean({ changes: text("New"), checked: 9 }).checked).toBeNull();
   });
 });

@@ -1,9 +1,11 @@
+import { secondPageOf } from "../../shared/test-rules";
 import type { Runtime } from "../context";
 import { queriesLeft, UNFINISHED } from "../db/query-budget";
 import type { Database, SqlValue } from "../db/types";
 import { decide, isHarm, LATE, moneyDifference, problemOf, rates, shareDifference, verdictText, type Difference, type Numbers, type Side, type Verdict } from "../lib/test-result";
 import { getSite, type Site } from "./sites";
 import { tellOwners } from "./test-emails";
+import { lookAtSecondPage, pageDue, type SecondPageState } from "./test-page";
 import { TEST_GRACE } from "./test-recording";
 import { changeTest, getTest, publishTests, TestChanged, testsToSettle, type Test } from "./tests";
 
@@ -23,7 +25,7 @@ const HARM_FROM_DAYS = 7;
 const DELETE_ROWS = 5000;
 
 /** `tests.result`. */
-export interface StoredResult {
+export interface StoredResult extends SecondPageState {
   /** The last look for harm. */
   looked_at?: number;
   /** What was seen when harm stopped it. */
@@ -94,8 +96,8 @@ const resultOf = (test: Test): StoredResult => (test.result ? (JSON.parse(test.r
 const numbersOf = (test: Test, totals: Totals): Numbers => ({ original: totals.original, new: totals.new, wrong: test.wrong });
 
 export interface TestReport {
-  /** running; waiting: over, and decided a day later; decided; stopped: by someone, so without a result; harm: it stopped itself. */
-  state: "running" | "waiting" | "decided" | "stopped" | "harm";
+  /** running; waiting: over, and decided a day later; decided; stopped: by someone, so without a result; harm, gone: it stopped itself. */
+  state: "running" | "waiting" | "decided" | "stopped" | "harm" | "gone";
   /** Only when it's decided. */
   verdict: Verdict | null;
   answer: string;
@@ -134,7 +136,7 @@ export async function testReport(db: Database, site: Site, test: Test, revenue: 
   const numbers = numbersOf(test, totals);
   const { original: a, new: b } = numbers;
   const running = test.status === "live";
-  const state: TestReport["state"] = running ? "running" : test.end_reason === "harm" ? "harm" : test.end_reason !== "time" ? "stopped" : stored.decided ? "decided" : "waiting";
+  const state: TestReport["state"] = running ? "running" : test.end_reason === "harm" ? "harm" : test.end_reason === "page_gone" ? "gone" : test.end_reason !== "time" ? "stopped" : stored.decided ? "decided" : "waiting";
   const hidden = goal === null && !revenue;
   const seen = a.visitors + b.visitors;
   const problem = problemOf(numbers);
@@ -146,7 +148,7 @@ export async function testReport(db: Database, site: Site, test: Test, revenue: 
     advice: "",
     goal,
     early: !!final_at && now < final_at && state !== "harm" && state !== "waiting",
-    decides_at: test.end_reason === "harm" || test.end_reason === "stopped" ? null : test.ends_at! + TEST_GRACE,
+    decides_at: test.end_reason !== null && test.end_reason !== "time" ? null : test.ends_at! + TEST_GRACE,
     final_at,
     counts: site.settings.cookieless ? "visits" : "visitors",
     versions: [{ name: "original", visitors: a.visitors }, { name: "new", visitors: b.visitors }],
@@ -172,6 +174,7 @@ export async function testReport(db: Database, site: Site, test: Test, revenue: 
   if (known) report.currency = totals.currency;
   else if (revenue) report.converting = true;
   // No difference: next to "it has no result", it would look like one.
+  if (state === "gone") return say("Stopped: the second page is gone", `The new version is the page ${secondPageOf(test.config)}, but ${stored.gone ?? "it can't be opened"}. So the test stopped by itself, and everyone gets the original again. It has no result. To go on, bring the page back and make a new test.`);
   if (state === "stopped") return say("Stopped before its end", "So it has no result: with fewer visitors than planned, a difference is often chance. To find out, make a new test and let it run.");
   report.difference = shareDifference(a, b);
   if (known) report.money_difference = moneyDifference(a, b);
@@ -189,6 +192,7 @@ export async function testReport(db: Database, site: Site, test: Test, revenue: 
 export function outcomeOf(test: Test, revenue: boolean): string | null {
   if (test.kind !== "test" || test.status === "draft" || test.status === "live" || (test.config.goal === null && !revenue)) return null;
   if (test.end_reason === "harm") return "Stopped as a precaution";
+  if (test.end_reason === "page_gone") return "Stopped: the second page is gone";
   if (test.end_reason !== "time") return "Stopped before its end";
   const verdict = resultOf(test).decided?.verdict;
   if (!verdict) return "Over, and not decided yet";
@@ -245,7 +249,7 @@ async function settle(rt: Runtime, site: Site, test: Test, what: NonNullable<Ret
 }
 
 /** What reading, writing and an email take. */
-const QUERIES = 12;
+const QUERIES = 20;
 
 /** Every hour: looks at, decides and tidies up the tests that are due. */
 export async function settleTests(rt: Runtime, now = Date.now()): Promise<typeof UNFINISHED | void> {
@@ -253,11 +257,16 @@ export async function settleTests(rt: Runtime, now = Date.now()): Promise<typeof
   let failed: unknown;
   for (const { site_id, test } of await testsToSettle(rt.db, now)) {
     const what = dueFor(test, now);
-    if (!what) continue;
+    const page = pageDue(test, now);
+    if (!what && !page) continue;
     if (queriesLeft(rt) < QUERIES || Date.now() - began > 20_000) return UNFINISHED;
     try {
       const site = await getSite(rt.db, site_id);
-      if (site && !(await settle(rt, site, test, what, now))) return UNFINISHED;
+      if (site && what && !(await settle(rt, site, test, what, now))) return UNFINISHED;
+      if (site && page) {
+        const after = what ? await getTest(rt.db, site_id, test.id, now) : test;
+        if (after && pageDue(after, now)) await lookAtSecondPage(rt, site, after, false, now);
+      }
     } catch (err) {
       // One that fails doesn't hold up the others.
       if (!(err instanceof TestChanged)) failed ??= err;

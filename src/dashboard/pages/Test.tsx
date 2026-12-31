@@ -166,7 +166,7 @@ function Result({ report, test, tz }: { report: TestReport; test: TestItem; tz: 
       <Card className="p-5">
         <div className="text-2xl font-semibold">{report.answer}</div>
         <p className="mt-1 max-w-3xl text-sm text-zinc-600 [overflow-wrap:anywhere] dark:text-zinc-400">{report.advice}</p>
-        {state === "harm" && <p className="mt-2 text-xs text-zinc-500">It stopped on {day(test.ended_at!, tz)}. The planned end was {day(test.ends_at!, tz)}.</p>}
+        {(state === "harm" || state === "gone") && <p className="mt-2 text-xs text-zinc-500">It stopped on {day(test.ended_at!, tz)}. The planned end was {day(test.ends_at!, tz)}.</p>}
         {going && (
           <div className="mt-4 max-w-md">
             <div className="h-2 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">

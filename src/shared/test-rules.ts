@@ -1,4 +1,5 @@
-import { cleanPages, FormError, matchesPage } from "./forms";
+import { cleanPages, FormError, matchesPage, onPage } from "./forms";
+import { ChangeError, cleanChanges, type Changes } from "./test-changes";
 import { isTestKey, type Version, WHOLE } from "./tests";
 
 /** What a test or flag is made of, and the checks on it. For the server and the dashboard: a website's visitors never load this. */
@@ -29,6 +30,8 @@ export const TEST_LIMITS = {
   live: 20,
   name: 100,
   about: 1000,
+  /** Of the changes in the browser, as JSON: every page of the website loads them. */
+  changes: 10_000,
 };
 
 /** What someone can do about it: shown as it is. */
@@ -47,9 +50,13 @@ export interface TestConfig {
   improvement: number;
   /** Who has a flag on, in parts of WHOLE. */
   share: number;
+  /** What the browser changes on the page for the new version, or null when the website's own code shows it. Only for tests. */
+  changes: Changes | null;
+  /** When someone last looked at these changes on the real page. A test with changes can't start before. */
+  checked: number | null;
 }
 
-export const DEFAULT_TEST: TestConfig = { about: "", pages: [], not: [], goal: null, weeks: TEST_WEEKS.min, improvement: 20, share: 0 };
+export const DEFAULT_TEST: TestConfig = { about: "", pages: [], not: [], goal: null, weeks: TEST_WEEKS.min, improvement: 20, share: 0, changes: null, checked: null };
 
 const words = (v: unknown, max: number, what: string): string => {
   if (typeof v !== "string") throw new TestError(`${what} must be text`);
@@ -92,6 +99,35 @@ export const cleanTestKey = (v: unknown): string => {
   return v;
 };
 
+/** The new version as a page of its own, or null. */
+export const secondPageOf = (test: { changes?: unknown }): string | null => (test.changes as { page?: string } | null | undefined)?.page ?? null;
+
+const withoutSlash = (path: string) => path.replace(/(.)\/+$/, "$1");
+/** Whether two paths are the same page: OpenRev keeps them without the slash at their end. */
+export const samePath = (a: string, b: string): boolean => {
+  const plain = (path: string) => {
+    try {
+      return withoutSlash(decodeURI(path));
+    } catch {
+      return withoutSlash(path);
+    }
+  };
+  return plain(a) === plain(b);
+};
+
+/** The changes as they're stored. */
+export function cleanTestChanges(v: unknown): Changes | null {
+  if (v === null) return null;
+  let changes: Changes;
+  try {
+    changes = cleanChanges(v);
+  } catch (err) {
+    throw err instanceof ChangeError ? new TestError(err.message) : err;
+  }
+  if (JSON.stringify(changes).length > TEST_LIMITS.changes) throw new TestError("These changes are too long: every page of your website would have to load them. Change fewer parts, or use a second page");
+  return changes;
+}
+
 /** `goalOf` makes a goal's name as it's stored, or null when it isn't one. What isn't given stays as it was. */
 export function cleanTest(kind: TestKind, input: Record<string, unknown>, before: TestConfig, goalOf: (v: unknown) => string | null): TestConfig {
   const next = { ...before };
@@ -108,6 +144,11 @@ export function cleanTest(kind: TestKind, input: Record<string, unknown>, before
   }
   if (input.weeks !== undefined) next.weeks = whole(input.weeks, TEST_WEEKS.min, TEST_WEEKS.max, "The number of weeks");
   if (input.improvement !== undefined) next.improvement = whole(input.improvement, 1, 100, "The improvement");
+  if (input.changes !== undefined) next.changes = cleanTestChanges(input.changes);
+  const second = secondPageOf(next);
+  if (second && onPage({ include: next.pages, exclude: next.not }, withoutSlash(second))) throw new TestError(`The second page, ${second}, is one of the test's own pages. Visitors would be sent there again and again. Add it to the pages without the test`);
+  // Someone looked at other changes, or at another page.
+  if (JSON.stringify([next.changes, next.pages, next.not]) !== JSON.stringify([before.changes, before.pages, before.not])) next.checked = null;
   return next;
 }
 
@@ -134,13 +175,21 @@ export function patternsMeet(a: string, b: string): boolean {
   return meet[0];
 }
 
-type Pages = { pages?: string[]; not?: string[] };
+type Pages = { pages?: string[]; not?: string[]; changes?: unknown };
 
 /** The page that two tests would both run on, as a pattern, or null. Sometimes it's careful: two lists of exceptions that only together leave nothing. */
 export function sharedPage(a: Pages, b: Pages): string | null {
-  const on = (t: Pages) => (t.pages?.length ? t.pages : ["*"]);
-  // Everything a pattern matches is left out when an exception matches the pattern itself: its star can only be in one of the exception's.
-  const out = (page: string) => [...(a.not ?? []), ...(b.not ?? [])].some((p) => matchesPage(p, page));
-  for (const x of on(a)) for (const y of on(b)) if (!out(x) && !out(y) && patternsMeet(x, y)) return !y.includes("*") || (x.includes("*") && y.length > x.length) ? y : x;
+  // The second page belongs to the test too, whatever its own exceptions say: they're there to keep it out of the first ones.
+  const on = (t: Pages): { page: string; not: string[] }[] => {
+    const second = secondPageOf(t);
+    return [...(t.pages?.length ? t.pages : ["*"]).map((page) => ({ page, not: t.not ?? [] })), ...(second ? [{ page: withoutSlash(second), not: [] }] : [])];
+  };
+  for (const x of on(a)) {
+    for (const y of on(b)) {
+      // Everything a pattern matches is left out when an exception matches the pattern itself: its star can only be in one of the exception's.
+      const out = [...x.not, ...y.not].some((p) => matchesPage(p, x.page) || matchesPage(p, y.page));
+      if (!out && patternsMeet(x.page, y.page)) return !y.page.includes("*") || (x.page.includes("*") && y.page.length > x.page.length) ? y.page : x.page;
+    }
+  }
   return null;
 }

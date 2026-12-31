@@ -5,6 +5,7 @@ import type { LiveTests } from "../../shared/tests";
 import { getSite, getSiteCached } from "../services/sites";
 import { createTest, deleteTest, getTest, keepTest, listTests, liveTests, startTest, stopTest, TestChanged, updateTest, type Test } from "../services/tests";
 import { tellOwners } from "../services/test-emails";
+import { secondPageProblem } from "../services/test-page";
 import { outcomeOf, testReport } from "../services/test-results";
 import { fail, readJson, requireUser, siteForUser } from "./helpers";
 
@@ -93,7 +94,7 @@ export function testRoutes() {
     const { site, canSeeRevenue } = await siteForUser(c, siteId(c), "admin");
     const rt = c.get("rt");
     const user = requireUser(c);
-    return { db: rt.db, id: site.id, test: c.req.param("testId") ?? "", access: { revenue: canSeeRevenue, userId: user.id, retentionDays: rt.config.retentionDays }, mail: { rt, site, name: user.name || user.email } };
+    return { db: rt.db, id: site.id, test: c.req.param("testId") ?? "", access: { revenue: canSeeRevenue, userId: user.id, retentionDays: rt.config.retentionDays }, mail: { rt, site, name: user.name || user.email }, lookAt: (path: string) => secondPageProblem(rt, site, path) };
   };
 
   app.post("/", async (c) => {
@@ -107,8 +108,8 @@ export function testRoutes() {
   });
 
   app.post("/:testId/start", async (c) => {
-    const { db, id, test, access, mail } = await editor(c);
-    const started = await checked(startTest(db, id, test, access));
+    const { db, id, test, access, mail, lookAt } = await editor(c);
+    const started = await checked(startTest(db, id, test, { ...access, lookAt }));
     if (started.kind === "test") {
       const { rt, site, name } = mail;
       const until = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: site.timezone }).format(started.ends_at!);
@@ -123,8 +124,8 @@ export function testRoutes() {
   });
 
   app.post("/:testId/keep", async (c) => {
-    const { db, id, test } = await editor(c);
-    return c.json({ test: shown(await checked(keepTest(db, id, test))) });
+    const { db, id, test, lookAt } = await editor(c);
+    return c.json({ test: shown(await checked(keepTest(db, id, test, Date.now(), { lookAt }))) });
   });
 
   app.delete("/:testId", async (c) => {

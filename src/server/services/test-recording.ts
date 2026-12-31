@@ -1,4 +1,5 @@
 import { onPage } from "../../shared/forms";
+import { samePath, secondPageOf } from "../../shared/test-rules";
 import { isTestKey, isUnit, placeOf, versionAt } from "../../shared/tests";
 import type { Runtime } from "../context";
 import type { Statement } from "../db/types";
@@ -24,12 +25,9 @@ const marks = (list: unknown[]) => list.map(() => "?").join(", ");
 
 const running = (site: Site, now: number, grace = 0): StoredTest[] => (site.settings.tests?.live ?? []).filter((t) => t.kind === "test" && !!t.until && now < t.until + grace);
 
-/** The new version can be a page of its own: whoever gets it is sent there. */
-const secondPage = (t: StoredTest) => (t.changes as { page?: string } | undefined)?.page;
-
 /** The tests that count and may be on a page. Costs no query. */
 export const testsOn = (site: Site, paths: string[], now = Date.now()): StoredTest[] =>
-  paths.length ? running(site, now).filter((t) => onPage({ include: t.pages ?? [], exclude: t.not ?? [] }, ...paths) || paths.includes(secondPage(t) ?? "")) : [];
+  paths.length ? running(site, now).filter((t) => onPage({ include: t.pages ?? [], exclude: t.not ?? [] }, ...paths) || paths.some((path) => samePath(secondPageOf(t) ?? "", path))) : [];
 
 interface Seen {
   /** `{ key: version }`, or a version of null when it isn't said. */

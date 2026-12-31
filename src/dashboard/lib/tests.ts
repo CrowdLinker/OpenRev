@@ -25,7 +25,7 @@ export interface Difference {
 
 /** services/test-results.ts */
 export interface TestReport {
-  state: "running" | "waiting" | "decided" | "stopped" | "harm";
+  state: "running" | "waiting" | "decided" | "stopped" | "harm" | "gone";
   verdict: "new" | "original" | "none" | "mixed" | "too_few" | "untrusted" | null;
   answer: string;
   advice: string;
