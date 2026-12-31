@@ -38,7 +38,7 @@ A test can send the visitors of the new version to a second page, such as from `
 - **While it runs,** OpenRev opens it once an hour. When three visitors get an error there within an hour, it opens the page right away. If the page is gone, the test stops, everyone gets the original again, and the owners get an email. That test has no result.
 - **No other test can use that page,** neither as its own nor as its second page.
 
-OpenRev opens it the way [Site Health](site-health.md) opens pages. If a firewall turns OpenRev away, only the errors of visitors count. When your whole website is down, the test goes on.
+OpenRev opens it the way [Site Health](site-health.md) opens pages. If a firewall turns OpenRev away, only the errors of visitors count, and the test's page says so. When your whole website is down, the test goes on.
 
 The same look comes before the new version is shown to everyone, and goes on for the first weeks after that.
 

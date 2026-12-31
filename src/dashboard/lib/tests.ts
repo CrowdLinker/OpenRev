@@ -43,6 +43,7 @@ export interface TestReport {
   problem: "split" | "wrong" | null;
   late: number;
   late_many: boolean;
+  unwatched?: string;
   hidden?: true;
 }
 

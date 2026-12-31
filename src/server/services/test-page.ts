@@ -58,10 +58,11 @@ export async function lookAtPage(rt: Pick<Runtime, "openPage" | "platform">, sit
   return "unsure";
 }
 
-/** Why a test can't start with this second page, or null. */
-export async function secondPageProblem(rt: Runtime, site: Site, path: string): Promise<string | null> {
+/** Before anyone is sent there. `unseen`: OpenRev can't tell, so it can't watch the page either. */
+export async function lookBefore(rt: Runtime, site: Site, path: string): Promise<{ problem?: string; unseen?: boolean }> {
   const look = await lookAtPage(rt, site, path);
-  return typeof look === "object" ? `Visitors with the new version would be sent to ${path}, but ${look.gone}. Fix that first` : null;
+  if (typeof look === "object") return { problem: `Visitors with the new version would be sent to ${path}, but ${look.gone}. Fix that first` };
+  return { unseen: look === "unsure" };
 }
 
 /** `tests.result`, the part about the second page. */
@@ -69,6 +70,8 @@ export interface SecondPageState {
   /** When OpenRev last opened it, and since when it was gone, if it was. */
   page_at?: number;
   page_gone?: number;
+  /** The last look didn't say anything, such as behind a firewall. The owner should know that nobody watches. */
+  page_unseen?: boolean;
   /** What was wrong when that stopped the test. */
   gone?: string;
 }
@@ -87,9 +90,10 @@ export async function lookAtSecondPage(rt: Runtime, site: Site, test: Test, visi
   const mine = await save(rt, site, test, { page_at: now }, now);
   const deadline = Date.now() + RUN_MS;
   const look = await lookAtPage(rt, site, path, { ...opts, deadline });
-  const { page_gone } = stateOf(mine);
-  if (look === "there" || (look === "unsure" && !visitors)) {
-    if (look === "there" && page_gone) await save(rt, site, mine, { page_gone: undefined }, now);
+  const { page_gone, page_unseen } = stateOf(mine);
+  const unseen = look === "unsure";
+  if (look === "there" || (unseen && !visitors)) {
+    if ((look === "there" && page_gone) || unseen !== !!page_unseen) await save(rt, site, mine, { page_unseen: unseen, ...(unseen ? {} : { page_gone: undefined }) }, now);
     return;
   }
   const first = mine.config.pages.find((page) => !page.includes("*")) ?? "/";

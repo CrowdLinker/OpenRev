@@ -5,7 +5,7 @@ import type { LiveTests } from "../../shared/tests";
 import { getSite, getSiteCached } from "../services/sites";
 import { createTest, deleteTest, getTest, keepTest, listTests, liveTests, startTest, stopTest, TestChanged, updateTest, type Test } from "../services/tests";
 import { tellOwners } from "../services/test-emails";
-import { secondPageProblem } from "../services/test-page";
+import { lookBefore } from "../services/test-page";
 import { outcomeOf, testReport } from "../services/test-results";
 import { fail, readJson, requireUser, siteForUser } from "./helpers";
 
@@ -94,7 +94,7 @@ export function testRoutes() {
     const { site, canSeeRevenue } = await siteForUser(c, siteId(c), "admin");
     const rt = c.get("rt");
     const user = requireUser(c);
-    return { db: rt.db, id: site.id, test: c.req.param("testId") ?? "", access: { revenue: canSeeRevenue, userId: user.id, retentionDays: rt.config.retentionDays }, mail: { rt, site, name: user.name || user.email }, lookAt: (path: string) => secondPageProblem(rt, site, path) };
+    return { db: rt.db, id: site.id, test: c.req.param("testId") ?? "", access: { revenue: canSeeRevenue, userId: user.id, retentionDays: rt.config.retentionDays }, mail: { rt, site, name: user.name || user.email }, lookAt: (path: string) => lookBefore(rt, site, path) };
   };
 
   app.post("/", async (c) => {

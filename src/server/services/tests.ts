@@ -213,15 +213,17 @@ function notReady(test: Test, others: Test[], retentionDays: number | undefined)
 }
 
 interface LookAt {
-  /** Opens the test's second page: says why nobody should be sent there, or null. */
-  lookAt?: (path: string) => Promise<string | null>;
+  /** Opens the test's second page: why nobody should be sent there, or whether OpenRev can't tell. */
+  lookAt?: (path: string) => Promise<{ problem?: string; unseen?: boolean }>;
 }
-async function lookFirst(test: Test, { lookAt }: LookAt): Promise<void> {
+/** What to write down about it. */
+async function lookFirst(test: Test, { lookAt }: LookAt): Promise<{ result?: string }> {
   const second = secondPageOf(test.config);
-  if (!second) return;
+  if (!second) return {};
   if (!lookAt) throw new Error("Nobody can be sent to a second page without a look at it");
-  const wrong = await lookAt(second);
-  if (wrong) throw new TestError(wrong);
+  const { problem, unseen = false } = await lookAt(second);
+  if (problem) throw new TestError(problem);
+  return { result: JSON.stringify({ ...(test.result ? (JSON.parse(test.result) as object) : {}), page_unseen: unseen }) };
 }
 
 /** Starts a draft, or turns a flag on. */
@@ -233,8 +235,8 @@ export async function startTest(db: Database, siteId: string, id: string, opts: 
   const others = async () => (await listTests(db, siteId, now)).filter((t) => t.id !== before.id);
   const problem = notReady(before, await others(), opts.retentionDays);
   if (problem) throw new TestError(problem);
-  await lookFirst(before, opts);
-  const started = await changeTest(db, siteId, before, { status: "live", started_at: now, ends_at: before.kind === "test" ? now + before.config.weeks * WEEK : null, ended_at: null, end_reason: null }, now);
+  const looked = await lookFirst(before, opts);
+  const started = await changeTest(db, siteId, before, { ...looked, status: "live", started_at: now, ends_at: before.kind === "test" ? now + before.config.weeks * WEEK : null, ended_at: null, end_reason: null }, now);
   // Another one may have started at this very moment. No visitor has seen this one yet.
   const late = notReady(before, await others(), opts.retentionDays);
   if (late) {
@@ -265,9 +267,9 @@ export async function keepTest(db: Database, siteId: string, id: string, now = D
   if (before.end_reason !== "time") throw new TestError("This test was stopped before its end, so nobody knows which version is better. To find out, make a new test");
   if (leaves(before, now)) throw new TestError("It's decided a day after its end. Until then, what visitors do still counts");
   if ((await listTests(db, siteId, now)).filter(isOn).length >= TEST_LIMITS.live) throw new TestError(`At most ${TEST_LIMITS.live} tests and flags can be on at the same time. Stop one first`);
-  await lookFirst(before, opts);
+  const looked = await lookFirst(before, opts);
   // It may be over only by the clock so far.
-  const after = await changeTest(db, siteId, before, { status: "kept", kept_at: now, ended_at: before.ended_at, end_reason: before.end_reason }, now);
+  const after = await changeTest(db, siteId, before, { ...looked, status: "kept", kept_at: now, ended_at: before.ended_at, end_reason: before.end_reason }, now);
   await publishTests(db, siteId, now);
   return after;
 }

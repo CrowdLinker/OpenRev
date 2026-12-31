@@ -47,7 +47,7 @@ describe.each([
   };
   const begin = async (now = START) => {
     await draft({}, now);
-    await startTest(db, "one", id, { revenue: true, lookAt: async () => null }, now);
+    await startTest(db, "one", id, { revenue: true, lookAt: async () => ({}) }, now);
   };
   const visit = async (who: string, status: number | undefined, at: number, path = "/pricing-b") => {
     vi.setSystemTime(at);
@@ -143,6 +143,16 @@ describe.each([
     await draft();
     website["/pricing-b"] = 403;
     expect((await call(`/${id}/start`)).json.test.status).toBe("live");
+    // The owner is told that nobody watches the page, as long as that's so.
+    const unwatched = async () => (await call(`/${id}`, "GET")).json.report.unwatched;
+    expect(await unwatched()).toBe("/pricing-b");
+    website["/pricing-b"] = 200;
+    await settleTests(rt, START + HOUR);
+    expect(await unwatched()).toBeUndefined();
+    website["/pricing-b"] = 429;
+    await settleTests(rt, START + 2 * HOUR);
+    expect(await unwatched()).toBe("/pricing-b");
+    expect((await test()).status).toBe("live");
   });
 
   it("only opens the website's own pages, and never what looks like it does something", async () => {
@@ -242,6 +252,6 @@ describe.each([
     await expect(startTest(db, "one", other.id, access, START)).rejects.toThrow("already runs on /pricing-b");
     const back = await createTest(db, "one", { name: "Back", pages: ["/x"], changes: { page: "/pricing" } }, access, START);
     await markChecked(db, "one", back.id, back.config.changes, START);
-    await expect(startTest(db, "one", back.id, { ...access, lookAt: async () => null }, START)).rejects.toThrow("already runs on /pricing");
+    await expect(startTest(db, "one", back.id, { ...access, lookAt: async () => ({}) }, START)).rejects.toThrow("already runs on /pricing");
   });
 });

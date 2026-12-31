@@ -124,6 +124,8 @@ export interface TestReport {
   /** Visits where the versions came too late to show one, and whether that's many. */
   late: number;
   late_many: boolean;
+  /** The second page, when OpenRev can't open it: then nobody notices that it's gone, but for visitors. */
+  unwatched?: string;
   /** Without the right to see revenue, a test on purchases only shows its visitors. */
   hidden?: true;
 }
@@ -155,6 +157,7 @@ export async function testReport(db: Database, site: Site, test: Test, revenue: 
     problem,
     late: test.late,
     late_many: test.late / (test.late + seen || 1) > LATE,
+    ...((running || test.status === "kept") && stored.page_unseen ? { unwatched: secondPageOf(test.config)! } : {}),
   };
   const say = (answer: string, advice: string) => ({ ...report, answer, advice });
   if (hidden) return { ...say(state === "running" ? "Still running" : "Its result is about sales", "Only members who can see revenue get the result of a test on purchases."), hidden: true };
