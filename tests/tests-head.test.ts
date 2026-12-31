@@ -72,6 +72,8 @@ interface Options {
   line?: boolean;
   /** The longest wait. Longer than in life, except where that's what is tested: a busy computer isn't a slow server. */
   limit?: number;
+  /** The rest of the page only comes with `more()`. */
+  held?: boolean;
 }
 
 /** A visitor with a browser context, and a server of their own. */
@@ -88,8 +90,11 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
     redirects: {} as Record<string, [status: number, to: string]>,
     asked: [] as string[],
     errors: [] as string[],
+    /** What a failed test should tell: requests that failed, and how the file ended on the last page. */
+    notes: [] as string[],
   };
   let html: Options = {};
+  let more = () => {};
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c) => chunks.push(c));
@@ -112,12 +117,14 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
       const to = v.redirects[url.pathname];
       if (to) return void res.writeHead(to[0], { Location: to[1] }).end();
       if (url.pathname === "/slow") return void setTimeout(() => res.writeHead(200, { "Content-Type": "text/html" }).end("<h1>Slow</h1>"), 600);
-      const { script = "/js/script.js", attributes = "", pages = ["/"], line = true, limit = 8000, headers = {} } = html;
+      const { script = "/js/script.js", attributes = "", pages = ["/"], line = true, limit = 8000, headers = {}, held } = html;
       const body = v.bodies[url.pathname] ?? html.body ?? PAGE;
       const [first, ...rest] = Array.isArray(body) ? body : [body];
       const tag = script ? `<script defer src="${script}" data-website-id="site" data-allow-localhost="true" ${attributes}></script>` : "";
       res.writeHead(200, { "Content-Type": "text/html", ...headers });
       res.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Shop</title>${tag}${line ? testsLine("", "site", pages).replace("<script>", '<script nonce="abc">').replace(`}, ${WAIT_MS});`, `}, ${limit});`) : ""}</head><body>${first}`);
+      more = () => void res.end(rest.join("") + "</body></html>");
+      if (held) return;
       rest.forEach((part, i) => setTimeout(() => res.write(part), 150 * (i + 1)));
       setTimeout(() => res.end("</body></html>"), 150 * rest.length);
     });
@@ -144,6 +151,7 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
       v.context.setDefaultTimeout(6000);
       v.page = await v.context.newPage();
       v.page.on("pageerror", (e) => v.errors.push(e.message));
+      v.page.on("requestfailed", (r) => v.notes.push(`${new URL(r.url()).pathname} from ${new URL(r.frame().url()).pathname}: ${r.failure()?.errorText}`));
     }
     await v.page.goto(base + (options.path ?? "/"), { waitUntil: "commit" });
   };
@@ -160,19 +168,27 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
   };
   const event = () => until(() => v.events.filter((e) => e.type === "pageview").length, (got) => expect(got).toBeGreaterThan(0));
   /** What was to be read, one after the other. */
-  const texts = async () => ((await v.page.evaluate("frames_")) as Frame[]).filter(([, text]) => text !== null).map(([, text]) => text);
+  const texts = async () => ((await v.page.evaluate("frames_")) as Frame[]).filter(([, text]) => text).map(([, text]) => text);
+  /** The time has run out. Then the rest of the page comes. */
+  const late = async () => {
+    await until(() => v.page.evaluate("openrevTests.late"), (got) => expect(got).toBe(1));
+    more();
+    await ready();
+  };
   const seen = () => v.page.evaluate("openrevTests.seen || null") as Promise<[string, string][] | null>;
   const end = async () => {
+    v.notes.push(await v.page?.evaluate("JSON.stringify([location.pathname, document.readyState, window.openrevTests || null])").catch(String) as string);
     await v.context?.close();
     server.closeAllConnections();
     server.close();
   };
-  return Object.assign(v, { base, open, set, wait, ready, event, texts, seen, end });
+  return Object.assign(v, { base, open, set, wait, ready, event, texts, late, seen, end });
 }
 
 const test = it.extend<{ v: Awaited<ReturnType<typeof newVisitor>> }>({
-  v: async ({}, use) => {
+  v: async ({ onTestFailed }, use) => {
     const v = await newVisitor(browser, files);
+    onTestFailed(() => console.log(v.notes.join("\n")));
     await use(v);
     await v.end();
   },
@@ -532,26 +548,24 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
   });
   test.concurrent("a text that arrives in halves when the time runs out: the original, not counted", async ({ v }) => {
     v.answer = 0;
-    await v.open({ body: ["<h1>Old head", "", "", "", "line</h1>", "<p>More</p>"], limit: 300 });
-    await v.page.waitForLoadState("load");
-    await v.wait(300);
+    await v.open({ body: ["<h1>Old head", "line</h1><p>More</p>"], limit: 300, held: true });
+    await v.late();
     expect((await v.texts()).at(-1)).toBe(OLD);
     expect([await v.texts(), await v.seen()]).toEqual([expect.not.arrayContaining([NEW]), []]);
   });
 
-  test.concurrent("one text is there and another only half when the time runs out: nothing was changed or counted", async ({ v }) => {
-    v.answer = 0;
-    const second = text({ at: ["body>p:nth-of-type(1)"], was: "More text", to: "x" });
-    const body = [`<h1>${OLD}</h1><p>More`, "", "", "", " text</p>", "<p>End</p>"];
-    await v.open({ path: "/about", line: false, script: null });
-    for (const tests of [[live({ parts: [text(), second] })], [live({ parts: [text()] }), live({ parts: [second] }, { key: "second" })]]) {
+  const second = text({ at: ["body>p:nth-of-type(1)"], was: "More text", to: "x" });
+  for (const [name, tests] of [
+    ["one test", [live({ parts: [text(), second] })]],
+    ["two tests", [live({ parts: [text()] }), live({ parts: [second] }, { key: "second" })]],
+  ] as [string, LiveTest[]][])
+    test.concurrent(`${name}: a text is there and another only half when the time runs out: nothing was changed or counted`, async ({ v }) => {
+      v.answer = 0;
       v.tests = tests;
-      await v.open({ body, limit: 300 });
-      await v.page.waitForLoadState("load");
-      await v.wait(300);
+      await v.open({ body: [`<h1>${OLD}</h1><p>More`, " text</p><p>End</p>"], limit: 300, held: true });
+      await v.late();
       expect([await v.texts(), await v.page.locator("p").first().textContent(), await v.seen()]).toEqual([[OLD], "More text", []]);
-    }
-  });
+    });
   test.concurrent("a part to show is there while another text is still arriving", async ({ v }) => {
     v.answer = 0;
     v.tests = [live({ parts: [{ is: "show", at: ["body>aside:nth-of-type(1)"], was: "Banner" }, text()] })];
