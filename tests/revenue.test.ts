@@ -114,6 +114,7 @@ function statsEndpoints(funnelId: string): [string, { method?: string; body?: un
     ["/funnels/preview?period=today", { body: { steps: [{ type: "page", value: "/pricing" }, { type: "payment" }, { type: "goal", value: "signup" }] } }],
     ["/notes?period=today"],
     ["/meta"],
+    ["/goal-names"],
     ["/overview?period=all"],
   ];
 }

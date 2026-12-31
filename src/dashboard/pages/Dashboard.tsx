@@ -434,10 +434,11 @@ export function DashboardPage() {
   const [revenueBars, setRevenueBars] = useLocalStorage("openrev_revenue_bars", true);
   const [noteOpen, setNoteOpen] = useState(false);
   const search = toSearch(q);
-  const overview = useApi<Overview>(`${statsBase}/overview?${search}`);
-  const series = useApi<Timeseries>(`${statsBase}/timeseries?${search}`);
-  const notes = useApi<{ notes: Note[] }>(`${statsBase}/notes?${search}`);
-  const realtime = useApi<{ visitors: number }>(`${statsBase}/live`, { poll: 15000 });
+  // What's at the top of the page goes first. The lists below would, as React runs their effects before this one's.
+  const overview = useApi<Overview>(`${statsBase}/overview?${search}`, { first: true });
+  const series = useApi<Timeseries>(`${statsBase}/timeseries?${search}`, { first: true });
+  const notes = useApi<{ notes: Note[] }>(`${statsBase}/notes?${search}`, { first: true });
+  const realtime = useApi<{ visitors: number }>(`${statsBase}/live`, { poll: 15000, first: true });
   const currency = overview.data?.currency ?? meta?.site.currency ?? "USD";
   const page = q.filters.find((f) => f.dim === "page" && f.op === "is");
   const effectiveMetric = !showRevenue && (metric === "conversion_rate" || metric === "revenue_per_visitor") ? "visitors" : metric === "conversions" && !overview.data?.current.kpi ? "visitors" : metric;

@@ -114,7 +114,7 @@ export function RevenueOnly({ page: Page }: { page: ComponentType }) {
 
 export function SiteLayout({ siteId }: { siteId: string }) {
   const site = useApi<{ site: Site; role: Role; canSeeRevenue: boolean }>(`/api/sites/${siteId}`);
-  const meta = useApi<SiteMeta>(`/api/sites/${siteId}/stats/meta`);
+  const meta = useApi<SiteMeta>(`/api/sites/${siteId}/stats/meta?goals=0`);
   const [location] = useLocation();
   if (site.loading && !site.data) return <Loading />;
   if (site.error) return <ErrorBox error={site.error} />;

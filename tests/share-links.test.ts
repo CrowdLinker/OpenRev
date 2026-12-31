@@ -50,6 +50,7 @@ const ENDPOINTS: [string, string[], { body?: unknown }?][] = [
   ["stats/breakdown/goal?period=today", ["dashboard"]],
   ["stats/goals/signup/properties?period=today", ["dashboard"]],
   ["stats/live", ["dashboard"]],
+  ["stats/goal-names", ["dashboard"]],
   ["stats/timing?period=today", ["dashboard"]],
   ["stats/search-keywords?period=today", ["dashboard"]],
   ["stats/notes?period=today", ["dashboard"]],
