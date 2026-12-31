@@ -234,6 +234,7 @@ export async function keepTest(db: Database, siteId: string, id: string, now = D
   if (!before) return null;
   if (before.kind !== "test" || before.status !== "ended") throw new TestError("Only a test that's over can be kept");
   if (before.end_reason === "harm") throw new TestError("This test stopped because the new version did much worse. To go on, make a new test");
+  if (before.end_reason !== "time") throw new TestError("This test was stopped before its end, so nobody knows which version is better. To find out, make a new test");
   if (leaves(before, now)) throw new TestError("It's decided a day after its end. Until then, what visitors do still counts");
   if ((await listTests(db, siteId, now)).filter(isOn).length >= TEST_LIMITS.live) throw new TestError(`At most ${TEST_LIMITS.live} tests and flags can be on at the same time. Stop one first`);
   // It may be over only by the clock so far.

@@ -169,10 +169,12 @@ export async function testReport(db: Database, site: Site, test: Test, revenue: 
     ...{ name: i ? ("new" as const) : ("original" as const), visitors: s.visitors, conversions: s.conversions, rate: rate(s) },
     ...(known ? { money: s.money, money_per_visitor: s.visitors ? s.money / s.visitors : 0 } : {}),
   }));
-  report.difference = shareDifference(a, b);
-  if (known) Object.assign(report, { money_difference: moneyDifference(a, b), currency: totals.currency });
+  if (known) report.currency = totals.currency;
   else if (revenue) report.converting = true;
+  // No difference: next to "it has no result", it would look like one.
   if (state === "stopped") return say("Stopped before its end", "So it has no result: with fewer visitors than planned, a difference is often chance. To find out, make a new test and let it run.");
+  report.difference = shareDifference(a, b);
+  if (known) report.money_difference = moneyDifference(a, b);
   if (state === "harm") {
     const did = goal === null ? "bought" : `reached “${goal}”`;
     return say("Stopped as a precaution", `With the new version, far fewer visitors ${did}: ${rates(numbers)}. So the test stopped by itself, and everyone gets the original again. That's a precaution, not a result. If you want to go on, make a new test.`);

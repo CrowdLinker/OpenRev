@@ -1,4 +1,4 @@
-import { BarChart3, Bot, ClipboardList, DollarSign, EyeOff, FlaskConical, Gauge, HeartPulse, Megaphone, Filter as FunnelIcon, Flame, Radio, Repeat, Settings, Users, Video } from "lucide-react";
+import { BarChart3, Bot, ClipboardList, DollarSign, EyeOff, Gauge, HeartPulse, Megaphone, Filter as FunnelIcon, Flame, Radio, Repeat, Settings, Users, Video } from "lucide-react";
 import type { ComponentType } from "react";
 import { Link, Route, Switch, useLocation } from "wouter";
 import { Boundary } from "../components/Boundary";
@@ -67,7 +67,7 @@ export function SiteNav({
           { href: "/mrr", label: "MRR", icon: Repeat, section: "mrr" as const },
         ]),
     { href: "/funnels", label: "Funnels", icon: FunnelIcon, section: "funnels" as const },
-    ...(isPublic ? [] : [{ href: "/forms", label: "Forms", icon: ClipboardList }, { href: "/tests", label: "Tests", icon: FlaskConical }]),
+    ...(isPublic ? [] : [{ href: "/forms", label: "Forms", icon: ClipboardList }]),
     ...(social ? [{ href: "/social", label: "Social", icon: Megaphone, section: "social" as const }] : []),
     ...(crawlers ? [{ href: "/crawlers", label: "Crawlers", icon: Bot, section: "crawlers" as const }] : []),
     ...(speed ? [{ href: "/speed", label: "Speed", icon: Gauge, section: "speed" as const }] : []),

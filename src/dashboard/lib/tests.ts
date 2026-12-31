@@ -46,6 +46,10 @@ export interface TestReport {
   hidden?: true;
 }
 
+/** Whether everyone may get the new version: only when a result was decided that doesn't speak against it. Anything else isn't on the list. */
+export const mayKeep = (test: Pick<TestItem, "kind" | "status">, report: Pick<TestReport, "state" | "verdict"> | null): boolean =>
+  test.kind === "test" && test.status === "ended" && report?.state === "decided" && ["new", "none", "mixed", "too_few"].includes(report.verdict ?? "");
+
 export const day = (ts: number, tz?: string) => new Date(ts).toLocaleDateString("en-US", { timeZone: tz, month: "long", day: "numeric", year: "numeric" });
 
 export const share = (parts: number) => `${parts / 100}%`;

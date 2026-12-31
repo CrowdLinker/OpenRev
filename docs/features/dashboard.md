@@ -124,4 +124,4 @@ How it counts:
 - A goal or page you added in the last 28 days looks rarer than it is. Look again once it's 28 days old.
 - In [cookieless mode](../tracking/privacy-and-cookies.md) someone who comes back counts as a new visitor each day. So there seem to be more visitors, who buy less often, and the answer is less certain.
 
-Members who can't see revenue can ask about goals, not about purchases. The same answer is in the [API](../api/README.md#can-this-website-test) and in the MCP tool `get_test_size`. The same check is in the form for a new [test in OpenRev](tests.md).
+Members who can't see revenue can ask about goals, not about purchases. The same answer is in the [API](../api/README.md#can-this-website-test) and in the MCP tool `get_test_size`. OpenRev doesn't show the versions itself: that's what your testing tool does.

@@ -5,7 +5,7 @@ import { Button, Card, CopyButton, cx, ErrorBox, Loading, Modal } from "../compo
 import { api, useApi } from "../lib/api";
 import { useSite } from "../lib/context";
 import { money, num, pct } from "../lib/format";
-import { day, pagesText, share, type Difference, type TestItem, type TestReport } from "../lib/tests";
+import { day, mayKeep, pagesText, share, type Difference, type TestItem, type TestReport } from "../lib/tests";
 import { WHOLE } from "../../shared/tests";
 import { TestBadge } from "./Tests";
 
@@ -34,8 +34,7 @@ export function TestPage({ id }: { id: string }) {
   const { kind, status, config } = test;
   const flag = kind === "flag";
   const tz = site.timezone;
-  // Not before it's decided, when it did worse, or when nobody knows: whoever wants to go on makes a new test.
-  const canKeep = !flag && status === "ended" && !!report && report.state !== "harm" && report.state !== "waiting" && report.verdict !== "original" && report.verdict !== "untrusted";
+  const canKeep = mayKeep(test, report);
 
   const act = async (what: Ask) => {
     setBusy(true);
