@@ -286,7 +286,7 @@ export function openApiSpec(base: string) {
         },
       },
       "/analytics/health": { get: { summary: "What's wrong with the website now, worst first, with what to do about it, and what ended in the last 30 days", parameters: [websiteId], responses: ok("Site Health") } },
-      "/analytics/realtime": { get: { summary: "Visitors online now, live sessions, recent events and payments", parameters: [websiteId], responses: ok("Realtime") } },
+      "/analytics/realtime": { get: { summary: "Visitors online now, live sessions, recent events and payments", description: "Sessions, `recent_events` and `recent_payments` have the `source` and `channel` of their visit. The channel tells an ad from a free visit of the same source, such as `Paid Search` and `Organic Search` for Google.", parameters: [websiteId], responses: ok("Realtime") } },
       "/analytics/breakdowns/{dimension}": {
         get: {
           summary: "Visitors and revenue broken down by a dimension",

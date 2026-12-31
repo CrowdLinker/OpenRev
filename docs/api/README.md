@@ -321,7 +321,7 @@ Posts on 𝕏 and Hacker News that mention or link to the website ([how it works
 
 ### `GET /analytics/realtime`
 
-Visitors active in the last 5 minutes, live sessions (current page, source, location, buyer-intent score), recent events and payments.
+Visitors active in the last 5 minutes, live sessions (current page, source, location, buyer-intent score), recent events and payments. All three have the `source` and `channel` of their visit: the channel tells an ad (`Paid Search`, `Paid Social`, `Paid Other` or `Display`) from a free visit of the same source.
 
 ## Visitors
 

@@ -84,6 +84,8 @@ A live globe of current visitors, a list of active visitors with their current p
 
 Search visitors by name, email, user id or visitor id, show only customers, or visitors who completed a goal. A visitor profile shows lifetime revenue, days to convert, the first touch, custom properties and the full **journey**: every session with its source, every page, goal, outbound click and payment.
 
+A source can send both paid and free visits: Google has ads and search results. Where only the source of a visit is shown, as in the visitors list, Realtime, recordings and form answers, a visit from an ad says so: **Google · ad**. Hover over it for the [channel](../tracking/channels.md). It's for Paid Search, Paid Social, Paid Other and Display.
+
 ### Erasing a person
 
 Owners and admins can erase someone who asks for it: **Erase this person** on a visitor's profile, or the same button beside the email of a payment without a visitor. OpenRev first shows what it found. The [API](../api/README.md#erase) does the same.

@@ -1,6 +1,7 @@
 import { ArrowLeft, DollarSign, Download, ExternalLink, Eye, Play, Search, Target } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
+import { AdMark } from "../components/AdMark";
 import { ErasePerson } from "../components/ErasePerson";
 import { VisitorAnswers } from "../components/Said";
 import { recordingLink, useReplay } from "../components/RecordingsLink";
@@ -64,7 +65,7 @@ export function VisitorsPage() {
           <Empty title="No visitors match">Try a longer date range or remove filters.</Empty>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full text-sm [&_td+td]:pl-3 [&_th+th]:pl-3">
               <thead className="text-left text-xs text-zinc-500">
                 <tr>
                   <th className="pb-2 font-medium">Visitor</th>
@@ -91,7 +92,11 @@ export function VisitorsPage() {
                       </td>
                       <td className="py-2.5">
                         <span className="flex items-center gap-1.5">
-                          <Favicon domain={v.referrer_domain} /> {v.source || "Direct"}
+                          <Favicon domain={v.referrer_domain} />
+                          <span>
+                            {v.source || "Direct"}
+                            <AdMark channel={v.channel} />
+                          </span>
                         </span>
                       </td>
                       <td className="py-2.5">

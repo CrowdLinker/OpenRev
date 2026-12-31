@@ -119,6 +119,9 @@ export const TRACE_REASONS = {
   cookieless: "Cookieless mode",
   unknown: "Reason unknown",
 };
+/** The channels of ads (src/shared/ads.ts; a test compares the two). A source can have ads and free visits: "Google". */
+export const AD_CHANNELS = ["Paid Search", "Paid Social", "Paid Other", "Display"];
+const sourceOf = (row, none = "Direct") => (row.source ?? none) + (row.source && AD_CHANNELS.includes(row.channel) ? " · ad" : "");
 const PROVIDERS = { lemonsqueezy: "Lemon Squeezy", woocommerce: "WooCommerce", dodo: "Dodo Payments", revenuecat: "RevenueCat" };
 const providerName = (id) => PROVIDERS[id] ?? String(id).charAt(0).toUpperCase() + String(id).slice(1);
 const AD_PLATFORMS = { google_ads: "Google Ads", meta_ads: "Meta Ads", apple_ads: "Apple Ads", tiktok_ads: "TikTok Ads" };
@@ -500,7 +503,7 @@ async function cmdLive(ctx) {
       table(ctx.out, sessions, [
         { label: "Visitor", value: (s) => s.name || s.email || `${s.is_new ? "New" : "Returning"} visitor` },
         { label: "Page", value: (s) => s.page, flex: true },
-        { label: "Source", value: (s) => s.source ?? "Direct" },
+        { label: "Source", value: (s) => sourceOf(s) },
         { label: "Where", value: (s) => [s.city, s.country].filter(Boolean).join(", ") || "—" },
         { label: "Pages", value: (s) => num(s.pageviews), right: true },
         { label: "Seen", value: (s) => ago(s.last_seen_at), right: true },
@@ -511,7 +514,7 @@ async function cmdLive(ctx) {
       print();
       print(c.dim("  Payments in the last 24 hours"));
       for (const p of pays.slice(0, 5)) {
-        print(`  ${pad(c.green(money(p.revenue, res.currency ?? site.currency)), 12, true)}  ${p.name || p.email || "Customer"}  ${c.dim(`${p.source ?? "Direct"} · ${ago(p.ts)}`)}`);
+        print(`  ${pad(c.green(money(p.revenue, res.currency ?? site.currency)), 12, true)}  ${p.name || p.email || "Customer"}  ${c.dim(`${sourceOf(p)} · ${ago(p.ts)}`)}`);
       }
     }
   };
@@ -562,7 +565,7 @@ async function cmdPayments(ctx) {
     { label: "Amount", value: (p) => (Number(p.revenue) < 0 ? ctx.out.c.red(money(p.revenue, cur)) : ctx.out.c.green(money(p.revenue, cur))), right: true },
     { label: "Type", value: (p) => p.type },
     { label: "Customer", value: (p) => p.name || p.visitor_name || p.email || "—", flex: true },
-    { label: "Source", value: (p) => p.source ?? (p.visitor_id ? "Direct" : "(not linked)") },
+    { label: "Source", value: (p) => sourceOf(p, p.visitor_id ? "Direct" : "(not linked)") },
     { label: "Campaign", value: (p) => p.utm_campaign ?? "" },
     { label: "Country", value: (p) => p.country ?? "" },
   ]);

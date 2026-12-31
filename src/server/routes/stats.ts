@@ -165,8 +165,9 @@ export function statsRoutes() {
     if (c.get("isPublic")) {
       data.sessions = data.sessions.map((s) => scrub({ ...s, id: null }));
       // Event names are goal/outbound labels the public feed shows, so only drop the identifiers.
-      data.events = data.events.map((e) => ({ ...e, visitor_id: null, session_id: null }));
-      data.payments = data.payments.map((p) => scrub(p));
+      data.events = data.events.map(({ channel: _channel, ...e }) => ({ ...e, visitor_id: null, session_id: null }));
+      // Which of them came from ads is for members.
+      data.payments = data.payments.map(({ channel: _channel, ...p }) => scrub(p));
     }
     return send(c, { currency: c.get("site").currency, ...data });
   });
