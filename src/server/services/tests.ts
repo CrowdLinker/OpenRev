@@ -213,17 +213,16 @@ function notReady(test: Test, others: Test[], retentionDays: number | undefined)
 }
 
 interface LookAt {
-  /** Opens the test's second page: why nobody should be sent there, or whether OpenRev can't tell. */
-  lookAt?: (path: string) => Promise<{ problem?: string; unseen?: boolean }>;
+  /** Opens the test's second page: why nobody should be sent there, and what to write down (services/test-page.ts). */
+  lookAt?: (test: Test) => Promise<{ problem?: string; state?: object }>;
 }
 /** What to write down about it. */
 async function lookFirst(test: Test, { lookAt }: LookAt): Promise<{ result?: string }> {
-  const second = secondPageOf(test.config);
-  if (!second) return {};
+  if (!secondPageOf(test.config)) return {};
   if (!lookAt) throw new Error("Nobody can be sent to a second page without a look at it");
-  const { problem, unseen = false } = await lookAt(second);
+  const { problem, state } = await lookAt(test);
   if (problem) throw new TestError(problem);
-  return { result: JSON.stringify({ ...(test.result ? (JSON.parse(test.result) as object) : {}), page_unseen: unseen }) };
+  return { result: JSON.stringify({ ...(test.result ? (JSON.parse(test.result) as object) : {}), ...state }) };
 }
 
 /** Starts a draft, or turns a flag on. */

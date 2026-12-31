@@ -94,7 +94,7 @@ export function testRoutes() {
     const { site, canSeeRevenue } = await siteForUser(c, siteId(c), "admin");
     const rt = c.get("rt");
     const user = requireUser(c);
-    return { db: rt.db, id: site.id, test: c.req.param("testId") ?? "", access: { revenue: canSeeRevenue, userId: user.id, retentionDays: rt.config.retentionDays }, mail: { rt, site, name: user.name || user.email }, lookAt: (path: string) => lookBefore(rt, site, path) };
+    return { db: rt.db, id: site.id, test: c.req.param("testId") ?? "", access: { revenue: canSeeRevenue, userId: user.id, retentionDays: rt.config.retentionDays }, mail: { rt, site, name: user.name || user.email }, lookAt: (test: Test) => lookBefore(rt, site, test) };
   };
 
   app.post("/", async (c) => {

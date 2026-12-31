@@ -268,7 +268,7 @@ export async function settleTests(rt: Runtime, now = Date.now()): Promise<typeof
       if (site && what && !(await settle(rt, site, test, what, now))) return UNFINISHED;
       if (site && page) {
         const after = what ? await getTest(rt.db, site_id, test.id, now) : test;
-        if (after && pageDue(after, now)) await lookAtSecondPage(rt, site, after, false, now);
+        if (after && pageDue(after, now)) await lookAtSecondPage(rt, site, after, null, now);
       }
     } catch (err) {
       // One that fails doesn't hold up the others.

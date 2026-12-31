@@ -190,14 +190,58 @@ describe.each([
     expect((await test()).status).toBe("live");
     // Looked once, and not again for each of them.
     expect(opened).toEqual(["https://one.com/pricing-b"]);
-    // Where OpenRev is turned away, visitors are all there is. But it works for some of them.
+  });
+
+  it("goes by visitors where OpenRev is turned away, but only when it lasts", async () => {
+    await begin();
     website["/pricing-b"] = 403;
-    for (const who of ["e", "f"]) await visit(who, 500, START + 2 * HOUR + who.charCodeAt(0));
-    await visit("g", 200, START + 2 * HOUR + 200);
-    await visit("h", 500, START + 2 * HOUR + 300);
+    const T = START + 2 * HOUR;
+    const MIN = 60_000;
+    for (const [i, who] of ["a", "b", "c", "d"].entries()) await visit(who, 500, T + i);
     expect((await test()).status).toBe("live");
-    for (const who of ["i", "j"]) await visit(who, 500, START + 2 * HOUR + 300 + who.charCodeAt(0));
-    expect(await test(START + 3 * HOUR)).toMatchObject({ status: "ended", end_reason: "page_gone" });
+    expect(sent.map((m) => m.subject)).toEqual([expect.stringContaining("Please look at /pricing-b")]);
+    // It works for someone: that was no lasting problem. The next errors begin anew, without another email.
+    await visit("e", 200, T + 10 * MIN);
+    for (const [i, who] of ["f", "g", "h"].entries()) await visit(who, 500, T + 25 * MIN + i);
+    expect((await test()).status).toBe("live");
+    // Still so, but no other page works either.
+    for (const [i, who] of ["i", "j"].entries()) await visit(who, 500, T + 50 * MIN + i);
+    expect((await test()).status).toBe("live");
+    await visit("k", 200, T + 55 * MIN, "/other");
+    expect(sent).toHaveLength(1);
+    await visit("l", 500, T + 56 * MIN);
+    expect(await test(T + HOUR)).toMatchObject({ status: "ended", end_reason: "page_gone" });
+    expect(sent[1].html).toContain("several visitors got an error there");
+  });
+
+  it("is looked for where visitors saw the first page, if that host is the website's", async () => {
+    for (const [i, who] of ["a", "b", "c"].entries()) await visit(who, 200, START - DAY + i, "/pricing");
+    // Most came to the shop, and the last one says it's elsewhere.
+    await db.run("UPDATE events SET hostname = 'shop.one.com' WHERE visitor_id <> 'visitor-c'");
+    await db.run("UPDATE events SET hostname = 'elsewhere.test' WHERE visitor_id = 'visitor-c'");
+    vi.setSystemTime(START);
+    const hosts: Record<string, Record<string, number>> = { "shop.one.com": { "/pricing": 200, "/pricing-b": 200 } };
+    rt.openPage = async (url) => (opened.push(url.href), { status: hosts[url.hostname]?.[url.pathname] ?? 404, headers: {}, body: "<p>Hello</p>", truncated: false, certificateEnds: null });
+    await draft();
+    expect((await call(`/${id}/start`)).json.test.status).toBe("live");
+    expect(opened).toEqual(["https://shop.one.com/pricing-b"]);
+    // It stays there, whatever pageviews say later.
+    for (const who of ["x", "y", "z", "w"]) await visit(who, 200, START + 1000, "/pricing");
+    await settleTests(rt, START + HOUR);
+    expect(opened).toEqual(["https://shop.one.com/pricing-b", "https://shop.one.com/pricing-b"]);
+    // Pageviews can't make it open another website.
+    await db.run("UPDATE events SET hostname = 'elsewhere.test'");
+    opened = [];
+    await draft({ name: "Next", pages: ["/next"], changes: { page: "/next-b" } });
+    await call(`/${id}/start`);
+    expect(opened.every((url) => url.startsWith("https://one.com/"))).toBe(true);
+  });
+
+  it("starts without being watched when the first page can't be opened either", async () => {
+    website = {};
+    await draft();
+    expect((await call(`/${id}/start`)).json.test.status).toBe("live");
+    expect((await call(`/${id}`, "GET")).json.report.unwatched).toBe("/pricing-b");
   });
 
   it("goes on when the whole website is down, or another page has errors", async () => {
