@@ -8,7 +8,7 @@ import { ingestEvent, recordServerGoal, type IncomingEvent } from "../src/server
 import { optionalFiles } from "../src/server/services/optional-files";
 import { changeSettings, getSite, invalidateSite, type Site } from "../src/server/services/sites";
 import { recordServerSeen } from "../src/server/services/test-recording";
-import { createTest, startTest, stopTest } from "../src/server/services/tests";
+import { createTest, liveTests, startTest, stopTest } from "../src/server/services/tests";
 import { placeOf } from "../src/shared/tests";
 import { sharedD1 } from "./d1";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -85,7 +85,7 @@ describe.each([
     await saw("bob");
     await saw("bob", { pricing: null }, { sessionId: "session-jane" });
     expect(await rows()).toEqual([]);
-    for (const ago of [-5, Number.NaN, "x", 1e12]) await saw("jane", { pricing: null, extra: "new" }, { ago });
+    for (const ago of [-5, Number.NaN, "x"]) await saw("jane", { pricing: null, extra: "new" }, { ago });
     expect(await rows()).toMatchObject([{ first_at: 0 }]);
     await event("late");
     await saw("late", { pricing: null }, { ago: 1e12 });
@@ -181,6 +181,58 @@ describe.each([
     expect((await rows()).map((r) => [r.unit, r.goal_at !== null])).toEqual([["visitor-bob", false], ["visitor-jane", true]]);
   });
 
+  it("counts the last ones, whose news comes after the end", async () => {
+    const end = start + 14 * DAY;
+    for (const who of ["jane", "bob"]) await event(who, {}, {}, end - 1000);
+    await saw("jane", undefined, { ago: 500 }, {}, end + 300);
+    await saw("bob", undefined, { ago: 200 }, {}, end + 300);
+    expect(await rows()).toMatchObject([{ unit: "visitor-jane", first_at: 14 * DAY - 200 }]);
+  });
+
+  it("keeps the day for the goal when something else starts after the end", async () => {
+    const end = start + 14 * DAY;
+    await event("jane", {}, {}, end - 1000);
+    await saw("jane", undefined, {}, {}, end - 900);
+    await add({ name: "Beta", kind: "flag", share: 100 }, end + 1000);
+    expect((await liveTests(db, site, end + 1000)).tests.map((t) => t.key)).toEqual(["beta"]);
+    await event("jane", { type: "goal", name: "signup" }, {}, end + DAY - 1000);
+    expect(await rows()).toMatchObject([{ goal_at: 15 * DAY - 1000 }]);
+    await add({ name: "Gamma", kind: "flag", share: 100 }, end + DAY);
+    expect(site.settings.tests!.live.map((t) => t.key).sort()).toEqual(["beta", "gamma"]);
+  });
+
+  it("puts in order what arrives late", async () => {
+    // Two tabs: the news of the first one comes last, and there was a goal in between.
+    await event("jane");
+    await event("jane", { type: "goal", name: "signup" }, {}, start + 200);
+    await saw("jane", undefined, {}, {}, start + 500);
+    expect(await rows()).toMatchObject([{ first_at: 500, goal_at: null }]);
+    await saw("jane", undefined, { ago: 600 }, {}, start + 600);
+    expect(await rows()).toMatchObject([{ first_at: 0, goal_at: 200 }]);
+    await recordServerGoal(rt, site, { name: "signup", visitorId: "visitor-jane", timestamp: start + 100 });
+    expect(await rows()).toMatchObject([{ first_at: 0, goal_at: 100 }]);
+    // A goal in their next visit, before the news.
+    await event("bob");
+    await event("bob", { type: "goal", name: "signup", sessionId: "session-later" }, {}, start + 300);
+    await saw("bob", undefined, { ago: 400 }, {}, start + 400);
+    expect((await rows())[0]).toMatchObject({ unit: "visitor-bob", first_at: 0, goal_at: 300 });
+  });
+
+  it("makes one of a visitor and their visit when they consent", async () => {
+    for (const [who, first, second] of [["ann", "visitor", "visit"], ["cat", "visit", "visitor"]] as const) {
+      const visit = { visitorId: null, sessionId: `session-new-${who}` };
+      const see = { visitor: (at: number) => saw(who, undefined, {}, {}, at), visit: (at: number) => saw(who, undefined, visit, {}, at) };
+      await event(who);
+      await event(who, visit);
+      await see[first](start + 10);
+      await see[second](start + 20);
+      await event(who, { ...visit, type: "goal", name: "signup" }, {}, start + 30);
+      const [before] = (await rows()).filter((r) => r.unit.endsWith(who)).sort((a, b) => a.first_at - b.first_at);
+      await event(who, { type: "consent", sessionId: visit.sessionId });
+      expect((await rows()).filter((r) => r.unit.endsWith(who))).toEqual([{ ...before, goal_at: 30 }]);
+    }
+  });
+
   it("stops with the test, also where the settings are still cached", async () => {
     await event("jane");
     const cached = (await getSite(db, "one"))!;
@@ -227,6 +279,12 @@ describe.each([
     await event("jane");
     expect(await post("pricing", { openrev_visitor_id: "visitor-jane", version: "new" })).toBe(201);
     expect(await post("pricing", { visitor_id: "visitor-bob" })).toBe(422);
+    // The same again once they're known, with when it was. A goal meanwhile counts.
+    const shown = Date.now() - 60_000;
+    await event("bob", { type: "goal", name: "signup" }, {}, shown + 1000);
+    expect(await post("pricing", { visitor_id: "visitor-bob", timestamp: new Date(shown).toISOString() })).toBe(201);
+    expect(await rows()).toMatchObject([{ unit: "visitor-bob", first_at: shown - start, goal_at: shown - start + 1000 }, {}]);
+    await db.run("DELETE FROM test_visitors WHERE unit = 'visitor-bob'");
     expect(await post("pricing", { openrev_session_id: "session-nobody" })).toBe(422);
     expect(await post("pricing", {})).toBe(422);
     expect(await post("other", { visitor_id: "visitor-jane" })).toBe(404);

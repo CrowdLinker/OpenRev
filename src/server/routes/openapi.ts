@@ -422,7 +422,7 @@ export function openApiSpec(base: string) {
                   type: "object",
                   description: "Needs `openrev_visitor_id`, or `openrev_session_id` on a website without cookies.",
                   anyOf: [{ required: ["openrev_visitor_id"] }, { required: ["openrev_session_id"] }],
-                  properties: { openrev_visitor_id: { type: "string" }, openrev_session_id: { type: "string" }, version: { type: "string", description: "The version you showed. It's compared with the one the visitor should have." } },
+                  properties: { openrev_visitor_id: { type: "string" }, openrev_session_id: { type: "string" }, version: { type: "string", description: "The version you showed. It's compared with the one the visitor should have." }, timestamp: { type: "string", description: "When you showed it, up to 30 minutes ago: ISO 8601 or unix timestamp; defaults to now." } },
                 },
               },
             },
