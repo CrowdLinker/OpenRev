@@ -15,6 +15,9 @@ import com.crowdlinker.openrev.kit.LoadProblem
 import com.crowdlinker.openrev.kit.NoteEffect
 import com.crowdlinker.openrev.kit.Period
 import com.crowdlinker.openrev.kit.ProfitRow
+import com.crowdlinker.openrev.kit.Recording
+import com.crowdlinker.openrev.kit.RecordingState
+import com.crowdlinker.openrev.kit.RemoteFile
 import com.crowdlinker.openrev.kit.Scope
 import com.crowdlinker.openrev.kit.SpeedMetric
 import com.crowdlinker.openrev.kit.SpeedRating
@@ -219,5 +222,38 @@ class NewReportsTests {
         assertNotNull(detail.questions[TestAction.STOP])
         assertEquals(WebsiteTest.Status.ENDED, phone.change(Changes.stop(key, site)).status)
         assertNull(phone.get(Endpoints.test(key, site)).questions[TestAction.STOP])
+    }
+
+    /** Only a phone that may watch, and the server says why to the others. */
+    @Test
+    fun recordingsAndHeatmaps() = runBlocking {
+        for (token in listOf(server.ownerToken, server.phoneToken, server.lookingToken)) {
+            val client = server.client(token)
+            for (endpoint in listOf(Endpoints.recordings(scope), Endpoints.recordingState(site), Endpoints.recording("watched-1", site), Endpoints.heatmap("/pricing", scope))) {
+                try {
+                    client.load(endpoint)
+                    fail("It was shown")
+                } catch (problem: LoadProblem) {
+                    assertTrue("$problem", problem is LoadProblem.NotAllowed && "May watch recordings" in problem.text)
+                }
+            }
+        }
+        val phone = server.client(server.watchingToken)
+        assertEquals(RecordingState(isOn = true, hasAny = true), phone.get(Endpoints.recordingState(site)))
+        assertEquals(listOf("watched-1", "watched-2", "watched-3"), phone.get(Endpoints.recordings(scope, device = DeviceKind.MOBILE)).items.map { it.id })
+        assertEquals(listOf("watched-3"), phone.get(Endpoints.recordings(scope, Recording.Show.TROUBLE)).items.map { it.id })
+        val detail = phone.get(Endpoints.recording("watched-1", site))
+        assertEquals(4, detail.parts)
+        assertEquals(141L, detail.recording.length.seconds)
+        assertEquals(listOf("watched-1"), phone.get(Endpoints.recordingsOf(detail.recording.visitorId!!, site)).items.map { it.id })
+        for (part in 1..detail.parts) assertEquals(0x1f, phone.file(RemoteFile.part("watched-1", part, site)).first().toInt())
+
+        assertEquals(listOf("/pricing"), phone.get(Endpoints.heatmapPages(scope)).pages.map { it.path })
+        val map = phone.get(Endpoints.heatmap("/pricing", scope))
+        assertEquals(DeviceKind.MOBILE, map.device)
+        assertEquals(200L, map.views)
+        assertEquals(0L, map.devices[DeviceKind.TABLET])
+        assertEquals("watched-picture", map.pictureId)
+        assertTrue(phone.file(RemoteFile.picture(map.pictureId!!, site)).size > 1000)
     }
 }

@@ -20,6 +20,7 @@ class TestServer private constructor(json: JsonObject) {
     val viewerToken = json.required("viewerToken")
     val websiteKey = json.required("websiteKey")
     val phoneToken = json.required("phoneToken")
+    val watchingToken = json.required("watchingToken")
     val lookingToken = json.required("lookingToken")
     private val ownerCookie = json.required("ownerCookie")
 

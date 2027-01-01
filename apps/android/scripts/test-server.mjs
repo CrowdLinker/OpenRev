@@ -13,10 +13,11 @@
 //   /team         another OpenRev, whose people sign in through a proxy in front of it (docs/self-hosting/proxy-sign-in.md)
 //   /gone         nothing any more: "Not found" to everything
 import { spawn, spawnSync } from "node:child_process";
-import { createHmac } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, createHmac } from "node:crypto";
+import { createReadStream, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { dirname, join, resolve } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -162,7 +163,7 @@ function fillWorks() {
   const hour = 3_600_000;
   const day = 24 * hour;
   const date = (ago) => new Date(now - ago * day).toISOString().slice(0, 10);
-  const settings = { speed: true, siteCheck: true, uptime: true, errors: true, forms: { live: [] } };
+  const settings = { speed: true, siteCheck: true, uptime: true, errors: true, forms: { live: [] }, replay: { enabled: true, heatmaps: true } };
   insert({ table: "sites", row: { ...site(id, "Every Report", "USD"), timezone: "UTC", settings: JSON.stringify(settings) } });
   const mine = (row) => ({ ...row, site_id: id, id: `works-${row.id}` });
   const customers = db.prepare("SELECT * FROM payments WHERE site_id = 'demo-lumen' AND type = 'new' AND visitor_id IS NOT NULL AND ts < ? ORDER BY ts DESC LIMIT 60").all(now - 5 * day);
@@ -267,7 +268,48 @@ function fillWorks() {
   insert({ table: "forms", row: { id: "form-heard", site_id: id, name: "After the purchase", status: "live", version: 1, config: JSON.stringify(config), gone: JSON.stringify({ questions: [], options: {} }), created_at: now - 20 * day, updated_at: now - 20 * day } });
   insert({ table: "form_days", row: { site_id: id, day: date(0), form_id: "form-heard", shown: 31, responses: 9 } });
   insert({ table: "notes", row: { id: "works-note", site_id: id, ts: now - 30 * day, text: "New pricing page", created_at: now } });
+  fillWatched(id, hour, customers.map((sale) => `works-${sale.visitor_id}`));
   insert({ table: "notes", row: { id: "works-fresh", site_id: id, ts: now - hour, text: "New colours", created_at: now } });
+}
+
+// The player's made-up recordings and one heatmap, as if visitors had made them: a few hours ago, and last week.
+function fillWatched(id, hour, visitors) {
+  const from = join(project, "kit/src/main/resources/openrev-player-demo/demo-lumen");
+  const read = (name) => JSON.parse(readFileSync(join(from, name), "utf8")).data;
+  const keep = (name, data) => {
+    const file = join(folder, "recordings", name);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, data);
+  };
+  [1, 2, 3].forEach((n) => {
+    const { recording: r } = read(`recordings/demo-recording-${n}.json`);
+    const part = (i) => JSON.parse(gunzipSync(readFileSync(join(from, `recordings/demo-recording-${n}-${i}.gz`))));
+    const recorded = part(1).events[0].timestamp;
+    const start = now - (n === 3 ? 9 * 24 : n) * hour;
+    for (let i = 1; i <= r.parts; i++) {
+      const data = part(i);
+      for (const event of data.events) event.timestamp += start - recorded;
+      keep(`replay/${id}/watched-${n}/${i}.gz`, gzipSync(JSON.stringify(data)));
+    }
+    const visit = db.prepare("SELECT id FROM sessions WHERE site_id = ? AND visitor_id = ? LIMIT 1").get(id, visitors[n]);
+    insert({
+      table: "replay_recordings",
+      row: {
+        id: `watched-${n}`, site_id: id, session_id: visit.id, visitor_id: visitors[n], started_at: start, last_at: start + r.ended_at - r.started_at, entry_page: r.entry_page, parts: r.parts, bytes: r.bytes,
+        pages: r.pages, clicks: r.clicks, errors: r.errors, rage: r.rage_clicks, dead: r.dead_clicks, goals: r.goals, checkout: r.checkout ? 1 : 0, paid: r.paid ? 1 : 0,
+      },
+    });
+    db.prepare("UPDATE sessions SET device = 'mobile' WHERE site_id = ? AND id = ?").run(id, visit.id);
+  });
+  const { places, picture } = read("heatmaps/pricing-mobile.json");
+  const day = Math.floor(now / 86_400_000) * 86_400_000;
+  const count = (kind, target, buyers, others) => insert({ table: "heat_totals", row: { site_id: id, day, path: "/pricing", device: "mobile", kind, target, buyers, others } });
+  count("view", "", 20, 180);
+  for (const { kind, target } of places) count(kind, target, 2, 9);
+  // The website's rules for what may be in a picture, as src/server/services/heat-pictures.ts writes them.
+  const rules = createHash("sha256").update(JSON.stringify([true, "personal", [], [], [], [], [], []])).digest("hex").slice(0, 32);
+  insert({ table: "heat_pictures", row: { id: "watched-picture", site_id: id, path: "/pricing", device: "mobile", session_id: "none", visitor_id: "none", asked_at: now - hour, taken_at: now - hour, bytes: 9000, rules } });
+  keep(`heat/${id}/watched-picture.gz`, readFileSync(join(from, `pictures/${picture.id}.gz`)));
 }
 
 const later = [];
@@ -356,7 +398,7 @@ const former = await call("/api/auth/signup", {
 });
 db.prepare("DELETE FROM site_members WHERE user_id = (SELECT id FROM users WHERE email = 'former@example.com')").run();
 const token = async (cookie, name) => (await call("/api/account/tokens", { cookie, body: { name } })).json.key;
-// Something to stop and to turn off, and phones of the owner: one that may, and one that may only look.
+// Something to stop and to turn off, and phones of the owner: one that may, one that may watch recordings, and one that may only look.
 const changeable = "/api/sites/test-works/tests";
 for (const [kind, key, name] of [["test", "new-footer", "New footer"], ["test", "short-form", "Short form"], ["flag", "beta-search", "Beta search"]]) {
   const { json } = await call(changeable, { cookie: owner.cookie, body: { kind, key, name, ...(kind === "test" ? { goal: "signup", pages: [`/${key}`] } : {}) } });
@@ -372,6 +414,7 @@ const info = {
   viewerToken: await token(viewer.cookie, "tests"),
   formerToken: await token(former.cookie, "tests"),
   phoneToken: await phone(["tests"]),
+  watchingToken: await phone(["recordings"]),
   lookingToken: await phone([]),
   websiteKey: (await call("/api/sites/demo-lumen/keys", { cookie: owner.cookie, body: { name: "tests" } })).json.key,
   ownerCookie: owner.cookie,

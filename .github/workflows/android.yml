@@ -153,7 +153,7 @@ jobs:
           key() { python3 -c "import json; print(json.load(open('apps/android/.test-server/server.json'))['$1'])"; }
           # The app only uses plain http for its own device, so this machine's port becomes the emulator's.
           adb reverse tcp:4100 tcp:4100
-          adb shell am instrument -w -e server 127.0.0.1:4100 -e ownerToken "$(key ownerToken)" -e viewerToken "$(key viewerToken)" -e formerToken "$(key formerToken)" -e phoneToken "$(key phoneToken)" \
+          adb shell am instrument -w -e server 127.0.0.1:4100 -e ownerToken "$(key ownerToken)" -e viewerToken "$(key viewerToken)" -e formerToken "$(key formerToken)" -e phoneToken "$(key phoneToken)" -e watchingToken "$(key watchingToken)" \
             -e ownerCookie "'$(key ownerCookie)'" com.crowdlinker.openrev.device/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/tests.log"
           # adb says 0 whatever happened.
           grep -qE '^OK \([0-9]+ tests\)' "$RUNNER_TEMP/tests.log"

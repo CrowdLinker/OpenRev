@@ -145,6 +145,27 @@ class ScreensTest : DeviceTest() {
         Thread.sleep(3_000)
         shot("heatmap")
     }
+
+    /** From a real server, with the token of a phone that may watch: its files, and a picture. */
+    @Test fun watchesARealRecording() {
+        start(given("watchingToken"), "test-works", "Every Report")
+        goTo("recordings")
+        wait("recording")
+        shot("real-recordings")
+        if (Build.VERSION.SDK_INT < 30) return
+        tap("recording")
+        waitForText("What happened")
+        Thread.sleep(5_000)
+        shot("real-watch")
+        device.pressBack()
+        wait("recordings")
+        goTo("heatmaps")
+        wait("heatmap-link").click()
+        waitForText("page views. Tap a spot")
+        Thread.sleep(3_000)
+        shot("real-heatmap")
+    }
+
     /** With the token of a phone that may, on a real server. */
     @Test fun stopsARealTest() {
         start(given("phoneToken"), "test-works", "Every Report")
