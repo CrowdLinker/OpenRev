@@ -7,7 +7,7 @@ import { googleOAuthCredentials } from "./google-oauth";
 import { dayStart } from "./imports";
 import { getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
-import { attributionColumn, includesRevenue, type StatsQuery } from "./stats";
+import { attributionColumn, includesRevenue, valueCondition, type StatsQuery } from "./stats";
 
 /**
  * Google Search Console: clicks, impressions and positions per day, query and landing page, read with a service
@@ -180,6 +180,16 @@ export function pagePath(url: string): string {
   }
   if (path.length > 1 && path.endsWith("/")) path = path.slice(0, -1);
   return path.slice(0, 500);
+}
+
+/** The landing page someone asks for, as a path or a whole address, in the form it's stored in. Null without one. */
+export function askedPage(v: unknown): string | null {
+  const text = typeof v === "string" ? v.trim().slice(0, 2000) : "";
+  if (!text) return null;
+  if (/^https?:\/\//i.test(text)) return pagePath(text);
+  // Google knows no pages after a "#", so this finds nothing. Without the "#" it would be another page.
+  if (text.includes("#")) return text.slice(0, 500);
+  return pagePath(`https://page.invalid${text.startsWith("/") ? "" : "/"}${text}`);
 }
 
 interface QueryRow {
@@ -371,26 +381,48 @@ export interface KeywordRow {
   page: string;
 }
 
-/** Keywords with their estimated revenue. Without revenue (`q.revenue` false) payments aren't read or sorted on. */
-export async function searchKeywords(db: Database, q: StatsQuery, opts: { limit?: number; sort?: "clicks" | "revenue" | "impressions" } = {}) {
+/** Clicks, impressions, and what follows from them. */
+const rates = (clicks: number, impressions: number, positions: number) => ({ clicks, impressions, ctr: impressions ? clicks / impressions : 0, position: impressions ? positions / impressions : 0 });
+
+/**
+ * Whether a page moved so much that its click rate changes by that alone. By the ratio, as one place counts for a lot at the
+ * top and for nothing on page three: from 1 to 1.5 or from 10 to 12.5, but not from 20 to 22.
+ */
+export const movedALot = (before: number, after: number) => Math.abs(after - before) >= 0.5 && Math.max(before, after) / Math.min(before, after) >= 1.25;
+
+/**
+ * Keywords with their estimated revenue. With `page` (askedPage) only what led to that landing page, and the same of the
+ * period before. Google leaves out the queries that few people made, so a page's total is lower than in Search Console:
+ * https://developers.google.com/search/blog/2022/10/performance-data-deep-dive ("Privacy filtering").
+ * Without revenue (`q.revenue` false) payments aren't read or sorted on.
+ */
+export async function searchKeywords(db: Database, q: StatsQuery, opts: { limit?: number; sort?: "clicks" | "revenue" | "impressions"; page?: string | null; hideEmails?: boolean } = {}) {
   const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 10) || 10, 1), 1000);
   const attr = attributionColumn(q.site, q.attribution);
   const withRevenue = includesRevenue(q);
-  const [pairs, pages] = await Promise.all([
+  const only = (column: string) => {
+    if (!opts.page) return { sql: "", params: [] as SqlValue[] };
+    const c = valueCondition(column, { dim: "entry_page", op: "is", values: [opts.page], hideEmails: opts.hideEmails });
+    return { sql: ` AND ${c.sql}`, params: c.params };
+  };
+  const found = only("page");
+  const entered = only("COALESCE(s.entry_page, '/')");
+  const [pairs, pages, previous] = await Promise.all([
     db.all<{ query: string; page: string; clicks: number; impressions: number; position: number }>(
       `SELECT query, page, SUM(clicks) AS clicks, SUM(impressions) AS impressions, SUM(position) AS position
-       FROM search_stats WHERE site_id = ? AND ts >= ? AND ts < ? GROUP BY query, page`,
-      [q.site.id, q.range.from, q.range.to],
+       FROM search_stats WHERE site_id = ? AND ts >= ? AND ts < ?${found.sql} GROUP BY query, page`,
+      [q.site.id, q.range.from, q.range.to, ...found.params],
     ),
     withRevenue
       ? db.all<{ page: string; revenue: number }>(
           `SELECT COALESCE(s.entry_page, '/') AS page, SUM(p.revenue) AS revenue
            FROM payments p JOIN sessions s ON s.id = p.${attr} AND s.site_id = p.site_id
-           WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ? AND s.channel = 'Organic Search' AND s.source = 'Google'
+           WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ? AND s.channel = 'Organic Search' AND s.source = 'Google'${entered.sql}
            GROUP BY COALESCE(s.entry_page, '/')`,
-          [q.site.id, q.range.from, q.range.to],
+          [q.site.id, q.range.from, q.range.to, ...entered.params],
         )
       : Promise.resolve([] as { page: string; revenue: number }[]),
+    opts.page ? before(db, q, found) : null,
   ]);
   const pageRevenue = new Map(pages.map((p) => [p.page, Number(p.revenue) || 0]));
   const pageClicks = new Map<string, number>();
@@ -399,6 +431,7 @@ export async function searchKeywords(db: Database, q: StatsQuery, opts: { limit?
   const byQuery = new Map<string, KeywordRow & { position_sum: number; top: number }>();
   let clicks = 0;
   let impressions = 0;
+  let positions = 0;
   let attributed = 0;
   for (const r of pairs) {
     const c = Number(r.clicks) || 0;
@@ -418,6 +451,7 @@ export async function searchKeywords(db: Database, q: StatsQuery, opts: { limit?
     byQuery.set(r.query, row);
     clicks += c;
     impressions += i;
+    positions += Number(r.position) || 0;
   }
   const sort = opts.sort === "revenue" && !withRevenue ? "clicks" : (opts.sort ?? "clicks");
   const rows: KeywordRow[] = [...byQuery.values()]
@@ -430,5 +464,18 @@ export async function searchKeywords(db: Database, q: StatsQuery, opts: { limit?
     .sort((a, b) => b[sort] - a[sort] || b.clicks - a.clicks || b.impressions - a.impressions)
     .slice(0, limit);
   const organicRevenue = [...pageRevenue.values()].reduce((a, b) => a + b, 0);
-  return { rows, totals: { clicks, impressions, revenue: Math.round(attributed), organic_revenue: organicRevenue } };
+  const totals = { ...rates(clicks, impressions, positions), revenue: Math.round(attributed), organic_revenue: organicRevenue };
+  return { rows, totals, ...(opts.page ? { page: opts.page, previous, position_changed: previous && impressions ? movedALot(previous.position, totals.position) : null } : {}) };
+}
+
+/** The same page in the period before. Null when that isn't synced as a whole, or Google didn't show the page then. */
+async function before(db: Database, q: StatsQuery, found: { sql: string; params: SqlValue[] }) {
+  const { from, to } = q.range.previous;
+  const oldest = (await getSearchConsole(db, q.site.id))?.oldest;
+  if (!oldest || dayStart(q.site, oldest) > from) return null;
+  const r = await db.first<{ clicks: number; impressions: number; position: number }>(
+    `SELECT SUM(clicks) AS clicks, SUM(impressions) AS impressions, SUM(position) AS position FROM search_stats WHERE site_id = ? AND ts >= ? AND ts < ?${found.sql}`,
+    [q.site.id, from, to, ...found.params],
+  );
+  return Number(r?.impressions) ? rates(Number(r!.clicks), Number(r!.impressions), Number(r!.position)) : null;
 }

@@ -284,13 +284,42 @@ interface KeywordRow {
   page: string;
 }
 
+interface OfPage {
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+}
+
+/** What Google showed of the one landing page that the dashboard is filtered by. */
+function PageSummary({ page, totals: t, previous: p, moved }: { page: string; totals: OfPage; previous: OfPage | null; moved: boolean }) {
+  return (
+    <div className="mb-3 space-y-0.5 text-sm">
+      <p>
+        Only <b className="font-medium break-all">{page}</b>, as in your filter: {num(t.clicks, false)} {t.clicks === 1 ? "click" : "clicks"}, shown {num(t.impressions, false)} {t.impressions === 1 ? "time" : "times"}.
+      </p>
+      <p>
+        Click rate <b className="font-medium">{pct(t.ctr)}</b>
+        {p && ` (${pct(p.ctr)} in the period before)`}, average position <b className="font-medium">{t.position.toFixed(1)}</b>
+        {p && ` (${p.position.toFixed(1)} before)`}.
+      </p>
+      {moved && <p className="text-amber-700 dark:text-amber-400">The position changed a lot, and that alone changes the click rate. It doesn&apos;t say much about the page&apos;s title.</p>}
+      <p className="text-xs text-zinc-500">Google leaves out rare search terms, so the total can be lower than in Search Console.</p>
+    </div>
+  );
+}
+
 /** Dashboard card: the top search keywords with their estimated revenue. */
 export function SearchKeywords({ showRevenue }: { showRevenue: boolean }) {
   const { statsBase, meta } = useSite();
   const [q] = useDashQuery();
   const [sort, setSort] = useState<"clicks" | "revenue">("clicks");
-  const res = useApi<{ rows: KeywordRow[]; totals: { clicks: number; revenue: number }; currency: string }>(
-    meta?.searchConsole ? `${statsBase}/search-keywords?${toSearch(q, { limit: "10", sort })}` : null,
+  // The one filter that Search Console knows too.
+  const [f] = q.filters;
+  const page = q.filters.length === 1 && f.dim === "entry_page" && f.op === "is" && f.values.length === 1 ? f.values[0] : undefined;
+  const filtered = q.filters.length > 0 && !page;
+  const res = useApi<{ rows: KeywordRow[]; totals: OfPage & { revenue: number }; currency: string; page?: string; previous?: OfPage | null; position_changed?: boolean | null }>(
+    meta?.searchConsole && !filtered ? `${statsBase}/search-keywords?${toSearch({ ...q, filters: [] }, { limit: "10", sort, page })}` : null,
   );
   if (!meta?.searchConsole) return null;
   const cur = res.data?.currency ?? meta.site.currency;
@@ -314,8 +343,8 @@ export function SearchKeywords({ showRevenue }: { showRevenue: boolean }) {
           </div>
         )}
       </div>
-      {q.filters.length > 0 ? (
-        <p className="py-6 text-center text-sm text-zinc-500">Search Console data can't be filtered: clear the filters to see keywords.</p>
+      {filtered ? (
+        <p className="py-6 text-center text-sm text-zinc-500">Search Console data can only be filtered by one entry page: clear the other filters to see keywords.</p>
       ) : res.loading && !res.data ? (
         // The room that ten keywords take.
         <div className="min-h-[554px]">
@@ -324,11 +353,12 @@ export function SearchKeywords({ showRevenue }: { showRevenue: boolean }) {
       ) : res.error ? (
         <ErrorBox error={res.error} />
       ) : !res.data?.rows.length ? (
-        <Empty title="No search data for this period" icon={<Search className="h-6 w-6" />}>
-          Search Console reports with a delay of about two days.
+        <Empty title={page ? "No search data for this page and period" : "No search data for this period"} icon={<Search className="h-6 w-6" />}>
+          Search Console reports with a delay of about two days{page ? ", and leaves out rare search terms" : ""}.
         </Empty>
       ) : (
         <div className="overflow-x-auto">
+          {res.data.page && <PageSummary page={res.data.page} totals={res.data.totals} previous={res.data.previous ?? null} moved={!!res.data.position_changed} />}
           <table className="w-full text-sm [&_td+td]:pl-4 [&_th+th]:pl-4">
             <thead className="text-xs whitespace-nowrap text-zinc-500">
               <tr>

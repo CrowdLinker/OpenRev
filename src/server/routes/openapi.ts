@@ -252,8 +252,11 @@ export function openApiSpec(base: string) {
       "/analytics/search-keywords": {
         get: {
           summary: "Google Search Console keywords: clicks, impressions, CTR, position, top landing page and estimated revenue",
+          description:
+            "With `page`, only the keywords that led to that landing page. Next to `totals` there's then `previous` (the same page in the period before, or null without enough data) and `position_changed`: true when its position changed so much that the click rate (`ctr`) changes by that alone. Google leaves out rare search terms, so the totals can be lower than in Search Console. Filters don't apply.",
           parameters: [
             ...rangeParams,
+            { name: "page", in: "query", schema: { type: "string" }, description: "One landing page, as a path (`/pricing`) or a whole address." },
             { name: "sort", in: "query", schema: { type: "string", enum: ["clicks", "revenue", "impressions"] } },
             { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 1000 } },
           ],

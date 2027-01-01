@@ -22,7 +22,7 @@ import { inWords, tracedRevenue } from "../services/traced";
 import { AI_PAGE_SORTS, aiPages } from "../services/ai-pages";
 import { listNotes, noteEffect } from "../services/before-after";
 import { crawlerReport } from "../services/crawlers";
-import { searchKeywords } from "../services/search-console";
+import { askedPage, searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
 import { errorAccess } from "../services/error-health";
 import { timingReport } from "../services/timing";
@@ -173,10 +173,11 @@ const TOOLS = [
   {
     name: "get_search_keywords",
     description:
-      "Google Search Console keywords for a period (when connected): clicks, impressions, CTR, average position, the top landing page and estimated revenue (the revenue of Google organic visits to each landing page, shared between its keywords by clicks).",
+      "Google Search Console keywords for a period (when connected): clicks, impressions, CTR, average position, the top landing page and estimated revenue (the revenue of Google organic visits to each landing page, shared between its keywords by clicks). " +
+      "With page, only what led to that landing page, with the same totals of the period before in previous (null when there's nothing to compare with). To see whether a new title helped, compare ctr, not clicks: the latest two days are missing. When position_changed is true, the page moved so much that the click rate changed by that, so don't credit the title. Google leaves out rare search terms, so a page's totals can be lower than in Search Console.",
     inputSchema: {
       type: "object",
-      properties: { ...websiteProp, ...rangeProps, sort: { type: "string", enum: ["clicks", "revenue", "impressions"] }, limit: { type: "number" } },
+      properties: { ...websiteProp, ...rangeProps, sort: { type: "string", enum: ["clicks", "revenue", "impressions"] }, page: { type: "string", description: "One landing page, such as /pricing. Without it, all of them" }, limit: { type: "number" } },
     },
   },
   {
@@ -496,7 +497,7 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
       return { range: rangeInfo(q, "payments"), ...money, ...(await installReport(rt.db, q, installGroup(args.group_by))) };
     case "get_search_keywords": {
       const sort = args.sort === "revenue" || args.sort === "impressions" ? args.sort : "clicks";
-      return { range: rangeInfo(q, "payments"), ...money, ...(await searchKeywords(rt.db, q, { sort, limit: Number(args.limit ?? 20) })) };
+      return { range: rangeInfo(q, "payments"), ...money, ...(await searchKeywords(rt.db, q, { sort, limit: Number(args.limit ?? 20), page: askedPage(args.page) })) };
     }
     case "get_crawlers": {
       const { pattern: _pattern, ...report } = await crawlerReport(rt.db, q, { timezone: site.timezone, category: typeof args.category === "string" ? args.category : null });

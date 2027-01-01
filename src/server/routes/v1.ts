@@ -23,7 +23,7 @@ import { noteEffect } from "../services/before-after";
 import { aiPages } from "../services/ai-pages";
 import { crawlerLists } from "../services/crawler-lists";
 import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers";
-import { searchKeywords } from "../services/search-console";
+import { askedPage, searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
 import { errorAccess } from "../services/error-health";
 import { timingReport } from "../services/timing";
@@ -331,11 +331,12 @@ export function v1Routes() {
     const s = await site(c);
     const q = await query(c, s);
     const sort = c.req.query("sort");
-    const report = await searchKeywords(c.get("rt").db, q, {
+    const { rows, ...report } = await searchKeywords(c.get("rt").db, q, {
+      page: askedPage(c.req.query("page")),
       limit: Number(c.req.query("limit") || 50),
       sort: sort === "revenue" || sort === "impressions" ? sort : "clicks",
     });
-    return ok(c, report.rows, { totals: report.totals, currency: s.currency, range: rangeInfo(q, "payments") });
+    return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q, "payments") });
   });
 
   app.get("/analytics/crawlers", async (c) => {

@@ -7,8 +7,9 @@ import { clearGoogleTokens, parseServiceAccountKey } from "../src/server/lib/goo
 import { ingestEvent } from "../src/server/services/ingest";
 import { recordPayment } from "../src/server/services/payments";
 import { getSecret } from "../src/server/services/instance";
-import { getSearchConsole, HISTORY_DAYS, pagePath, syncAllSearchConsole, syncSearchConsole } from "../src/server/services/search-console";
+import { askedPage, getSearchConsole, HISTORY_DAYS, movedALot, pagePath, syncAllSearchConsole, syncSearchConsole } from "../src/server/services/search-console";
 import { getSite } from "../src/server/services/sites";
+import { d1Db } from "./d1";
 import { testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -58,11 +59,26 @@ describe("search console helpers", () => {
     expect(pagePath("https://example.com/caf%C3%A9?x=1")).toBe("/café");
     expect(pagePath("https://example.com")).toBe("/");
   });
+
+  it("finds a page however someone writes it", () => {
+    for (const v of ["/pricing", "/pricing/", " pricing ", "/pricing?ref=x", "https://www.example.com/pricing/?a=1#plans"]) expect(askedPage(v), v).toBe("/pricing");
+    expect(askedPage("/caf%C3%A9")).toBe("/café");
+    expect(askedPage("/café")).toBe("/café");
+    expect(askedPage("/Pricing")).toBe("/Pricing"); // another page, as in the other reports
+    expect(askedPage("/docs#intro")).toBe("/docs#intro"); // not /docs: Google has no pages after a "#"
+    for (const v of ["", "  ", undefined, null, 5]) expect(askedPage(v)).toBeNull();
+  });
+
+  it("knows when a new position explains a new click rate", () => {
+    for (const [a, b] of [[1, 1.5], [3, 2], [10, 12.5], [30, 12]]) expect(movedALot(a, b), `${a} to ${b}`).toBe(true);
+    for (const [a, b] of [[1, 1.3], [4, 4.6], [10, 11], [20, 22], [5, 5]]) expect(movedALot(a, b), `${a} to ${b}`).toBe(false);
+  });
 });
 
 describe.each([
   ["sqlite", testDb],
   ["pglite", pgliteDb],
+  ["d1", d1Db],
 ] as [string, () => Promise<Database>][])("search console (%s)", (_name, makeDb) => {
   let rt: Runtime;
   let app: ReturnType<typeof createApp>;
@@ -151,6 +167,50 @@ describe.each([
     expect(byQuery["open source analytics"]).toMatchObject({ page: "/", revenue: 0 });
     expect(res.json.rows[2].query).toBe("open source analytics");
     expect(res.json.totals).toMatchObject({ revenue: 4900, organic_revenue: 4900 });
+  });
+
+  it("narrows the report to one landing page, and compares it with the period before", async () => {
+    const week = "from=2026-06-08&to=2026-06-14";
+    const ask = async (page: string, range = week) => (await call(`/api/sites/${siteId}/stats/search-keywords?${range}&page=${encodeURIComponent(page)}`)).json;
+
+    // Google knows this page with a slash, with a query string and without https: all of it is /pricing.
+    const pricing = await ask("https://www.example.com/pricing/?ref=mail");
+    expect(pricing.page).toBe("/pricing");
+    expect(pricing.rows.map((r: { query: string }) => r.query).sort()).toEqual(["openrev", "openrev pricing"]);
+    expect(pricing.totals).toMatchObject({ clicks: 140, impressions: 700, ctr: 0.2, revenue: 4900, organic_revenue: 4900 });
+    expect(pricing.totals.position).toBeCloseTo((2 * 50 + 4 * 30 + 1 * 20) / 100);
+    expect(pricing.previous).toMatchObject({ clicks: 140, impressions: 700, ctr: 0.2 });
+    expect(pricing.position_changed).toBe(false);
+
+    // The home page has its own numbers, and none of the money that /pricing brought in.
+    expect((await ask("/")).totals).toMatchObject({ clicks: 35, impressions: 1400, ctr: 0.025, position: 8, revenue: 0, organic_revenue: 0 });
+    expect(await ask("/Pricing")).toMatchObject({ rows: [], previous: null, position_changed: null, totals: { clicks: 0, ctr: 0, position: 0 } });
+
+    // Without a page nothing is new but the click rate and position of all keywords.
+    const all = (await call(`/api/sites/${siteId}/stats/search-keywords?${week}`)).json;
+    expect(all.totals).toMatchObject({ clicks: 175, impressions: 2100 });
+    for (const field of ["page", "previous", "position_changed"]) expect(all).not.toHaveProperty(field);
+
+    // The home page climbs from 8 to 4 and its click rate doubles: that isn't its title.
+    await rt.db.run("UPDATE search_stats SET position = position / 2, clicks = clicks * 2 WHERE site_id = ? AND page = '/' AND ts >= ?", [siteId, Date.UTC(2026, 5, 8)]);
+    const climbed = await ask("/");
+    expect(climbed).toMatchObject({ totals: { ctr: 0.05, position: 4 }, previous: { ctr: 0.025, position: 8 }, position_changed: true });
+
+    // The API and assistants say the same.
+    const key = (await call(`/api/sites/${siteId}/keys`, { body: { name: "backend" } })).json.key;
+    const headers = { Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
+    const same = { page: "/", totals: climbed.totals, previous: climbed.previous, position_changed: true };
+    const api = await app.request(`http://openrev.test/api/v1/analytics/search-keywords?${week}&page=/`, { headers });
+    expect(await api.json()).toMatchObject({ ...same, data: [{ query: "open source analytics", clicks: 70 }] });
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_search_keywords", arguments: { from: "2026-06-08", to: "2026-06-14", page: "/" } } });
+    const mcp = (await (await app.request("http://openrev.test/mcp", { method: "POST", headers, body })).json()) as { result: { content: { text: string }[] } };
+    expect(JSON.parse(mcp.result.content[0].text)).toMatchObject(same);
+
+    // Nothing to compare with when the days before aren't all synced.
+    const { oldest } = (await getSearchConsole(rt.db, siteId))!;
+    await rt.db.run("UPDATE search_console SET oldest = '2026-06-03' WHERE site_id = ?", [siteId]);
+    expect(await ask("/")).toMatchObject({ previous: null, position_changed: null, totals: { position: 4 } });
+    await rt.db.run("UPDATE search_console SET oldest = ? WHERE site_id = ?", [oldest, siteId]);
   });
 
   it("syncs the history again when the website's timezone changes, so no day counts twice", async () => {

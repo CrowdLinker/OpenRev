@@ -10,7 +10,7 @@ import { noteEffect } from "../services/before-after";
 import { aiPages } from "../services/ai-pages";
 import { crawlerReport } from "../services/crawlers";
 import { hasInstalls, installGroup, installReport } from "../services/installs";
-import { searchKeywords } from "../services/search-console";
+import { askedPage, searchKeywords } from "../services/search-console";
 import { sharedSections, SHARE_SECTIONS, type ShareSection } from "../services/sites";
 import { sharedTest, sharedTests } from "../services/test-share";
 import { hasCosts } from "../services/costs";
@@ -314,6 +314,8 @@ export function statsRoutes() {
     const report = await searchKeywords(c.get("rt").db, q, {
       limit: Number(c.req.query("limit") || 10),
       sort: sort === "revenue" || sort === "impressions" ? sort : "clicks",
+      page: askedPage(asShown(c, c.req.query("page"))),
+      hideEmails: hidesPeople(c),
     });
     return send(c, { range: rangeInfo(q, "payments"), currency: q.site.currency, ...report });
   });
