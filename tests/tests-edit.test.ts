@@ -179,9 +179,16 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     const area = o.page.locator("openrev-editor textarea");
     await o.page.locator("h1").click();
     expect(await area.inputValue()).toBe("Save 20% today");
-    await area.fill("Save <i>30%</i> today");
+    // Nothing that a website could read as code.
+    for (const code of ["Save <i>30%</i> today", "Save {{ 30 }}% today"]) {
+      await area.fill(code);
+      await o.button("Change").click();
+      expect(await o.page.locator("openrev-editor [role=alert]").innerText()).toMatch(/can't have .* some websites would read that as code/);
+      expect(await o.page.locator("h1").innerText()).toBe("Save 20% today");
+    }
+    await area.fill("Save 30% & more today");
     await o.button("Change").click();
-    expect(await o.page.locator("h1").innerText()).toBe("Save <i>30%</i> today");
+    expect(await o.page.locator("h1").innerText()).toBe("Save 30% & more today");
     // Another one can be put in its place: what's compared stays the original.
     await o.page.locator("h1").click();
     await area.fill("Save 40% today");

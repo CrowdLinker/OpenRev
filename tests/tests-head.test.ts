@@ -30,11 +30,11 @@ const tracker = (consent = false, cookieless = false) => build("script", { __HAS
 
 it("stays small", () => {
   // Raise it only on purpose: a page waits for this file.
-  expect(gzipSync(build("tests-head"), { level: 9 }).length).toBeLessThanOrEqual(4760);
+  expect(gzipSync(build("tests-head"), { level: 9 }).length).toBeLessThanOrEqual(4830);
 });
 
 const OLD = "Old headline";
-const NEW = "New <b>headline</b>";
+const NEW = 'New & "better" <3 headline';
 const H1 = "body>h1:nth-of-type(1)";
 const text = (extra: Partial<PartChange> = {}): PartChange => ({ is: "text", at: [H1], was: OLD, to: NEW, ...extra });
 /** Everyone gets the new version, and is counted. */

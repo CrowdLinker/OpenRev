@@ -1,6 +1,6 @@
 // Pages that React or Vue draws on the server and takes over in the browser. They compare each text with their own, and mind
 // when a test has changed it: with the real frameworks in a real browser. BROWSER=webkit or firefox works too.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
@@ -14,10 +14,13 @@ import { testsLine, WAIT_MS } from "../src/shared/tests-line";
 const BROWSER = (process.env.BROWSER || "chromium") as "chromium" | "webkit" | "firefox";
 const CHROME = [process.env.CHROME_PATH, "/opt/pw-browsers/chromium", "/usr/bin/google-chrome", "/usr/bin/chromium", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((path) => path && existsSync(path));
 
-type Name = "React 18" | "React 19" | "Vue" | Splits;
+type Name = "React 18" | "React 19" | "Vue" | Splits | Templates;
 /** Pages with a script that splits the headline into letters, and one where React goes away again. */
 type Splits = "no framework" | "React beside it" | "Vue beside it, on scroll" | "Vue beside it" | "React 18, its own" | "React 19, its own" | "React 19, on a click" | "React goes";
 const SPLITS: Splits[] = ["no framework", "React beside it", "Vue beside it, on scroll", "Vue beside it", "React 18, its own", "React 19, its own", "React 19, on a click", "React goes"];
+/** Pages whose own HTML is read as a template, or whose text a script puts back as HTML. What's in there can be code. */
+const TEMPLATES = ["Vue, its HTML is the template", "Vue with [[ ]]", "AngularJS", "text put back as HTML"] as const;
+type Templates = (typeof TEMPLATES)[number];
 const FRAMEWORKS: Name[] = ["React 18", "React 19", "Vue"];
 
 const REACT = `
@@ -89,6 +92,14 @@ interface Options {
 
 const text = (at: string, was: string, to: string, n = 0): PartChange => ({ is: "text", at: [at], was, to, ...(n ? { n } : {}) });
 const TITLE = text("#top", "Old headline", "New headline");
+const CODE = "constructor('window.hacked=1')()";
+// In an address, the browser encodes the quotes. It works without them too.
+const ATTACKS: Record<(typeof TEMPLATES)[number], PartChange[]> = {
+  "Vue, its HTML is the template": [text("#top", "Old headline", `{{ $emit.${CODE} }} New headline`)],
+  "Vue with [[ ]]": [text("#top", "Old headline", `[[ $emit.${CODE} ]] New headline`)],
+  AngularJS: [text("#top", "Old headline", `{{ constructor.${CODE} }} New headline`), { is: "picture", at: ["#picture"], was: "/a.png", to: `/b.png?{{constructor.constructor(toString().constructor.fromCharCode(${[..."window.hacked=1"].map((c) => c.charCodeAt(0))}))()}}` }],
+  "text put back as HTML": [text("#top", "Old headline", "New <img/src/onerror=window.hacked=1> headline")],
+};
 const LIMIT = `${WAIT_MS});`;
 const until = <T>(get: () => T | Promise<T>, check: (got: T) => void, timeout = 8000) => vi.waitFor(async () => check(await get()), { timeout, interval: 50 });
 
@@ -227,6 +238,14 @@ setTimeout(() => hydrateRoot(document.getElementById("root"), <App />, { onRecov
     client[`/${encodeURIComponent("React goes")}.js`] = build(`import * as React from "react"; import { createRoot } from "react-dom/client";
 const place = document.getElementById("widget"); const root = createRoot(place); root.render(<i>Chat</i>);
 setTimeout(() => { root.unmount(); place.append(document.querySelector("h1")); setTimeout(() => {${SPLIT}}); }, options.at);`, {});
+    const [vue, angular] = ["vue/dist/vue.global.prod.js", "angular/angular.min.js"].map((file) => readFileSync(require.resolve(file), "utf8"));
+    const mount = (more: string) => `${vue};setTimeout(() => { const app = Vue.createApp({ mounted() { window.started = true; } }); ${more} app.mount("#root"); }, options.at);`;
+    client[`/${encodeURIComponent("Vue, its HTML is the template")}.js`] = mount("");
+    client[`/${encodeURIComponent("Vue with [[ ]]")}.js`] = mount('app.config.compilerOptions.delimiters = ["[[", "]]"];');
+    client["/AngularJS.js"] = `${angular};setTimeout(() => { angular.module("shop", []); angular.bootstrap(document.getElementById("root"), ["shop"]); window.started = true; }, options.at);`;
+    // As scripts for animated headlines do it.
+    client[`/${encodeURIComponent("text put back as HTML")}.js`] = `setTimeout(() => { const h1 = document.querySelector("h1"); h1.innerHTML = h1.textContent.split(" ").map((word) => "<span>" + word + "</span>").join(" "); window.started = true; }, options.at);`;
+    for (const name of TEMPLATES) server[name] = (_, out) => void out.end(PLAIN.replace("</main>", '<img id="picture" src="/a.png" alt=""></main>'));
     for (const name of SPLITS) server[name] = (_, out) => void out.end(PLAIN);
     server.Vue = (_, out) => void renderToString(app()).then((html) => out.end(html));
     for (const file of ["tests-head", "tests-edit"]) client[`/js/script.${file}.js`] = buildSync({ entryPoints: [`src/tracker/${file}.ts`], bundle: true, write: false, format: "iife", target: ["es2020"], minify: true }).outputFiles[0].text;
@@ -316,6 +335,27 @@ setTimeout(() => { root.unmount(); place.append(document.querySelector("h1")); s
       await owner.open({ whole: true, link: "openrev_test=headline:new:a-secret-of-this-draft" });
       expect(await owner.started()).toEqual({ ...FINE, seen: [] });
       expect(await owner.page.locator("openrev-editor .bar").isVisible()).toBe(true);
+    });
+  }
+
+  for (const name of TEMPLATES) {
+    test.concurrent(`${name}: a changed text stays`, async ({ on }) => {
+      const o = await on(name);
+      await o.open();
+      expect(await o.started()).toEqual(FINE);
+      expect(await o.page.innerText("h1")).toBe("New headline");
+    });
+
+    test.concurrent(`${name}: nothing that a test can change is run as code`, async ({ on }) => {
+      const o = await on(name);
+      for (const part of ATTACKS[name]) {
+        o.parts = [part];
+        await o.open();
+        await until(o.state, (got) => expect(got.started).toBe(true));
+        await o.page.waitForTimeout(300);
+        // The original, and nobody counts.
+        expect([await o.page.evaluate("window.hacked"), await o.page.innerText("h1"), (await o.state()).seen], part.to).toEqual([undefined, "Old headline", []]);
+      }
     });
   }
 
