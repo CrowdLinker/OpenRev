@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isTestKey, isUnit, isOnPage, type LiveTest, murmur3, pickVersion, placeOf, type Version, versionAt, WHOLE } from "../src/shared/tests";
+import { loose, isTestKey, isUnit, isOnPage, type LiveTest, murmur3, pickVersion, placeOf, type Version, versionAt, WHOLE } from "../src/shared/tests";
 
 const HALF: Version[] = [["original", 5000], ["new", 5000]];
 const test: LiveTest = { key: "pricing-headline", kind: "test", versions: HALF, otherwise: "original" };
@@ -111,4 +111,17 @@ it("knows a key and an id when it sees one", () => {
   for (const bad of ["", "Pricing", "a b", "a_b", "a:b", "é", "x".repeat(41), 5, null]) expect(isTestKey(bad), String(bad)).toBe(false);
   for (const good of ["12345678", "h0123456789abcdef0123456789abcde", "A_b-c_d-"]) expect(isUnit(good), good).toBe(true);
   for (const bad of ["1234567", "1234 5678", "12345678\n", 12345678, null]) expect(isUnit(bad), String(bad)).toBe(false);
+});
+
+describe("pages that are left out", () => {
+  it("are left out in every spelling", () => {
+    for (const [page, plain] of [["/", "/"], ["///", "/"], ["/A/", "/a"], ["/a///", "/a"], ["/a//b/", "/a//b"], ["", ""]]) expect(loose(page), page).toBe(plain);
+  });
+
+  it("don't hold a server up, however long an address a visitor sends", () => {
+    const start = performance.now();
+    loose(`/a${"/".repeat(300_000)}x`);
+    // It takes a millisecond. A pattern that begins again at each slash takes half a minute.
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
 });
