@@ -5,6 +5,7 @@ import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database, Statement } from "../src/server/db/types";
 import { deleteOldHealth, healthReport, ignoreProblem, runHealthChecks, type HealthProblem } from "../src/server/services/health";
+import { erasePerson } from "../src/server/services/erase";
 import { ingestEvent } from "../src/server/services/ingest";
 import { getSite, invalidateSite, type Site } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -415,6 +416,84 @@ describe.each([
     expect(sent[0].text.split("\n")).toHaveLength(2);
     expect(sent[0].text).toContain("Most came from evil.\u200bexample.");
     await db.close?.();
+  });
+
+  it("names pages without emails, and ignores them by that name", async () => {
+    const { db, rt, sent, alert } = await setup();
+    const s = await site(db);
+    await alert(s);
+    await write(db, steady(s, "/", NOW - 20 * DAY, NOW + DAY, 420));
+    await runHealthChecks(rt, NOW);
+    const broken = ["/u/jane@shop.test/hello", "/u/bo%40shop.test/hello"];
+    await write(db, [
+      ...broken.flatMap((page) => [1, 2, 3].flatMap((h) => visit(s, NOW + h * HOUR, [`/from/p${h}@shop.test`, [page, 404]]))),
+      ...[1, 2, 3].flatMap((h) => visit(s, NOW + h * HOUR, [["/gone", 404]], { referrer: `https://mail.example/p${h}@shop.test` })),
+    ]);
+    const later = NOW + 6 * HOUR;
+    await runHealthChecks(rt, later);
+    const r = await report(db, s, later);
+    expect(r.problems.map((p) => p.target).sort()).toEqual(["/gone", "/u/[email]/hello", "/u/[email]/hello"]);
+    const page = r.problems.find((p) => p.target !== "/gone")!;
+    expect(page.title).toBe("/u/[email]/hello doesn't exist (404)");
+    expect(page.text).toContain("Most came from your page /from/[email].");
+    // Counted as one.
+    expect(page.detail.from).toEqual([{ page: "/from/[email]", visits: 3 }]);
+    expect(r.problems.find((p) => p.target === "/gone")!.detail.from).toEqual([{ address: "https://mail.example/[email]", visits: 3 }]);
+    expect(JSON.stringify([r, sent])).not.toMatch(/(@|%40)shop\.test/);
+
+    // What an earlier version stored.
+    await db.run("UPDATE health_problems SET detail = ? WHERE site_id = ? AND target = '/gone'", [JSON.stringify({ status: 404, last_bad: later, looked_at: 1, from: [{ page: "/old/jane@shop.test", visits: 1 }] }), s.id]);
+    expect((await report(db, s, later)).problems.find((p) => p.target === "/gone")!.detail.from).toEqual([{ page: "/old/[email]", visits: 1 }]);
+
+    const ignore = (ignored: boolean, target = "/u/[email]/hello") => ignoreProblem(db, s.id, { kind: "not_found", target, ignored, revenue: true });
+    expect(await ignore(true)).toBe(true);
+    expect((await report(db, s, later)).problems.map((p) => p.target)).toEqual(["/gone"]);
+    expect(await ignore(false)).toBe(true);
+    expect((await report(db, s, later)).problems).toHaveLength(3);
+    expect(await ignore(true, "/other/[email]")).toBe(false);
+  });
+
+  it("loses the pages that only an erased person had", async () => {
+    const { db, rt } = await setup();
+    const s = await site(db);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    try {
+      const jane = { visitor: `jane-${s.id}` };
+      await write(db, [
+        ...steady(s, "/", NOW - 20 * DAY, NOW, 400),
+        ...[1, 2].flatMap((h) => visit(s, NOW - h * HOUR, ["/blog", ["/gone", 404]])),
+        ...visit(s, NOW - 3 * HOUR, ["/blog", ["/gone", 404]], jane),
+        ...visit(s, NOW - 4 * HOUR, ["/orders/jane-roe", ["/gone", 404]], jane),
+        ...visit(s, NOW - 5 * HOUR, ["/u/jane@shop.test", ["/gone", 404]], jane),
+        ...visit(s, NOW - 6 * HOUR, [["/gone", 404]], { ...jane, referrer: "https://mail.example/jane-roe" }),
+        ...visit(s, NOW - 7 * HOUR, [["/gone", 404]], { referrer: "https://news.example/item" }),
+        ...visit(s, NOW - 8 * HOUR, ["/jane-listed", "/jane-opened", "/both"], jane),
+        ...visit(s, NOW - 8 * HOUR, ["/both"]),
+      ]);
+      await runHealthChecks(rt, NOW);
+      const add = (kind: string, target: string, detail: object = {}) => db.run("INSERT INTO health_problems (site_id, kind, target, started_at, level, visits, revenue, detail, ignored) VALUES (?, ?, ?, ?, 'medium', 3, 0, ?, 0)", [s.id, kind, target, NOW - DAY, JSON.stringify(detail)]);
+      for (const path of ["/jane-listed", "/jane-opened", "/both"]) await add("noindex", path);
+      await add("slow_page", "/orders/jane-roe", { metric: "lcp", p75: 9000 });
+      await add("payments_untraced", "no_checkout stripe", {});
+      const state = (pages: object[]) => ({ at: NOW, noSitemap: true, pages });
+      const [listed, opened, both] = [{ path: "/jane-listed", listed: true }, { path: "/jane-opened" }, { path: "/both" }];
+      await db.run("INSERT INTO health_runs (site_id, kind, ran_at, result) VALUES (?, 'check', ?, ?)", [s.id, NOW, JSON.stringify(state([listed, opened, both]))]);
+      const stored = async () => {
+        const rows = await db.all<{ target: string; detail: string }>("SELECT target, detail FROM health_problems WHERE site_id = ? ORDER BY target", [s.id]);
+        return { targets: rows.map((r) => r.target), gone: JSON.parse(rows.find((r) => r.target === "/gone")!.detail) };
+      };
+      const before = await stored();
+      expect(before.gone.from).toHaveLength(5);
+
+      await erasePerson(rt, s, { visitorId: jane.visitor });
+      const after = await stored();
+      expect(after.targets).toEqual(["/both", "/gone", "/jane-listed", "no_checkout stripe"]);
+      expect(after.gone).toEqual({ ...before.gone, from: [{ page: "/blog", visits: 3 }, { address: "https://news.example/item", visits: 1 }] });
+      const run = await db.first<{ result: string }>("SELECT result FROM health_runs WHERE site_id = ? AND kind = 'check'", [s.id]);
+      expect(JSON.parse(run!.result)).toEqual(state([listed, both]));
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("isn't slowed down or stopped by made-up visits and names", async () => {

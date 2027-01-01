@@ -2,7 +2,7 @@ import type { Runtime } from "../context";
 import { together } from "../db/query-budget";
 import { inBackground } from "../db/while-busy";
 import type { Database, SqlValue, Statement } from "../db/types";
-import { oneLine } from "../lib/plain";
+import { oneLine, withoutEmails } from "../lib/plain";
 import { withoutRevenue } from "../lib/revenue";
 import type { SpeedMetric } from "../lib/speed";
 import { formatLocalDate, offsetAt, resolveRange } from "../lib/time";
@@ -230,7 +230,7 @@ async function brokenPages(db: Database, site: Site, known: ProblemRow[], ignore
       if (n(ok?.last_ok) > lastBad && !comesAndGoes) continue;
       const from = new Map<string, { page?: string; address?: string; source?: string; visits: number }>();
       for (const l of mine) {
-        const link = l.previous !== null ? { page: l.previous } : l.referrer ? { address: l.referrer } : { source: l.source ?? "Direct" };
+        const link = l.previous !== null ? { page: withoutEmails(l.previous) } : l.referrer ? { address: withoutEmails(l.referrer) } : { source: l.source ?? "Direct" };
         const key = JSON.stringify(link);
         from.set(key, { ...link, visits: (from.get(key)?.visits ?? 0) + 1 });
       }
@@ -553,8 +553,16 @@ function hostOf(address: string): string {
   }
 }
 
+/** Every text in it without emails: an address can have one, such as /u/jane@example.com. */
+function emailsOut<T>(v: T): T {
+  if (typeof v === "string") return withoutEmails(v) as T;
+  if (Array.isArray(v)) return v.map(emailsOut) as T;
+  return v && typeof v === "object" ? (Object.fromEntries(Object.entries(v).map(([k, x]) => [k, emailsOut(x)])) as T) : v;
+}
+
 /** A problem in words, for the dashboard, the API and alerts. */
-export function describe<T extends Found>(f: T, timezone: string): T & { title: string; text: string; fix: string } {
+export function describe<T extends Found>(problem: T, timezone: string): T & { title: string; text: string; fix: string } {
+  const f = { ...problem, target: withoutEmails(problem.target), detail: emailsOut(problem.detail) };
   const d = f.detail;
   const page = oneLine(f.target);
   const say = (title: string, text: string, fix: string) => ({ ...f, title, text, fix });
@@ -758,6 +766,15 @@ export async function healthReport(db: Database, site: Site, opts: { revenue: bo
 /** Hides a problem from the list and from alerts, also when it comes back, or shows it again. False when there's no such problem. */
 export async function ignoreProblem(db: Database, siteId: string, p: { kind: string; target: string; ignored: boolean; revenue: boolean }): Promise<boolean> {
   if (p.kind === "payments_untraced" && !p.revenue) return false;
+  // It's named without emails (describe), so that can be more than one page.
+  const named = p.target.includes("[email]") ? await db.all<{ target: string }>("SELECT DISTINCT target FROM health_problems WHERE site_id = ? AND kind = ?", [siteId, p.kind]) : [];
+  const targets = new Set([p.target, ...named.map((r) => r.target).filter((target) => withoutEmails(target) === p.target)]);
+  let changed = false;
+  for (const target of targets) if (await ignoreOne(db, siteId, { ...p, target })) changed = true;
+  return changed;
+}
+
+async function ignoreOne(db: Database, siteId: string, p: { kind: string; target: string; ignored: boolean }): Promise<boolean> {
   // Every time it was there, so that showing it again holds too, also after it ended.
   const res = await db.run(
     `UPDATE health_problems SET ignored = ? WHERE site_id = ? AND kind = ? AND target = ?
