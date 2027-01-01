@@ -57,6 +57,7 @@ type Part = "questions" | "look" | "when";
 
 function Editor({ first, path }: { first: StoredForm; path: string }) {
   const [, navigate] = useLocation();
+  const { site } = useSite();
   const [stored, setStored] = useState(first);
   const [name, setName] = useState(first.name);
   const [config, setConfig] = useState(first.config);
@@ -174,7 +175,9 @@ function Editor({ first, path }: { first: StoredForm; path: string }) {
               ? changed
                 ? "Visitors still see the version you published last."
                 : config.when.on === "app"
-                  ? "This form is live. Your app can open it."
+                  ? site?.settings.appIds?.length
+                    ? "This form is live. Your app can open it."
+                    : "Your website has no app, so nobody can answer this form. Add yours under Settings → Tracking code → Mobile apps."
                   : "This form is live. No change to your website's code is needed."
               : "Only you see this form until it's live."}
       </p>
@@ -187,7 +190,7 @@ function Editor({ first, path }: { first: StoredForm; path: string }) {
           <Tabs<Part> size="md" tabs={[{ value: "questions", label: "Questions" }, { value: "look", label: "Look" }, { value: "when", label: "When and where" }]} value={part} onChange={setPart} />
           {part === "questions" && <Questions list={config.questions} onChange={(questions) => set({ questions })} step={step} onStep={setStep} />}
           {part === "look" && <Look config={config} set={set} />}
-          {part === "when" && <When config={config} set={set} id={stored.id} />}
+          {part === "when" && <When config={config} set={set} id={stored.id} wasInApp={stored.config.when.on === "app"} />}
           <div className="pt-2">
             <Button variant="ghost" size="sm" onClick={remove} loading={busy === "delete"} disabled={!!busy}>
               <Trash2 className="h-3.5 w-3.5" /> Delete this form
@@ -394,7 +397,7 @@ function Look({ config, set }: Setter) {
 
 // ---- when and where ---------------------------------------------------------------------
 
-function When({ config, set, id }: Setter & { id: string }) {
+function When({ config, set, id, wasInApp }: Setter & { id: string; wasInApp: boolean }) {
   const { when } = config;
   const { site } = useSite();
   const inApp = when.on === "app";
@@ -461,6 +464,8 @@ function When({ config, set, id }: Setter & { id: string }) {
       ) : (
         <Choice label="How many answers" value={config.repeat === "visit" ? "visit" : "until"} onChange={(repeat) => set({ repeat })} options={[["until", "One per visitor"], ["visit", "One per visit"]]} />
       )}
+      {/* In an app there are no pages to choose, so the list is empty, and that means all of them. */}
+      {wasInApp && !askedFor(when.on) && !config.include.length && <p className="text-sm">On your website, this form can open on every page. To keep it to some of them, write them here.</p>}
       {!inApp && <PageList label="Only on these pages" help="One per line, * is anything. Empty means every page." value={config.include} onChange={(include) => set({ include })} />}
       {!inApp && <PageList label="Not on these pages" help="For example your checkout: /checkout*" value={config.exclude} onChange={(exclude) => set({ exclude })} />}
     </Card>
