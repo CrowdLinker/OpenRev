@@ -45,7 +45,7 @@ struct TestsScreen: View {
 /// Where a change could be made, if this device were allowed to.
 private struct PairAgain: View {
     var body: some View {
-        Hint(String(localized: "This device can only look. To stop tests and turn flags on or off from here, an owner or admin of the website can pair it again with “May stop tests and turn flags on or off” ticked."))
+        Hint(String(localized: "This device can only look. To stop tests and turn flags on or off from here, an owner or admin of the website can pair it again and allow it there."))
             .padding(.horizontal, 4)
             .accessibilityIdentifier("pair-again")
     }

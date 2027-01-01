@@ -251,7 +251,7 @@ The pictures on the version's page are replaced. Nothing else of yours is delete
 
 These are the things a simulator can't show.
 
-1. **Scan the code.** In the dashboard: Account, the phone section, tick "May stop tests and turn flags on or off". Scan the code with the app. Your websites appear.
+1. **Scan the code.** In the dashboard: Account, the phone section, tick the box that lets the device stop tests and turn flags on or off. Scan the code with the app. Your websites appear.
 2. **Today.** Compare revenue and visitors with the dashboard. Pull down to refresh.
 3. **A sale.** Tap one, and check that the journey is right.
 4. **More.** Open Health, Tests and Forms. Turn a flag that nobody uses on and off again, and look at it in the dashboard.

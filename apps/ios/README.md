@@ -2,7 +2,7 @@
 
 A native app for your OpenRev. It answers "how is today going, and where did that sale come from" in a few seconds, and has the dashboard's reports a tap further: revenue and profit, whether customers stay, recordings and heatmaps, A/B tests, forms, speed and the health of your website.
 
-It changes two things of OpenRev's, each after a question: it stops a test, and turns a feature flag on or off. That takes an owner or admin of the website, who ticked "May stop tests and turn flags on or off" when pairing the device. Recordings and heatmaps need the box "May watch recordings and see heatmaps". Everything else is set up in the dashboard.
+It changes two things of OpenRev's, each after a question: it stops a test, and turns a feature flag on or off. That takes an owner or admin of the website, who allowed it when pairing the device. Recordings and heatmaps need the box "May watch recordings and see heatmaps". Everything else is set up in the dashboard.
 
 A server can bring sections along (`GET /api/v1/sections`). The app lists them at the top of "More" and shows what the server sends: text, numbers, pictures and buttons, never code. Most servers have none.
 
