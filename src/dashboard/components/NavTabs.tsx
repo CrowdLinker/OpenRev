@@ -66,6 +66,18 @@ export function NavTabs({ tabs }: { tabs: NavTab[] }) {
     return () => watch.disconnect();
   }, [names]);
 
+  // On a phone, the row begins at the open tab. Only the row moves, and only when that tab isn't in sight already.
+  const active = row.find((t) => t.active)?.href;
+  useLayoutEffect(() => {
+    const el = nav.current!;
+    const tab = el.querySelector<HTMLElement>('[data-row] > [aria-current="page"]');
+    if (!tab) return;
+    const [all, own] = [el.getBoundingClientRect(), tab.getBoundingClientRect()];
+    // Settings stays at the end, over the others.
+    const end = el.querySelector("[data-pinned]")?.getBoundingClientRect().left ?? all.right;
+    if (own.left < all.left || own.right > end) el.scrollLeft += (own.left + own.right - all.left - end) / 2;
+  }, [active, fits, names]);
+
   const more = row.slice(fits);
   const current = more.find((t) => t.active);
   const CurrentIcon = current?.icon ?? Ellipsis;
