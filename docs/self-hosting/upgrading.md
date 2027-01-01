@@ -20,6 +20,7 @@ Database migrations run automatically when the new version starts (or on the fir
 use them:
 
 - **A test that changes the page in the browser** needs one more piece of code in the page's head. The test's page shows it.
+  If your website shows the versions in its own code, it needs [a small file](../tracking/tests-in-code.md) instead.
 - **The script through your own domain:** let through
   [the files and addresses for tests](../tracking/proxy.md#files-and-addresses-for-optional-features), and keep the files' names.
 - **What others can see:** your website needs to know which tests are on, so their key, pages and changes are public while
