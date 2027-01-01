@@ -6,6 +6,7 @@ import { sha256Hex } from "../lib/crypto";
 import { randomId, randomToken, uuid } from "../lib/ids";
 import { isValidTimezone, resolveRange } from "../lib/time";
 import { publicHttpsUrl } from "../lib/net";
+import { say } from "../lib/plain";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { REVENUE_ALERT, REVENUE_GRANT, REVENUE_HIDDEN, REVENUE_SHARE, withoutRevenue } from "../lib/revenue";
 import { isEmail, sanitizeGoalName } from "../lib/validate";
@@ -549,16 +550,18 @@ export function siteRoutes() {
     let emailed = false;
     let emailError: string | undefined;
     if (emailEnabled(rt)) {
-      const inviter = user.name || user.email;
+      // For whoever gets this, all of it comes from a stranger.
+      const inviter = say`${user.name || user.email}`;
+      const website = say`${site.domain}`;
       try {
         await sendEmail(rt, {
           to: email,
-          subject: `You've been invited to ${site.name.replace(/\s+/g, " ")} on OpenRev`,
+          subject: say`You've been invited to ${site.name} on OpenRev`,
           html:
-            `<p>${escapeHtml(inviter)} invited you to view analytics for <b>${escapeHtml(site.domain)}</b> on OpenRev.</p>` +
+            `<p>${escapeHtml(inviter)} invited you to view analytics for <b>${escapeHtml(website)}</b> on OpenRev.</p>` +
             `<p><a href="${escapeHtml(url)}">Accept invitation →</a></p>` +
             `<p style="color:#888;font-size:12px">This invitation is for ${escapeHtml(email)} and expires in 14 days.</p>`,
-          text: `${inviter} invited you to view analytics for ${site.domain} on OpenRev.\n\nAccept the invitation: ${url}\n\nThis invitation is for ${email} and expires in 14 days.`,
+          text: `${inviter} invited you to view analytics for ${website} on OpenRev.\n\nAccept the invitation: ${url}\n\nThis invitation is for ${email} and expires in 14 days.`,
         });
         emailed = true;
       } catch (err) {

@@ -1,6 +1,7 @@
 import type { Context, Hono } from "hono";
 import { rightMissing } from "../../shared/phone-rights";
 import type { AppEnv } from "../context";
+import { withoutPeople } from "../lib/link-privacy";
 import { readPicture, type Device } from "../services/heat-pictures";
 import { FEW_VIEWS, heatAnswer, OFF } from "../services/heatmap";
 import { listRecordings, PAGE, recordingDetails, SHOWS } from "../services/recordings";
@@ -13,7 +14,7 @@ import { hostileFile, partFile } from "./replay";
 /**
  * Recordings and the pictures of heatmaps for OpenRev's phone apps. Every key is refused, except a phone whose person ticked
  * the box for it in the dashboard, and only while that person may watch them there too. Visitors have no names and no email
- * addresses here: a phone gets lost more easily.
+ * addresses here, also none that are in a page's address: a phone gets lost more easily.
  */
 
 type Who = { site: Site; role: Role; canSeeRevenue: boolean };
@@ -65,7 +66,7 @@ export function addV1WatchRoutes(
     const q = await buildStatsQuery(db, site, range, { revenue });
     const found = await listRecordings(db, q, { show, page, visitor, payment, device }, { revenue, offset, limit: Math.min(limit || PAGE, MOST) });
     if (!found || found === "too_many") fail(400, "Too many filters");
-    return ok(c, found.recordings.map(shown), { on: replaySettings(site.settings).enabled, more: found.more, currency: site.currency, range: rangeInfo(q, "payments") });
+    return ok(c, withoutPeople(found.recordings.map(shown)), { on: replaySettings(site.settings).enabled, more: found.more, currency: site.currency, range: rangeInfo(q, "payments") });
   });
 
   app.get("/recordings/:id", async (c) => {
@@ -74,13 +75,13 @@ export function addV1WatchRoutes(
     if (!found) fail(404, "Recording not found. It may have been deleted since.");
     return ok(
       c,
-      {
+      withoutPeople({
         recording: shown(found.recording),
         events: found.events.map(({ ts, type, name, path }) => ({ ts: Number(ts), type, name, path })),
         // Not what it says about the sale: some providers put the customer's name there.
         payments: found.payments.map(({ ts, type, revenue }) => ({ ts: Number(ts), type, revenue: Number(revenue) })),
         others: found.others.map(({ id, started_at, last_at, pages }) => ({ id, started_at: Number(started_at), ended_at: Number(last_at), pages: Number(pages) })),
-      },
+      }),
       { currency: site.currency },
     );
   });
