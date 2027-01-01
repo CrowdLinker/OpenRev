@@ -4,8 +4,9 @@
 //   node apps/ios/scripts/store-previews.mjs <folder with the film> <iphone|ipad> <where to write> [<only this video>]
 //
 // Needs ffmpeg, Playwright's Chromium and the font Inter. Writes an mp4 and a sheet with a picture of each second per video.
-import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import plans from "./store-previews.plan.mjs";
@@ -26,6 +27,52 @@ const ffmpeg = (...args) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel",
 const browser = await chromium.launch();
 const tab = await browser.newPage();
 
+/** The film in the video's size, with an even pace. The simulator's recorder stores every picture and every moment, but not
+ *  which belongs to which: in their own order they fit again. */
+async function timed(name) {
+  const film = join(from, `${name}.mp4`);
+  const even = join(from, `${name}.timed.mp4`);
+  if (existsSync(even)) return even;
+  const list = spawnSync("ffprobe", ["-v", "error", "-select_streams", "v", "-show_entries", "packet=pts_time", "-of", "json", film], { maxBuffer: 2 ** 30 });
+  const moments = JSON.parse(list.stdout)
+    .packets.map((packet) => Number(packet.pts_time))
+    .sort((a, b) => a - b);
+  const { width, height } = size;
+  const fits = `${phone ? "" : "transpose=2,"}scale=${width}:${height}:force_original_aspect_ratio=increase:flags=lanczos:out_color_matrix=bt709:out_range=tv,crop=${width}:${height},format=yuv420p,setpts=N/${rate}/TB`;
+  const reads = spawn("ffmpeg", ["-v", "error", "-i", film, "-vf", fits, "-fps_mode", "passthrough", "-f", "rawvideo", "-"], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const raw = ["-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", `${width}x${height}`, "-r", String(rate), "-i", "-"];
+  const colors = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"];
+  const writes = spawn("ffmpeg", ["-v", "error", "-y", ...raw, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "6", ...colors, `${even}.part.mp4`], {
+    stdio: ["pipe", "ignore", "inherit"],
+  });
+  const bytes = (width * height * 3) / 2;
+  let read = 0;
+  let written = 0;
+  let picture = Buffer.allocUnsafe(bytes);
+  let filled = 0;
+  for await (const chunk of reads.stdout) {
+    for (let at = 0; at < chunk.length; ) {
+      const part = chunk.copy(picture, filled, at);
+      at += part;
+      filled += part;
+      if (filled < bytes) continue;
+      // It stays on the screen until the next one's moment.
+      const until = (moments[++read] ?? moments.at(-1) + 1 / rate) - moments[0];
+      for (; written / rate < until - 0.0001; written++) if (!writes.stdin.write(picture)) await once(writes.stdin, "drain");
+      picture = Buffer.allocUnsafe(bytes);
+      filled = 0;
+    }
+  }
+  if (read !== moments.length) throw new Error(`${name}: ${read} pictures, but ${moments.length} moments`);
+  writes.stdin.end();
+  const [code] = await once(writes, "close");
+  if (code) throw new Error(`${name}: ffmpeg failed`);
+  renameSync(`${even}.part.mp4`, even);
+  return even;
+}
+
 /** How much of the picture changed from each frame to the next. */
 function changes(film) {
   const [width, height] = [96, 96];
@@ -41,14 +88,34 @@ function changes(film) {
   return changed;
 }
 
-/** When the screen turned light in the film: it turned dark five seconds earlier, which can be before the first frame. */
-function light(changed) {
-  const turns = [];
-  for (let frame = 1; frame < Math.min(changed.length, 40 * rate); frame++) {
-    if (changed[frame] > 1.5 && !(frame / rate - turns.at(-1) < 2)) turns.push(frame / rate);
+/** Where the notes of the test are in the film, which begins with the first change on the screen. That's about when the
+ *  simulator turned dark, five seconds before it turned light again. To be exact, the two are laid over each other: after each tap something moves, and in a scene nothing does until the next one. */
+function begin(marks, changed, light) {
+  const moves = (frame) => changed[frame] > 0.3;
+  const count = (start, end) => {
+    let found = 0;
+    for (let frame = Math.round(start * rate); frame < end * rate; frame++) if (moves(frame)) found++;
+    return found;
+  };
+  const first = marks[0].at;
+  const span = marks.at(-1).at - first;
+  let best = { score: -Infinity };
+  const about = first - light + 7;
+  for (let start = about - 6; start < about + 6 && start + span < changed.length / rate; start += 0.1) {
+    let score = 0;
+    for (const [i, mark] of marks.entries()) {
+      const at = start + mark.at - first;
+      const next = marks[i + 1] ? start + marks[i + 1].at - first : at + 3;
+      if (mark.x !== undefined) score += count(at, at + 3) ? 1 : -1;
+      else if (!["plays", "error"].includes(mark.name)) score -= Math.min(1, count(at, next) / 10);
+    }
+    if (score > best.score + 0.001) best = { score, from: start, to: start };
+    else if (score > best.score - 0.001 && start - best.to < 0.15) best.to = start;
   }
-  if (!turns.length) throw new Error("The film doesn't show when the screen turned light");
-  return turns[1] - turns[0] < 8 ? turns[1] : turns[0];
+  const taps = marks.filter((mark) => mark.x !== undefined).length;
+  console.log(`  ${best.score.toFixed(1)} of ${taps} taps found, between ${best.from.toFixed(1)} and ${best.to.toFixed(1)} s`);
+  if (best.score < taps - 1.5) throw new Error("The test's notes don't fit the film");
+  return first - (best.from + best.to) / 2;
 }
 
 async function caption(file, { text, small }) {
@@ -89,10 +156,19 @@ async function dots() {
 }
 
 async function make(name, plan) {
-  const film = join(from, `${name}.mp4`);
+  const film = await timed(name);
   const changed = changes(film);
-  const began = Number(readFileSync(join(from, `${name}.light`), "utf8")) - light(changed);
-  const marks = Object.fromEntries(JSON.parse(readFileSync(join(from, `${name}.json`), "utf8")).map((mark) => [mark.name, { ...mark, at: mark.at - began }]));
+  const notes = JSON.parse(readFileSync(join(from, `${name}.json`), "utf8"));
+  const began = begin(notes, changed, Number(readFileSync(join(from, `${name}.light`), "utf8")));
+  // A test measures an iPad that lies on its side as if it stood.
+  const upright = (x, y) => (phone || x === undefined ? [x, y] : [(y * size.height) / size.width, 1 - (x * size.width) / size.height]);
+  const marks = Object.fromEntries(
+    notes.map((mark) => {
+      const [x, y] = upright(mark.x, mark.y);
+      const [toX, toY] = upright(mark.toX, mark.toY);
+      return [mark.name, { ...mark, x, y, toX, toY, at: mark.at - began }];
+    }),
+  );
   // The test says when it asked for a tap. The screen answers a little later, and that's when the finger was there.
   for (const mark of Object.values(marks)) {
     if (mark.x === undefined) continue;
@@ -118,6 +194,7 @@ async function make(name, plan) {
     length = cut.shown + cut.length;
     return cut;
   });
+  console.log(`  ${cuts.map((cut, i) => `${plan.cuts[i][0]} ${cut.length.toFixed(1)}`).join(", ")}: ${length.toFixed(1)} s`);
   /** Where a moment of the film is in the video. */
   const shown = (time) => {
     const cut = cuts.find((c) => time >= c.start - 0.001 && time <= c.end + 0.001);
@@ -127,12 +204,9 @@ async function make(name, plan) {
 
   const inputs = ["-i", film];
   const filters = [];
-  const turned = phone ? "" : "transpose=2,";
-  filters.push(`[0:v]fps=${rate}:start_time=0,split=${cuts.length}${cuts.map((_, i) => `[f${i}]`).join("")}`);
+  filters.push(`[0:v]split=${cuts.length}${cuts.map((_, i) => `[f${i}]`).join("")}`);
   for (const [i, cut] of cuts.entries()) {
-    filters.push(
-      `[f${i}]trim=start=${cut.start}:end=${cut.end},setpts=(PTS-STARTPTS)/${cut.speed},fps=${rate},${turned}scale=${size.width}:${size.height}:force_original_aspect_ratio=increase:flags=lanczos:out_color_matrix=bt709:out_range=tv,crop=${size.width}:${size.height},setsar=1,format=yuv420p,settb=1/${rate}[c${i}]`,
-    );
+    filters.push(`[f${i}]trim=start=${cut.start}:end=${cut.end},setpts=(PTS-STARTPTS)/${cut.speed},fps=${rate},setsar=1,format=yuv420p,settb=1/${rate}[c${i}]`);
   }
   let last = "c0";
   for (const [i, cut] of cuts.entries()) {

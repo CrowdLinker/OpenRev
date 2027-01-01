@@ -36,6 +36,7 @@ final class PreviewUITests: AppTestCase {
 
     /// Nothing moves from here on, for so long that it can be read.
     private func scene(_ name: String, _ seconds: TimeInterval) {
+        XCTAssertTrue(text(containing: "Still waiting").waitForNonExistence(timeout: 60))
         Thread.sleep(forTimeInterval: 1.5)
         marks.append(Mark(at: Date().timeIntervalSince1970, name: name))
         Thread.sleep(forTimeInterval: seconds)
@@ -94,7 +95,13 @@ final class PreviewUITests: AppTestCase {
     }
 
     func testMoney() throws {
-        try begin()
+        // A renewal has no way to the payment to show. The demo makes up other sales every few minutes.
+        let sale = app.buttons.matching(NSPredicate(format: "label CONTAINS 'from ' AND NOT label CONTAINS 'Renewal' AND NOT label CONTAINS 'from Direct'")).firstMatch
+        for attempt in 0..<10 {
+            if attempt > 0 { Thread.sleep(forTimeInterval: 45) }
+            try begin()
+            if sale.exists { break }
+        }
         // Once the test that ended was looked at, Today begins with the money.
         if element("attention").waitForExistence(timeout: 10) {
             settled(element("attention")).tap()
@@ -102,7 +109,6 @@ final class PreviewUITests: AppTestCase {
             back()
             XCTAssertTrue(element("attention").waitForNonExistence(timeout: 20))
         }
-        let sale = app.buttons.matching(NSPredicate(format: "label CONTAINS 'from ' AND NOT label CONTAINS 'Renewal' AND NOT label CONTAINS 'from Direct'")).firstMatch
         wait(sale)
         XCTAssertTrue(sale.isHittable)
         rehearse(sale, until: text(containing: "Paid"))
@@ -175,8 +181,6 @@ final class PreviewUITests: AppTestCase {
         tap("recording", button("label CONTAINS %@", "Rage clicks"))
         wait(app.webViews.buttons["Pause"], 90)
         marks.append(Mark(at: Date().timeIntervalSince1970, name: "plays"))
-        wait(app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Something went wrong'")).firstMatch, 120)
-        marks.append(Mark(at: Date().timeIntervalSince1970, name: "error"))
         wait(app.webViews.buttons["Play"], 150)
         back()
         go(to: "heatmaps")
