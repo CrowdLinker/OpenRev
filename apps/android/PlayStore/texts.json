@@ -62,11 +62,11 @@
     "More, Tests, \"Shorter sign-up form\": you can stop it. The app asks first."
   ],
   "signInServer": [
-    "The app shows reports of an OpenRev (web analytics) its user already has. It creates no accounts.",
-    "Tap \"Connect your OpenRev\". Address: the username given here, then Continue. Token: the password given here, then Connect. With it you can also stop a test and change the feature flag.",
-    "All data in it is made up.",
-    "The camera only scans a code that connects the app. Typing works too.",
-    "The app sells nothing and links to no purchase. Payments in it are sales on the user's own website."
+    "Don't open the address in a browser: it's for the app only. There is no username.",
+    "Tap \"Connect your OpenRev\". Address: the \"username\" given here, then Continue. Token: the \"password\" given here, then Connect.",
+    "The app shows reports of an OpenRev (web analytics) its user already has. It creates no accounts. All data is made up. You can stop a test and change the flag.",
+    "The camera only scans a code that connects the app.",
+    "The app sells nothing. Its payments are sales on the user's own website."
   ],
   "alt": {
     "feature-1024x500.jpg": "See what makes you money: the app's Today and A/B test screens.",
