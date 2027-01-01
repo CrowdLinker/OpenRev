@@ -56,6 +56,8 @@ minutes, and a new one replaces it. Any app or script can use it:
 
 - `POST /pair` with `{ "code": "…", "device": "Jane's iPhone" }` needs no key. It returns a new account token in
   `data.token`, listed under **Account tokens** with the device's name, or `400` when the code can't be used.
+  `data.rights` lists what the person who showed the code allowed beyond reading reports: `tests` for
+  [stopping tests and turning flags on or off](#tests-and-flags).
 - `DELETE /pair` deletes the account token that makes the call, to sign the app out.
 
 ### Whose token it is
@@ -69,7 +71,9 @@ minutes, and a new one replaces it. Any app or script can use it:
 - `id`: the person's id in this OpenRev. It stays the same for all their tokens.
 - `external_id`: the id your [sign-in proxy](../self-hosting/proxy-sign-in.md) gave for them (`sub`), or `null` if they never
   came through one.
-- `rights`: what the token may do beyond what every account token of this person may. It's empty for now.
+- `rights`: what the token may do beyond what every account token of this person may. `tests` is for
+  [stopping tests and turning flags on or off](#tests-and-flags). Only phones have any, if someone allowed it when they
+  connected the phone. New ones can come, so ignore those you don't know.
 
 For their role on each website, use [`GET /websites`](#websites).
 
@@ -545,6 +549,55 @@ Goals with visitors, completions, conversion rate and revenue from visitors who 
 The properties sent with a goal, such as the plan of each `trial_started`. `data` lists each property as `key` with its
 `values`: `value`, `completions` and `visitors`, up to 100 values with the most visitors first. It reads the latest
 20,000 completions in the range. A goal without properties, or without completions, gives an empty list.
+
+## Tests and flags
+
+[A/B tests and feature flags](../features/tests.md) of the website. Times are in epoch ms.
+
+### `GET /tests`
+
+All of them, the newest first, drafts too. `can_change` next to `data` says whether this key may use the two calls below.
+
+- `id`, `key`, `kind` (`test` or `flag`), `name`, `about`, `started_at`, `ended_at` and `updated_at`.
+- `status`: `draft`, `live`, `ended` or `kept` (everyone gets the new version until you've built it in). A flag is `live`
+  when it's on, and `draft` when it's off.
+- `versions`: each `name` with its `share_percent`. While a flag is off, that's the share it would have.
+- Tests also have `pages` (empty: every page), `not`, `goal` (`null`: purchases decide), `weeks`, `ends_at` and `kept_at`.
+- `outcome` says in a few words what came of a test, and `outcome_code` says the same for your code: `new`, `original`,
+  `none`, `too_few`, `untrusted`, `waiting` (decided a day after the end), `stopped`, `harm` or `page_gone`. Both are `null`
+  while it runs.
+
+### `GET /tests/{key}`
+
+One of them, by its key or `id`, as `test`. `report` is what its page in the dashboard says, and `null` for flags and drafts:
+
+- `answer` and `advice` say what came of it, and `warnings` what to know about the numbers. Show them as they are.
+- `state` is `running`, `waiting`, `decided`, `stopped`, `harm` or `gone`. `verdict` is only there once it's `decided`.
+- While it runs, `versions` only have their `visitors`, and `conversions` is of both together: a version that leads early
+  often isn't better in the end. Later each version has its `conversions`, `rate`, `money` and `money_per_visitor`.
+- `difference` is the change in the share who converted (`0.25` is 25% more) with the range it's likely in, `low` to `high`.
+  `money_difference` is the same for money, as an amount per visitor instead of a share. It's `null` with too few buyers.
+- `counts` is `visits` on a website without cookies.
+- `early` means that refunds can still change it, until `final_at`.
+
+`ask` has the questions to ask before someone changes it, with a `title`, a `text` and the words for the `button`: `stop`
+for a test, `on` or `off` for a flag. It's only there when the key may do that.
+
+Keys that can't see revenue get no amounts. Of a test on purchases they get only its visitors, and it's marked `hidden`.
+
+### `POST /tests/{key}/stop`, `PATCH /tests/{key}`
+
+For a phone in a hurry. Only a token that was made [with a code](#signing-an-app-in-with-a-code) can do this, and only if
+**May stop tests and turn flags on or off** was on when the code was shown. Its user has to be an owner or admin of the
+website. Every other key gets `403`. Making, starting and editing tests stays in the dashboard.
+
+- `POST /tests/{key}/stop` ends a running test, without a result, or stops showing the new version to everyone. It can't go
+  on afterwards. When it's over already, the answer is the same, so you can send it again.
+- `PATCH /tests/{key}` turns a flag on or off: `{ "on": false }`. `{ "share_percent": 25 }` changes who has it, from 0 to 100.
+  Both can come together. With the `updated_at` you read, it answers `409` if someone changed the flag since.
+
+Both answer with the test or flag as it is now, and with `409` and the reason when it can't be done. A change reaches your
+website within about 90 seconds.
 
 ## Who saw a test
 

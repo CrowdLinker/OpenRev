@@ -11,6 +11,7 @@ import { OpenCount, ShareLinks, TabPicker, type ShareLinkList } from "../compone
 import { NoteEffectModal } from "../components/NoteEffect";
 import { MobileAppsSettings } from "../components/MobileApps";
 import { SocialSettings } from "../components/Social";
+import { cleanRights, PHONE_RIGHTS } from "../../shared/phone-rights";
 import { checkoutFor } from "../../shared/checkout";
 import { LastTest, TestAccount } from "../components/TestPayments";
 import {
@@ -1327,6 +1328,9 @@ function TeamSettings({ site }: { site: Site }) {
 
 // ---------------------------------------------------------------------------
 
+/** What a phone's token may do. Other keys have none. */
+const readKeyRights = (key: Row) => cleanRights(key.rights);
+
 export function KeysList({
   listPath,
   createPath,
@@ -1380,6 +1384,11 @@ export function KeysList({
             <KeyRound className="h-4 w-4 text-zinc-400" />
             <span className="flex-1">
               {k.name} <code className="code ml-1">{k.prefix}…</code>
+              {readKeyRights(k).map((right) => (
+                <span key={right} className="mt-0.5 block text-xs text-zinc-500">
+                  {PHONE_RIGHTS[right].label}
+                </span>
+              ))}
             </span>
             <span className="text-xs text-zinc-400">{k.last_used_at ? `used ${timeAgo(Number(k.last_used_at))}` : "never used"}</span>
             <button
