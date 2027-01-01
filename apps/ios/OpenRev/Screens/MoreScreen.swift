@@ -105,7 +105,14 @@ struct AttentionScreen: View {
 
     var body: some View {
         ReportPage(reading: watch.health, title: "Needs attention") {
-            Card { Lined(items: watch.attention(opened: app.openedTests)) { item in LinkRow(route: item.route) { AttentionLabel(item: item) } } }
+            let all = watch.attention(opened: app.openedTests)
+            Card {
+                if all.isEmpty {
+                    EmptyNote("Nothing needs you right now.")
+                } else {
+                    Lined(items: all) { item in LinkRow(route: item.route) { AttentionLabel(item: item) } }
+                }
+            }
         }
     }
 }
