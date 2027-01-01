@@ -43,6 +43,8 @@ final class Client: @unchecked Sendable {
     static let retryDelays: [Double] = [10_000, 20_000, 40_000, 60_000, 120_000, 300_000]
 
     let queue = DispatchQueue(label: "io.github.crowdlinker.openrev", qos: .utility)
+    /// Set on `queue`, and so nowhere else.
+    private let onQueue = DispatchSpecificKey<Bool>()
     private let info: AppInfo
     private let store: Store
     private let transport: any Transport
@@ -124,6 +126,7 @@ final class Client: @unchecked Sendable {
         self.clock = clock
         self.minEngaged = minEngaged
         self.log = log
+        queue.setSpecific(key: onQueue, value: true)
         connectTests()
     }
 
@@ -247,7 +250,7 @@ final class Client: @unchecked Sendable {
     /// The version of a test, or "on" or "off" for a flag. Answers at once: nothing on the queue waits for the network.
     func version(_ key: String) -> String {
         if let version = tests.known(key) { return version }
-        return queue.sync {
+        return now {
             guard load() else { return "original" }
             return tests.version(key)
         }
@@ -303,7 +306,12 @@ final class Client: @unchecked Sendable {
 
     /// Waits until every call so far is on disk. Takes milliseconds: nothing on the queue waits for the network.
     func finishWriting() {
-        queue.sync {}
+        now {}
+    }
+
+    /// Runs the block on the queue and waits for it. Waiting for the queue on the queue itself would crash the app.
+    private func now<T>(_ block: () -> T) -> T {
+        DispatchQueue.getSpecific(key: onQueue) == true ? block() : queue.sync(execute: block)
     }
 
     // MARK: State, on the queue

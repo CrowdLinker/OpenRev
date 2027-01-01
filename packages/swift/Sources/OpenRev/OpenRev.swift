@@ -11,7 +11,7 @@ import Foundation
 /// Guide: https://github.com/CrowdLinker/OpenRev/blob/main/docs/tracking/ios-and-mac.md
 public enum OpenRev {
     /// The SDK's version.
-    public static let version = "0.2.0"
+    public static let version = "0.6.0"
 
     private static let current = Current()
 
