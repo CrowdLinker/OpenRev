@@ -21,8 +21,6 @@ interface From {
 export async function erasePages(db: Database, siteId: string, visitors: string[], now = Date.now()): Promise<Statement[]> {
   const rows = (await db.all<{ kind: string; target: string; started_at: number; detail: string }>("SELECT kind, target, started_at, detail FROM health_problems WHERE site_id = ? AND kind <> 'script_error'", [siteId])).map((r) => ({
     ...r,
-    // Of another host too: the page is what comes after it.
-    path: r.target.includes("/") ? r.target.slice(r.target.indexOf("/")) : "",
     parsed: JSON.parse(r.detail) as { from?: From[] },
   }));
   const run = await db.first<{ ran_at: number; result: string | null }>("SELECT ran_at, result FROM health_runs WHERE site_id = ? AND kind = 'check'", [siteId]);
@@ -31,8 +29,20 @@ export async function erasePages(db: Database, siteId: string, visitors: string[
   // The website's own, whoever opens them.
   const own = new Set(["/", ...pages.filter((p) => p.listed).map((p) => p.path)]);
 
+  /** Where a name comes from. */
+  interface Where {
+    column: string;
+    from: string;
+    time: string;
+  }
+  const views = "events WHERE site_id = ? AND type = 'pageview'";
+  const PATH: Where = { column: "path", from: views, time: "ts" };
+  /** A page of another host than the website's own domain is named with it (pageName in health.ts). */
+  const HOSTED: Where = { column: "(hostname || path)", from: views, time: "ts" };
+  const REFERRER: Where = { column: "referrer", from: "sessions WHERE site_id = ?", time: "started_at" };
+
   /** Of what's named, what only they had. Details may have it without its emails. */
-  const onlyTheirs = async (named: (string | undefined)[], column: "path" | "referrer", from: string, time: string) => {
+  const onlyTheirs = async (named: (string | undefined)[], { column, from, time }: Where) => {
     const names = new Set(named.filter(Boolean));
     if (!names.size) return [];
     const had = await db.all<{ name: string }>(`SELECT DISTINCT ${column} AS name FROM ${from} AND ${column} IS NOT NULL AND visitor_id IN (${marks(visitors)})`, [siteId, ...visitors]);
@@ -46,18 +56,37 @@ export async function erasePages(db: Database, siteId: string, visitors: string[
     }
     return theirs.filter((name) => !others.has(name));
   };
+  /** What no longer names anyone who's left. Without its email, a name can be that of several people. */
+  const namesGone = async (only: string[], named: (string | undefined)[], { column, from, time }: Where) => {
+    const shared = [...new Set(only.map(withoutEmails))].filter((name) => name.includes("[email]") && named.includes(name));
+    const left = new Set<string>();
+    for (let i = 0; i < shared.length; i += 50) {
+      const starts = [...new Set(shared.slice(i, i + 50).map((name) => name.slice(0, name.indexOf("[email]"))))];
+      const found = await db.all<{ name: string }>(
+        `SELECT DISTINCT ${column} AS name FROM ${from} AND ${time} >= ? AND visitor_id NOT IN (${marks(visitors)}) AND (${column} LIKE '%@%' OR ${column} LIKE '%!%40%' ESCAPE '!')
+           AND (${starts.map((s) => `SUBSTR(${column}, 1, ${[...s].length}) = ?`).join(" OR ")}) LIMIT 5000`,
+        [siteId, now - 30 * DAY, ...visitors, ...starts],
+      );
+      for (const r of found) left.add(withoutEmails(r.name));
+    }
+    return [...only, ...shared.filter((name) => !left.has(name))];
+  };
   const froms = rows.flatMap((r) => r.parsed.from ?? []);
-  const paths = await onlyTheirs([...rows.map((r) => r.path), ...froms.map((f) => f.page), ...pages.map((p) => p.path)], "path", "events WHERE site_id = ? AND type = 'pageview'", "ts");
-  const addresses = await onlyTheirs(froms.map((f) => f.address), "referrer", "sessions WHERE site_id = ?", "started_at");
-  if (!paths.length && !addresses.length) return [];
+  const [fromPages, fromAddresses] = [froms.map((f) => f.page), froms.map((f) => f.address)];
+  // Others have no page: a reason, or nothing.
+  const targets = rows.map((r) => r.target).filter((target) => target.includes("/"));
+  const paths = await onlyTheirs([...targets.filter((t) => t.startsWith("/")), ...fromPages, ...pages.map((p) => p.path)], PATH);
+  const hosted = await onlyTheirs(targets.filter((t) => !t.startsWith("/")), HOSTED);
+  const addresses = await onlyTheirs(fromAddresses, REFERRER);
+  if (!paths.length && !hosted.length && !addresses.length) return [];
 
-  const gone = new Set(paths);
-  const goneFrom = new Set([...paths, ...addresses].flatMap((name) => [name, withoutEmails(name)]));
+  const gone = new Set([...paths, ...hosted]);
+  const goneFrom = new Set([...(await namesGone(paths, fromPages, PATH)), ...(await namesGone(addresses, fromAddresses, REFERRER))]);
   const statements: Statement[] = [];
   for (const r of rows) {
     const which = "WHERE site_id = ? AND kind = ? AND target = ? AND started_at = ?";
     const params = [siteId, r.kind, r.target, r.started_at];
-    if (gone.has(r.path)) {
+    if (gone.has(r.target)) {
       statements.push({ sql: `DELETE FROM health_problems ${which}`, params });
       continue;
     }

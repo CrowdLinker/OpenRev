@@ -451,6 +451,14 @@ describe.each([
     expect(await ignore(false)).toBe(true);
     expect((await report(db, s, later)).problems).toHaveLength(3);
     expect(await ignore(true, "/other/[email]")).toBe(false);
+
+    // However many pages that is, it takes few queries: D1 allows 50.
+    for (let i = 0; i < 60; i++) await db.run("INSERT INTO health_problems (site_id, kind, target, started_at, level, visits, revenue, detail, ignored) VALUES (?, 'not_found', ?, ?, 'medium', 3, 0, '{}', 0)", [s.id, `/many/p${i}@shop.test`, later]);
+    let asked = 0;
+    const counting = new Proxy(db, { get: (of, key) => (typeof of[key as keyof Database] === "function" ? (...args: unknown[]) => (asked++, (of[key as keyof Database] as (...a: unknown[]) => unknown)(...args)) : of[key as keyof Database]) });
+    expect(await ignoreProblem(counting, s.id, { kind: "not_found", target: "/many/[email]", ignored: true, revenue: true })).toBe(true);
+    expect(asked).toBeLessThan(5);
+    expect(await db.first("SELECT COUNT(*) AS n FROM health_problems WHERE site_id = ? AND target LIKE '/many/%' AND ignored = 0", [s.id])).toMatchObject({ n: 0 });
   });
 
   it("loses the pages that only an erased person had", async () => {
@@ -469,10 +477,22 @@ describe.each([
         ...visit(s, NOW - 7 * HOUR, [["/gone", 404]], { referrer: "https://news.example/item" }),
         ...visit(s, NOW - 8 * HOUR, ["/jane-listed", "/jane-opened", "/both"], jane),
         ...visit(s, NOW - 8 * HOUR, ["/both"]),
+        // The same path on other hosts is another page.
+        ...visit(s, NOW - 8 * HOUR, ["/both"], { ...jane, host: "jane.shop.test" }),
+        ...visit(s, NOW - 8 * HOUR, ["/team"], { ...jane, host: "eu.shop.test" }),
+        ...visit(s, NOW - 9 * HOUR, ["/team"], { host: "eu.shop.test" }),
+        // Others with an email in the address count in the same line.
+        ...visit(s, NOW - 9 * HOUR, ["/from/jane@shop.test", ["/away", 404]], jane),
+        ...["bo", "kim"].flatMap((who) => visit(s, NOW - 9 * HOUR, [`/from/${who}@shop.test`, ["/away", 404]])),
+        // But not when what's around it is another.
+        ...visit(s, NOW - 9 * HOUR, ["/from/jane@shop.test/roe", ["/away", 404]], jane),
+        ...visit(s, NOW - 9 * HOUR, [["/away", 404]], { ...jane, referrer: "https://mail.example/jane@shop.test" }),
+        ...visit(s, NOW - 9 * HOUR, [["/away", 404]], { referrer: "https://mail.example/bo@shop.test" }),
       ]);
       await runHealthChecks(rt, NOW);
       const add = (kind: string, target: string, detail: object = {}) => db.run("INSERT INTO health_problems (site_id, kind, target, started_at, level, visits, revenue, detail, ignored) VALUES (?, ?, ?, ?, 'medium', 3, 0, ?, 0)", [s.id, kind, target, NOW - DAY, JSON.stringify(detail)]);
       for (const path of ["/jane-listed", "/jane-opened", "/both"]) await add("noindex", path);
+      for (const page of ["jane.shop.test/both", "eu.shop.test/team"]) await add("page_error", page, { status: 500, last_bad: NOW });
       await add("slow_page", "/orders/jane-roe", { metric: "lcp", p75: 9000 });
       await add("payments_untraced", "no_checkout stripe", {});
       const state = (pages: object[]) => ({ at: NOW, noSitemap: true, pages });
@@ -480,14 +500,16 @@ describe.each([
       await db.run("INSERT INTO health_runs (site_id, kind, ran_at, result) VALUES (?, 'check', ?, ?)", [s.id, NOW, JSON.stringify(state([listed, opened, both]))]);
       const stored = async () => {
         const rows = await db.all<{ target: string; detail: string }>("SELECT target, detail FROM health_problems WHERE site_id = ? ORDER BY target", [s.id]);
-        return { targets: rows.map((r) => r.target), gone: JSON.parse(rows.find((r) => r.target === "/gone")!.detail) };
+        return { targets: rows.map((r) => r.target), gone: JSON.parse(rows.find((r) => r.target === "/gone")!.detail), away: JSON.parse(rows.find((r) => r.target === "/away")!.detail).from };
       };
       const before = await stored();
       expect(before.gone.from).toHaveLength(5);
+      expect(before.away).toHaveLength(3);
 
       await erasePerson(rt, s, { visitorId: jane.visitor });
       const after = await stored();
-      expect(after.targets).toEqual(["/both", "/gone", "/jane-listed", "no_checkout stripe"]);
+      expect(after.targets).toEqual(["/away", "/both", "/gone", "/jane-listed", "eu.shop.test/team", "no_checkout stripe"]);
+      expect(after.away.map((f: { page?: string; address?: string }) => f.page ?? f.address).sort()).toEqual(["/from/[email]", "https://mail.example/[email]"]);
       expect(after.gone).toEqual({ ...before.gone, from: [{ page: "/blog", visits: 3 }, { address: "https://news.example/item", visits: 1 }] });
       const run = await db.first<{ result: string }>("SELECT result FROM health_runs WHERE site_id = ? AND kind = 'check'", [s.id]);
       expect(JSON.parse(run!.result)).toEqual(state([listed, both]));

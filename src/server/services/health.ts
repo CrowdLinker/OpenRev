@@ -769,17 +769,13 @@ export async function ignoreProblem(db: Database, siteId: string, p: { kind: str
   // It's named without emails (describe), so that can be more than one page.
   const named = p.target.includes("[email]") ? await db.all<{ target: string }>("SELECT DISTINCT target FROM health_problems WHERE site_id = ? AND kind = ?", [siteId, p.kind]) : [];
   const targets = new Set([p.target, ...named.map((r) => r.target).filter((target) => withoutEmails(target) === p.target)]);
-  let changed = false;
-  for (const target of targets) if (await ignoreOne(db, siteId, { ...p, target })) changed = true;
-  return changed;
-}
-
-async function ignoreOne(db: Database, siteId: string, p: { kind: string; target: string; ignored: boolean }): Promise<boolean> {
-  // Every time it was there, so that showing it again holds too, also after it ended.
-  const res = await db.run(
-    `UPDATE health_problems SET ignored = ? WHERE site_id = ? AND kind = ? AND target = ?
+  // Every time it was there, so that showing it again holds too, also after it ended. In one go: D1 counts queries.
+  const done = await db.batch(
+    [...targets].map((target) => ({
+      sql: `UPDATE health_problems SET ignored = ? WHERE site_id = ? AND kind = ? AND target = ?
        AND (? = 0 OR EXISTS (SELECT 1 FROM health_problems o WHERE o.site_id = ? AND o.kind = ? AND o.target = ? AND o.ended_at IS NULL))`,
-    [p.ignored ? 1 : 0, siteId, p.kind, p.target, p.ignored ? 1 : 0, siteId, p.kind, p.target],
+      params: [p.ignored ? 1 : 0, siteId, p.kind, target, p.ignored ? 1 : 0, siteId, p.kind, target],
+    })),
   );
-  return res.changes > 0;
+  return done.some((r) => r.changes > 0);
 }
