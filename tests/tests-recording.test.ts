@@ -130,6 +130,12 @@ describe.each([
     expect(await rows()).toHaveLength(1);
     expect(await saw("jane", { pricing: version }, { ...app, href: "app://com.other.app/Paywall" }, phone)).toEqual({ ok: false, reason: "app_not_allowed" });
     expect(await saw("jane", { pricing: version }, app, { ...phone, optedOut: true })).toEqual({ ok: false, reason: "opted_out" });
+    // What OpenRev changes on a web page isn't in the app.
+    await changeSettings(db, "one", (s) => ({ ...s, tests: { live: s.tests!.live.map((t) => ({ ...t, changes: { page: "/pricing-b" } })) } }));
+    invalidateSite("one");
+    await event("bob", app, phone);
+    expect(await saw("bob", { pricing: "new" }, app, phone)).toEqual({ ok: false, reason: "no_test" });
+    expect(await saw("bob", { pricing: "new" })).toMatchObject({ ok: true });
   });
 
   it("keeps the first version of someone who was counted by a visit before, and their goal", async () => {

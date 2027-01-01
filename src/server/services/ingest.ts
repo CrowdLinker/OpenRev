@@ -293,7 +293,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
     // Someone who asks not to be tracked still gets a version, but isn't counted.
     if (meta.optedOut) return { ok: false, reason: "opted_out" };
     // `late` is about pages that the browser changes. An app shows versions in its own code.
-    return recordSeen(rt, site, body, { tests: body.tests, ago: body.ago, latePaths: body.late === 1 && !isApp ? pathsOf(String(body.href)) : [] }, now);
+    return recordSeen(rt, site, body, { tests: body.tests, ago: body.ago, latePaths: body.late === 1 && !isApp ? pathsOf(String(body.href)) : [], app: isApp }, now);
   }
   if (type === "consent") return adoptConsentedVisitor(rt, site, body, meta, now);
 
