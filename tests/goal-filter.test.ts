@@ -151,6 +151,6 @@ describe("reading little", () => {
     const all = async (sql: string, params: never) => (asked.push(sql), db.all(sql, params));
     for (const dim of ["page", "goal"] as const) await stats.breakdown({ ...db, all: all as Database["all"] }, { site, range: RANGES["the last 20 days"], filters: FILTERS["not signup"] }, dim);
     expect(asked.filter((sql) => sql.includes("events e")).length).toBeGreaterThan(2);
-    for (const sql of asked) expect(sql).not.toMatch(/COALESCE\(e\.type|\|\| ''|\+ 0/);
+    for (const sql of asked) expect(sql).not.toMatch(/COALESCE\(e\.type|\|\| ''|\+ 0|goals > 0/);
   });
 });
