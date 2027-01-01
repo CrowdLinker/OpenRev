@@ -126,7 +126,7 @@ export function BreakdownList({
               <span className="relative flex min-w-0 flex-1 items-center gap-2">
                 <RowIcon dim={dim} row={row} />
                 <span className="truncate group-hover:underline">{rowLabel(dim, row)}</span>
-                {domain && ["page", "entry_page", "exit_page"].includes(dim) && row.value.startsWith("/") && (
+                {domain && ["page", "entry_page", "exit_page"].includes(dim) && row.value.startsWith("/") && !row.value.includes("[email]") && (
                   <a
                     href={`https://${domain}${row.value}`}
                     target="_blank"

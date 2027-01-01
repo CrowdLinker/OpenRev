@@ -58,7 +58,7 @@ keywords, social posts and AI visits.
 
 ## Public dashboards
 
-**Settings → General → Public dashboard** creates a read-only link (`/share/<token>`) showing the dashboard, realtime, revenue and funnels — handy for "open startup" pages or investors. Unless the instance runs with `DEMO_MODE` (below), names, emails and individual visitor journeys are never exposed, and realtime and payment data leave out visitor, session, transaction, subscription and checkout ids. Disable the link at any time, or give it a **New address**. On Cloudflare Workers, the numbers on a share link can be up to a minute old (realtime up to 10 seconds), because they are cached ([`SHARE_CACHE_SECONDS`](../self-hosting/cloudflare.md#busy-database)).
+**Settings → General → Public dashboard** creates a read-only link (`/share/<token>`) showing the dashboard, realtime, revenue and funnels — handy for "open startup" pages or investors. Unless the instance runs with `DEMO_MODE` (below), names, emails and individual visitor journeys are never exposed ([how](#what-a-link-never-says)), and realtime and payment data leave out visitor, session, transaction, subscription and checkout ids. Disable the link at any time, or give it a **New address**. On Cloudflare Workers, the numbers on a share link can be up to a minute old (realtime up to 10 seconds), because they are cached ([`SHARE_CACHE_SECONDS`](../self-hosting/cloudflare.md#busy-database)).
 
 ### What the link shows
 
@@ -71,7 +71,8 @@ A few reports appear on more than one tab, and stay available while any of those
 
 | Data | Shared with |
 |---|---|
-| Totals and breakdowns by source, page, location, device and so on | Dashboard or Revenue (the Revenue tab shows revenue per source) |
+| Totals, and breakdowns by channel, referrer, campaign, country and landing page | Dashboard or Revenue (the Revenue tab shows revenue by these) |
+| Breakdowns by anything else: pages, goals, exit links, devices, cities and so on | Dashboard |
 | Chart, goals, search keywords, notes, the visitors-online counter, new and returning visitors, and when people come and buy | Dashboard |
 | Funnel results | Funnels or Dashboard (the dashboard shows a funnel) |
 | Whether an A/B test would give an answer (about purchases only if revenue is shared) | Funnels |
@@ -79,6 +80,9 @@ A few reports appear on more than one tab, and stay available while any of those
 | Payments and lifetime value | Revenue |
 | MRR | MRR, and whether customers stay (with what they cost only if costs are shared too) |
 | Social posts, crawlers | Social, Crawlers |
+
+Filters follow the same rule: a link without the Dashboard can only be filtered by channel, referrer, campaign, country and landing
+page. Trying out a new funnel is for members only.
 
 Funnel definitions and goal names (the #1 KPI included) are only sent to links that show a tab using them. Revenue and MRR stay off while
 **Hide revenue on the public dashboard** (below) is on, whatever you pick. Only members who can see revenue can add the Revenue
@@ -101,6 +105,17 @@ without it don't get the address of a link that shows revenue: Settings says one
 
 To show your numbers to one person instead, make [a link for them](#links-for-clients). For someone who may buy your
 business there's also the [seller's report](seller-report.md), which stays as it was on the day you made it.
+
+### What a link never says
+
+Some websites have email addresses in page addresses (`/unsubscribe/jane@example.com`), campaign tags, exit links or goals. On a
+link, each one reads `[email]`, in every tab. Pages that only differ in the address are one row, and clicking it filters by all
+of them. Nobody can find out with a filter whether someone's address is there. For such pages, "contains" looks at whole parts
+of the path before and after the address.
+
+Goal properties named like a person's details aren't on links at all: email, name, phone, address, birthday, user id and the
+like. OpenRev goes by the property's name, and it can't recognize a person's name or phone number in other texts, such as a page
+address or a property called `note`. So [don't send those](../tracking/goals.md). Members see everything as before.
 
 With the link on, you can also embed a [live badge](live-badge.md) ("3 online · 1,297 visitors today · stats →") that links to it.
 
@@ -158,7 +173,8 @@ on where real people are tracked: its share links can have five more tabs.
 - **Without `DEMO_MODE` these tabs don't exist on a share link.** The server decides: no setting of a website, saved choice of
   tabs or address opens them.
 - Leave tabs out under **What the link shows**, like the others. Recordings, Heatmaps and Speed appear once the website uses
-  them (**Settings**). Without the Visitors tab, recordings have no names or emails.
+  them (**Settings**). Without the Visitors tab, recordings have no names or emails, and email addresses read `[email]` as
+  [on other links](#what-a-link-never-says). A recorded page itself stays as it was recorded.
 - The link only reads. It can't delete, export, change a setting or start a check, and one address can fetch 1,200 files of
   recordings and pictures in 10 minutes.
 - Browsers can't send in recordings, page pictures or errors on pages while `DEMO_MODE` is on. Otherwise anyone could put a page of their

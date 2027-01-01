@@ -1,6 +1,7 @@
 import type { Database } from "../db/types";
 import { isAdId, type AdPlatform } from "../lib/ad-ids";
 import { dayOf, positionOf } from "../lib/cost-days";
+import { withoutEmails } from "../lib/plain";
 import { adAccounts, adCostsBetween, adNames, adTags, coveringAccount, uncoveredCost, VISITS, type AdCost } from "./ads";
 import { adInstalls, type UnmatchedInstalls } from "./ad-installs";
 import { costSpan, costsInRange, type CostRow } from "./costs";
@@ -110,7 +111,7 @@ const COST_FIELDS: Record<string, "channel" | "source" | "campaign"> = { channel
 
 /** Whether a name fits a filter. Without case, unlike in other reports: costs and links are both named by hand. */
 function matches(name: string | null, f: Filter): boolean {
-  const have = fold(name);
+  const have = fold(f.hideEmails ? withoutEmails(name ?? "") : name);
   const values = f.values.map(fold);
   const hit = f.op === "contains" || f.op === "not_contains" ? values.some((v) => have.includes(v)) : values.includes(have);
   return f.op === "is" || f.op === "contains" ? hit : !hit;

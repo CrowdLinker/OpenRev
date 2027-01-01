@@ -119,7 +119,7 @@ function readRoutes(app: Hono<AppEnv>, access: (c: Context<AppEnv>, file?: boole
       if (!row) fail(404, "Funnel not found");
       filter.funnel = { steps: JSON.parse(row.steps) as FunnelStep[], step: Math.max(0, Math.floor(Number(query.step)) || 0), left: query.left === "1" };
     }
-    const q = await buildStatsQuery(db, site, query, { revenue: canSeeRevenue });
+    const q = await buildStatsQuery(db, site, query, { revenue: canSeeRevenue, hideEmails: !people });
     const whole = (value: string | undefined) => Math.max(0, Math.floor(Number(value)) || 0);
     const result = await listRecordings(db, q, filter, { revenue: canSeeRevenue, offset: whole(query.offset), limit: Math.min(whole(query.limit) || PAGE, 200), mark });
     if (!result) fail(400, "This funnel has no such step");
