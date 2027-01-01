@@ -6,7 +6,7 @@
 export const PHONE_RIGHTS = {
   tests: {
     label: "May stop tests and turn flags on or off",
-    help: "On websites where you're an owner or admin. Without it, the phone can only look at them.",
+    help: "On websites where you're an owner or admin. If your server adds pages of its own to the app, this also covers what you answer there, such as starting a test. Without it, the phone can only look.",
   },
 } as const satisfies Record<string, { label: string; help: string }>;
 
