@@ -14,6 +14,14 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
+### After 0.5.0: what share links show
+
+- **Email addresses** in page addresses, campaign tags, exit links and goals read `[email]` on share links, and goal properties
+  named like a person's details (email, name, phone and so on) aren't on them
+  ([more](../features/team-and-sharing.md#what-a-link-never-says)). Members see everything as before.
+- **Links with Revenue but without the Dashboard** only answer for what the Revenue tab shows: channel, referrer, campaign,
+  country and landing page. To share pages, goals or devices too, add the Dashboard.
+
 ### Upgrading to 0.5.0: numbers that change
 
 **Tabs that stay open:** someone who comes back to an open tab after more than 30 minutes in the background now begins a
