@@ -146,7 +146,15 @@ describe("text from outside in messages", () => {
     expect((await paymentMessage(rt, site, { ...payment, type: "new" } as never)).lines).toContain("💳 stripe");
     expect(title).toBe("💰 New renewal: $1,234.50");
     expect(lines).toContain("👤 Ann · ann+shop@mail.example");
-    expect((await paymentMessage(rt, site, { ...payment, email: "o'connor@mail.example" } as never)).lines).toContain("👤 Ann · o'connor@mail.example");
+    // Names with an apostrophe, companies, forwarded and umlaut addresses.
+    for (const email of ["o'connor@mail.example", "r&d@mail.example", "ann=shop.example@relay.example", "jörg@müller.example", "a_b-c.d@mail.xn--p1ai"]) {
+      const message = await paymentMessage(rt, site, { ...payment, email } as never);
+      expect(message.lines).toContain(`👤 Ann · ${email}`);
+      await deliver(rt, "email", { email: "a@team.example" }, message, site);
+      expect(emails.pop()!.text).toContain(`👤 Ann · ${email}\n`);
+      await deliver(rt, "slack", { url: HOOK }, message, site);
+      expect(hooks.pop()!.text).toContain(`Ann · ${email.replace("&", "&amp;")}\n`);
+    }
     expect(lines).toContain("💳 stripe · renewal");
     expect(lines.map((l) => l.replaceAll("\u200b", ""))).toContain('📣 Source: news.example (Referral) · campaign "news.example"');
     await alert("health", {});
@@ -168,7 +176,7 @@ describe("text from outside in messages", () => {
     for (const [is, was] of [["1.\u200b2.\u200b3.\u200b4", "1.2.3.4"], ["1.\u200b5/a", "1.5/a"], ["1.\u200b5.\u200bexample", "1.5.example"], ["a.\u200b5", "a.5"], ["1.\u200b5x", "1.5x"]]) expect(say`${was}`).toBe(is);
     // Nobody sees these, so they can't be used to hide something.
     expect(say`${"ev\u200dil\u202e \u2066x"}`).toBe("ev il x");
-    for (const no of ["a@b.example x", "a@b.example/x", "https://a@b.example", "a@b", "<a@b.example>", "a@b.example\n"]) expect(say`${address(no)}`).toMatch(/\u200b/);
+    for (const no of ["a@b.example x", "a@b.example/x", "https://a@b.example", "a@b", "<a@b.example>", "a@b.example\n", "a/b@c.example", "a?b@c.example", "a%2fb@c.example", "*a*@b.example", "//a@b.example", "a@b.example:80"]) expect(say`${address(no)}`).toMatch(/\u200b/);
   });
 
   it("reaches programs unchanged in a webhook's data", async () => {
