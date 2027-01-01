@@ -65,6 +65,8 @@ function stage(main: HTMLElement, { page_views: views, few, places, depth }: Hea
   let spots: Spot[] = [];
   let elsewhere = 0;
   let selected: string | null = null;
+  /** What the list shows. */
+  let listed = "";
 
   const root = el("div", { class: "page" });
   const canvas = el("canvas");
@@ -166,6 +168,10 @@ function stage(main: HTMLElement, { page_views: views, few, places, depth }: Hea
     listButton.hidden = map === "scroll" || !rows.length;
     listButton.textContent = `Most ${MAPS.find((m) => m.value === map)!.text.toLowerCase()}`;
     if (listButton.hidden) open(false);
+    // Places are found anew while the page moves. Rows that are the same stay: a finger may be on one.
+    const now = JSON.stringify(rows.map((r) => [r, labels.get(r.target)]));
+    if (now === listed) return;
+    listed = now;
     list.replaceChildren(
       ...rows.map(({ target, n }) => {
         const row = button("", () => {

@@ -259,6 +259,13 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`the phone
     await page.click("text=Buyers");
     await page.click("text=Most clicks");
     expect(await page.locator(".list li").allInnerTexts()).toEqual([expect.stringMatching(/^5\s+Buy <now>$/)]);
+    // Places are found anew while the page moves. The list stays what it is then: a finger may be on it.
+    await page.evaluate(() => {
+      document.querySelector<HTMLElement>(".list li")!.dataset.same = "yes";
+      document.querySelector(".stage")!.scrollTo(0, 30);
+    });
+    await page.waitForTimeout(400);
+    expect(await page.getAttribute(".list li", "data-same")).toBe("yes");
     await page.click("text=Everyone");
 
     // Far down the page, from the list.
