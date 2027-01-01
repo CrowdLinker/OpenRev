@@ -30,6 +30,8 @@ const DELETE_ROWS = 5000;
 export interface StoredResult extends SecondPageState {
   /** The last look for harm. */
   looked_at?: number;
+  /** When the owners heard that it looks like harm, but that the visitors don't add up. */
+  warned?: number;
   /** What was seen when harm stopped it. */
   harm?: Totals & { at: number };
   decided?: { at: number; verdict: Verdict };
@@ -197,13 +199,29 @@ export async function testReport(db: Database, site: Site, test: Test, revenue: 
 
 /** What came of it in a few words, for a list. Null while there's nothing to say, or nothing for this reader. */
 export function outcomeOf(test: Test, revenue: boolean): string | null {
+  const code = outcomeCode(test, revenue);
+  return code && OUTCOMES[code];
+}
+
+const OUTCOMES = {
+  harm: "Stopped as a precaution",
+  page_gone: "Stopped: the second page is gone",
+  stopped: "Stopped before its end",
+  waiting: "Over, and not decided yet",
+  new: "The new version won",
+  original: "The original won",
+  none: "No winner",
+  too_few: "Too few to tell",
+  untrusted: "Don't trust this result",
+};
+
+/** The same for a program. */
+export function outcomeCode(test: Test, revenue: boolean): keyof typeof OUTCOMES | null {
   if (test.kind !== "test" || test.status === "draft" || test.status === "live" || (test.config.goal === null && !revenue)) return null;
-  if (test.end_reason === "harm") return "Stopped as a precaution";
-  if (test.end_reason === "page_gone") return "Stopped: the second page is gone";
-  if (test.end_reason !== "time") return "Stopped before its end";
-  const verdict = resultOf(test).decided?.verdict;
-  if (!verdict) return "Over, and not decided yet";
-  return { new: "The new version won", original: "The original won", none: "No winner", mixed: "No winner", too_few: "Too few to tell", untrusted: "Don't trust this result" }[verdict];
+  if (test.end_reason === "harm" || test.end_reason === "page_gone") return test.end_reason;
+  if (test.end_reason !== "time") return "stopped";
+  const verdict = resultOf(test).decided?.verdict ?? "waiting";
+  return verdict === "mixed" ? "none" : verdict;
 }
 
 /** What a test needs now, or null. */
@@ -230,8 +248,23 @@ async function settle(rt: Runtime, site: Site, test: Test, what: NonNullable<Ret
   const totals = await readTotals(db, site, test);
   const numbers = numbersOf(test, totals);
   if (what === "look") {
-    if (!isHarm(numbers)) {
-      await write({ ...stored, looked_at: now });
+    const harm = isHarm(numbers);
+    // Visitors that someone made up look like harm as well, when they're sent as visitors of the new version: it has too
+    // many then. Too few of them means that it's really broken, and fails before it's counted. Purchases can't be made up,
+    // but goals can, for the original too.
+    const unsure = harm && problemOf(numbers) === "split" && (test.config.goal !== null || numbers.new.visitors > numbers.original.visitors);
+    if (!harm || unsure) {
+      const warn = unsure && !stored.warned;
+      await write({ ...stored, looked_at: now, ...(warn ? { warned: now } : {}) });
+      if (warn)
+        await tellOwners(rt, site, {
+          title: say`Please look at the test “${test.name}”`,
+          lines: [
+            say`The new version seems to do much worse. But one version was counted for far more visitors than the other, and chance doesn't explain that. So OpenRev can't tell whether it's true, and the test goes on.`,
+            say`Open the page in the new version. If something is broken, stop the test: then everyone gets the original again. This test won't have a result you can trust.`,
+          ],
+          path: `/tests/${test.id}`,
+        });
       return true;
     }
     await write({ ...stored, looked_at: now, harm: { ...totals, at: now } }, { status: "ended", ended_at: now, end_reason: "harm" });

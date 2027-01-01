@@ -79,7 +79,7 @@ function Editor({ test, goals, purchases }: { test?: TestItem; goals: string[]; 
               <textarea className="input" rows={3} maxLength={TEST_LIMITS.about} value={config.about} onChange={(e) => set({ about: e.target.value })} />
               <span className="help block">Only your team sees this. In two months you'll be glad you wrote it down.</span>
             </label>
-            <PageList label="Pages with the change" help="One per line, * is anything. Empty means every page. Only one test can run on a page." value={config.pages} example="/pricing" onChange={(pages) => set({ pages })} />
+            <PageList label="Pages with the change" help={`One per line, * is anything. Empty means every page. Only one test can run on a page.${site?.settings.appIds?.length ? " In your app, it's the screen, such as /Paywall. An app shows the new version with its own code, and needs the SDK for React Native 0.4.0, Swift 0.2.0 or Android 0.2.0, or later." : ""}`} value={config.pages} example="/pricing" onChange={(pages) => set({ pages })} />
             <PageList label="Not on these pages (optional)" help="For example your checkout: /checkout*" value={config.not} example="/checkout*" onChange={(not) => set({ not })} />
           </Card>
           <Card className="space-y-5 p-5">

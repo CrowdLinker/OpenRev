@@ -53,6 +53,7 @@ import {
   proxySitesFor,
   roleAtLeast,
   seesRevenue,
+  DEFAULT_SECTIONS,
   SHARE_SECTIONS,
   type AccessProfile,
   type AttributionModel,
@@ -293,7 +294,7 @@ export function siteRoutes() {
         if (unknown) fail(400, `"${unknown}" isn't a dashboard tab`);
         if (!picked.length) fail(400, "Pick at least one tab for the public dashboard, or turn the link off");
         // Showing Revenue or MRR publishes revenue: only members who can see it may add them.
-        const before: readonly string[] = current.shareSections ?? SHARE_SECTIONS;
+        const before: readonly string[] = current.shareSections ?? DEFAULT_SECTIONS;
         if (!canSeeRevenue && picked.some((x) => (x === "revenue" || x === "mrr") && !before.includes(x))) {
           fail(403, "Only members who can see revenue can add the Revenue or MRR tab to the public dashboard");
         }

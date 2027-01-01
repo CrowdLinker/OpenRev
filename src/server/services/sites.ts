@@ -6,7 +6,7 @@ import type { ReplaySettings } from "./replay";
 export type AttributionModel = "last_non_direct" | "last_touch" | "first_touch";
 
 /** The tabs a public share link can show, in the dashboard's order. */
-export const SHARE_SECTIONS = ["dashboard", "realtime", "visitors", "recordings", "heatmaps", "revenue", "mrr", "funnels", "social", "crawlers", "speed", "health"] as const;
+export const SHARE_SECTIONS = ["dashboard", "realtime", "visitors", "recordings", "heatmaps", "revenue", "mrr", "funnels", "tests", "social", "crawlers", "speed", "health"] as const;
 export type ShareSection = (typeof SHARE_SECTIONS)[number];
 
 /**
@@ -15,11 +15,14 @@ export type ShareSection = (typeof SHARE_SECTIONS)[number];
  */
 export const DEMO_ONLY: readonly ShareSection[] = ["visitors", "recordings", "heatmaps", "speed", "health"];
 
+/** The tabs that the public dashboard shows until someone picks. Not the ones that came later: a link that exists mustn't show more by itself. */
+export const DEFAULT_SECTIONS: readonly ShareSection[] = SHARE_SECTIONS.filter((s) => s !== "tests");
+
 /**
- * The tabs a share link shows: the ones picked for it (all by default), without Revenue and MRR while it hides revenue, and without the ones in DEMO_ONLY except on a demo instance (`DEMO_MODE`).
+ * The tabs a share link shows: the ones picked for it (DEFAULT_SECTIONS until then), without Revenue and MRR while it hides revenue, and without the ones in DEMO_ONLY except on a demo instance (`DEMO_MODE`).
  */
 export function sharedSections(settings: SiteSettings, demoMode: boolean): ShareSection[] {
-  const picked: readonly string[] = settings.shareSections ?? SHARE_SECTIONS;
+  const picked: readonly string[] = settings.shareSections ?? DEFAULT_SECTIONS;
   return SHARE_SECTIONS.filter(
     (s) => picked.includes(s) && (demoMode || !DEMO_ONLY.includes(s)) && !(settings.hideRevenue && (s === "revenue" || s === "mrr")),
   );
@@ -63,7 +66,7 @@ export interface SiteSettings {
   shareCosts?: boolean;
   /** Apps allowed to send events with an SDK: iOS and Mac bundle ids and Android package names, lowercase. */
   appIds?: string[];
-  /** The tabs the share link shows (Settings → Public dashboard). Unset: all of them. See `sharedSections`. */
+  /** The tabs the share link shows (Settings → Public dashboard). Unset: DEFAULT_SECTIONS. See `sharedSections`. */
   shareSections?: ShareSection[];
   /** Session replay (services/replay.ts). Unset until someone saves its settings. */
   replay?: Partial<ReplaySettings>;
@@ -190,6 +193,12 @@ export function hostAllowed(site: Site, hostname: string): boolean {
   if (site.settings.strictHostnames === false) return true;
   return siteHosts(site).some((d) => h === d || h.endsWith("." + d));
 }
+
+/** Whether the website's exclusion rules leave a hostname out. */
+export const hostExcluded = (site: Site, hostname: string): boolean => {
+  const bare = (h: string) => h.toLowerCase().trim().replace(/^www\./, "");
+  return !!site.settings.excludedHostnames?.some((h) => bare(h) === bare(hostname));
+};
 
 export type Role = "owner" | "admin" | "viewer";
 const RANK: Record<Role, number> = { viewer: 1, admin: 2, owner: 3 };
