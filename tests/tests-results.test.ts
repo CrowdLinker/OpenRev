@@ -180,6 +180,19 @@ describe.each([
     expect(await db.all("SELECT unit FROM test_visitors LIMIT 1")).toEqual([]);
   });
 
+  it("isn't stopped by visitors that someone made up, but tells the owners once", async () => {
+    await crowd(0, 1000);
+    // 1,000 of them are real. The others never buy.
+    await crowd(1, 3000);
+    await buy(0, 40);
+    await buy(1, 40);
+    for (const day of [7, 8, 9]) await settleTests(rt, START + day * DAY);
+    expect((await test()).status).toBe("live");
+    expect(sent.map((m) => [m.to, m.subject])).toEqual([[["ann@example.com"], "[one.com] Please look at the test “Pricing”"], [["bob@example.com"], "[one.com] Please look at the test “Pricing”"]]);
+    await settleTests(rt, END + DAY);
+    expect(await report(END + DAY)).toMatchObject({ state: "decided", verdict: "untrusted", problem: "split" });
+  });
+
   it("isn't shown to everyone after it did harm", async () => {
     await crowd(0, 3000);
     await crowd(1, 3000);

@@ -73,6 +73,15 @@ describe("the limits of a permission", () => {
     expect(outsideLimits({ pages, not, weeks: 2, changes: null }, LIMITS)?.code ?? null).toBe(code);
   });
 
+  it("know that a page with its address after a # is also the page before it", () => {
+    const limits = cleanLimits({ ...LIMITS, pages: ["*"], not: ["/#/checkout*", "/admin"] });
+    const code = (pages: string[], not: string[] = []) => outsideLimits({ pages, not, weeks: 2, changes: null }, limits)?.code ?? null;
+    for (const page of ["/", "/#/checkout", "/#/Checkout/pay", "/admin#/users", "*"]) expect(code([page]), page).toBe("page_not_allowed");
+    for (const page of ["/#/pricing", "/pricing", "/app#/checkout"]) expect(code([page]), page).toBeNull();
+    // Left out of the test, so it never runs there.
+    expect(code(["/"], ["/#/checkout*"])).toBeNull();
+  });
+
   it("know a page in every spelling", () => {
     const limits = cleanLimits({ ...LIMITS, pages: ["*"], not: ["/caf%C3%A9", "/checkout*", "/checkout*"] });
     expect(limits.not).toEqual(["/caf\u00e9", "/checkout*"]);

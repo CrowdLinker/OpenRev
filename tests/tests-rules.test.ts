@@ -62,6 +62,10 @@ describe("two tests on one page", () => {
   it("don't count where one of them is left out", () => {
     expect(sharedPage({}, {})).toBe("*");
     expect(sharedPage({ pages: ["/pricing"] }, {})).toBe("/pricing");
+    // On a website with its pages after a #, a test on / runs on all of them.
+    expect(sharedPage({ pages: ["/"] }, { pages: ["/#/pricing"] })).toBe("/#/pricing");
+    expect(sharedPage({ pages: ["/"], not: ["/#/pricing"] }, { pages: ["/#/pricing"] })).toBeNull();
+    expect(sharedPage({ pages: ["/#/a"] }, { pages: ["/#/b"] })).toBeNull();
     expect(sharedPage({ pages: ["/shop/*"] }, { pages: ["/shop/cart", "/x"] })).toBe("/shop/cart");
     expect(sharedPage({ pages: ["/shop/*"], not: ["/shop/cart"] }, { pages: ["/shop/cart"] })).toBeNull();
     expect(sharedPage({ pages: ["/pricing"] }, { not: ["/pri*"] })).toBeNull();

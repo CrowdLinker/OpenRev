@@ -1,5 +1,5 @@
 import { cleanPages, FormError, matchesPage } from "../../shared/forms";
-import { patternsMeet, plainPath, secondPageOf, TEST_LIMITS, TEST_WEEKS, TestError, type TestConfig } from "../../shared/test-rules";
+import { pagesMeet, plainPath, secondPageOf, TEST_LIMITS, TEST_WEEKS, TestError, type TestConfig } from "../../shared/test-rules";
 import { leavesOut, loose } from "../../shared/tests";
 
 /**
@@ -69,7 +69,7 @@ export function outsideLimits(test: Pick<TestConfig, "pages" | "not" | "weeks" |
   for (const closed of limits.not) {
     if (test.not.some((p) => leavesOut(p, closed))) continue;
     // In every spelling, as a page that's left out of a test.
-    const page = on.find((p) => patternsMeet(loose(p), loose(closed)));
+    const page = on.find((p) => pagesMeet(loose(p), loose(closed)));
     if (page !== undefined) return no(`It may never test ${closed}. ${page.includes("*") ? `Add ${closed} to the pages without the test` : "Pick another page"}`);
   }
   return null;

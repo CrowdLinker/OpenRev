@@ -197,6 +197,15 @@ export function patternsMeet(a: string, b: string): boolean {
   return meet[0];
 }
 
+/**
+ * Whether two patterns can be for the same page. A page with its address after a # also counts as the page before it
+ * (isOnPage), so `/` runs on `/#/checkout` too.
+ */
+export function pagesMeet(a: string, b: string): boolean {
+  const before = (pattern: string) => pattern.split("#")[0];
+  return patternsMeet(a, b) || (a.includes("#") !== b.includes("#") && patternsMeet(before(a), before(b)));
+}
+
 type Pages = { pages?: string[]; not?: string[]; changes?: unknown };
 
 /** The page that two tests would both run on, as a pattern, or null. Sometimes it's careful: two lists of exceptions that only together leave nothing. */
@@ -210,7 +219,7 @@ export function sharedPage(a: Pages, b: Pages): string | null {
     for (const y of on(b)) {
       // Everything a pattern matches is left out when an exception matches the pattern itself: its star can only be in one of the exception's.
       const out = [...x.not, ...y.not].some((p) => leavesOut(p, x.page) || leavesOut(p, y.page));
-      if (!out && patternsMeet(x.page, y.page)) return !y.page.includes("*") || (x.page.includes("*") && y.page.length > x.page.length) ? y.page : x.page;
+      if (!out && pagesMeet(x.page, y.page)) return !y.page.includes("*") || (x.page.includes("*") && y.page.length > x.page.length) ? y.page : x.page;
     }
   }
   return null;

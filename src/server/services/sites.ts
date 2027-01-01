@@ -191,6 +191,12 @@ export function hostAllowed(site: Site, hostname: string): boolean {
   return siteHosts(site).some((d) => h === d || h.endsWith("." + d));
 }
 
+/** Whether the website's exclusion rules leave a hostname out. */
+export const hostExcluded = (site: Site, hostname: string): boolean => {
+  const bare = (h: string) => h.toLowerCase().trim().replace(/^www\./, "");
+  return !!site.settings.excludedHostnames?.some((h) => bare(h) === bare(hostname));
+};
+
 export type Role = "owner" | "admin" | "viewer";
 const RANK: Record<Role, number> = { viewer: 1, admin: 2, owner: 3 };
 
