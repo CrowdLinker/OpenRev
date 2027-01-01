@@ -38,9 +38,10 @@ export const squash = (text: string): string => text.replace(/\s+/g, " ").trim()
 /**
  * What a website could read as code in a text, or null. Vue, AngularJS and others take the page's own HTML as a template
  * and run what's between {{ and }}, or between other signs that the website picked. Some need only one brace, so none is
- * allowed: the page could have the other one. And scripts that animate headlines put a text back as HTML.
+ * allowed: the page could have the other one. And scripts that animate headlines put a text back as HTML, where a < at
+ * the end would go with the text of the next part.
  */
-export const codeIn = (text: string): string | null => (/[{}]|\[[[%]|]]|\(\(|%%|<[a-z/!?%[]|&(?:#|lt|[a-z]+;)/i.exec(text) || [null])[0];
+export const codeIn = (text: string): string | null => (/[{}]|\[[[%]|]]|\(\(|%%|<(?:[a-z/!?%[]|$)|&(?:#|lt|[a-z]+;)/i.exec(text) || [null])[0];
 
 /** A path on the same website. A browser reads "//" and "/\" as the start of another one. */
 export const isOwnPath = (v: unknown): v is string => typeof v === "string" && v.length <= MAX_ADDRESS && /^\/(?![/\\])[^\s\\?#]*$/.test(v);
