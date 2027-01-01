@@ -5,6 +5,7 @@ import type { LiveTests } from "../../shared/tests";
 import { revokeTests, testingAssistants } from "../services/assistants";
 import { changeSettings, getSite, getSiteCached } from "../services/sites";
 import { createTest, deleteTest, getTest, keepTest, listTests, liveTests, startTest, stopProgramTests, stopTest, TestChanged, updateTest, type Test } from "../services/tests";
+import { editKey, editOnPage, linePages, mayEdit } from "../services/test-edit";
 import { tellStarted } from "../services/test-emails";
 import { lookBefore } from "../services/test-page";
 import { outcomeOf, testReport } from "../services/test-results";
@@ -69,6 +70,28 @@ export function liveTestRoutes() {
     return answer(tests, 0);
   });
 
+  // The editor on the page. It says who it is with the key from its link, and never with a cookie. As plain text, so that
+  // the browser doesn't have to ask first.
+  app.post("/api/tests/:websiteId/edit", async (c) => {
+    const say = (body: object, status: 200 | 400 | 403 | 409 = 200) => c.json(body, status, { ...cors, "Cache-Control": "no-store" });
+    const text = await c.req.text();
+    let asked: unknown;
+    try {
+      asked = text.length <= 200_000 && !/\\u0000/i.test(text) ? JSON.parse(text) : null;
+    } catch {
+      asked = null;
+    }
+    if (typeof asked !== "object" || asked === null) return say({ error: "This can't be saved" }, 400);
+    try {
+      const answer = await editOnPage(c.get("rt"), c.req.param("websiteId"), asked as Record<string, unknown>);
+      return answer ? say(answer) : say({ error: "This link is over. Open the page again from the test in OpenRev" }, 403);
+    } catch (err) {
+      if (err instanceof TestError) return say({ error: err.message }, 400);
+      if (err instanceof TestChanged) return say({ error: err.message }, 409);
+      throw err;
+    }
+  });
+
   return app;
 }
 
@@ -90,7 +113,8 @@ export function testRoutes() {
     const test = await checked(getTest(db, site.id, c.req.param("testId")));
     // A flag counts nobody, and a draft hasn't yet.
     const report = test.kind === "test" && test.status !== "draft" ? await testReport(db, site, test, canSeeRevenue) : null;
-    return c.json({ test: shown(test), report, canEdit: role !== "viewer" });
+    const line = test.kind === "test" && test.status !== "ended" ? await linePages(c.get("rt"), site.id, test) : null;
+    return c.json({ test: shown(test), report, line, canEdit: role !== "viewer" });
   });
 
   /** For who may change them. */
@@ -98,7 +122,7 @@ export function testRoutes() {
     const { site, canSeeRevenue } = await siteForUser(c, siteId(c), "admin");
     const rt = c.get("rt");
     const user = requireUser(c);
-    return { db: rt.db, id: site.id, test: c.req.param("testId") ?? "", access: { revenue: canSeeRevenue, userId: user.id, retentionDays: rt.config.retentionDays }, mail: { rt, site, name: user.name || user.email }, lookAt: (test: Test) => lookBefore(rt, site, test) };
+    return { rt, user, db: rt.db, id: site.id, test: c.req.param("testId") ?? "", access: { revenue: canSeeRevenue, userId: user.id, retentionDays: rt.config.retentionDays }, mail: { rt, site, name: user.name || user.email }, lookAt: (test: Test) => lookBefore(rt, site, test) };
   };
 
   app.post("/", async (c) => {
@@ -126,9 +150,22 @@ export function testRoutes() {
     return c.json({ test: shown(await checked(updateTest(db, id, test, await readJson(c), access))) });
   });
 
+  /** The key for the link that opens a page with the editor. */
+  app.post("/:testId/edit", async (c) => {
+    const { rt, user, db, id, test } = await editor(c);
+    const draft = await checked(getTest(db, id, test).then((found) => found && mayEdit(found)));
+    return c.json({ key: await editKey(rt, id, draft.id, user.id) });
+  });
+
   app.post("/:testId/start", async (c) => {
     const { db, id, test, access, mail, lookAt } = await editor(c);
-    const started = await checked(startTest(db, id, test, { ...access, lookAt }));
+    const { updated_at: said } = await readJson(c);
+    // Other scripts on a page can use the editor's key as well. So a person has to have seen in the dashboard what starts.
+    const now = await checked(getTest(db, id, test));
+    if (typeof said !== "number" && now.config.changes) fail(409, "Look at what this test changes on the page, then start it from there");
+    // Also without changes: some could be saved right after this.
+    const updatedAt = typeof said === "number" ? said : now.updated_at;
+    const started = await checked(startTest(db, id, test, { ...access, lookAt, updatedAt }));
     if (started.kind === "test") tellStarted(mail.rt, mail.site, started, mail.name);
     return c.json({ test: shown(started) });
   });
