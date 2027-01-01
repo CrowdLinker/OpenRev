@@ -15,6 +15,6 @@ export function createForms(app: {
 }): {
   show(id: string, wanted?: () => boolean): Promise<ShownForm>;
   answer(id: string, answers: FormAnswer[], completed?: boolean): Promise<boolean>;
-  refused(id: string): void;
+  refused(id: string, completed: boolean): void;
   forget(): Promise<void>;
 };

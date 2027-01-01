@@ -75,7 +75,7 @@ if let form = await OpenRev.getForm("FORM_ID") {
 }
 ```
 
-An answer is `.choices(question, [option])`, `.score(question, 4)` or `.text(question, "Dark mode")`. The [rest](#draw-it-yourself) works as in React Native.
+An answer is `.choices(question, [option])`, `.score(question, 4)` or `.text(question, "Dark mode")`. For someone who stopped halfway, add `completed: false`. The [rest](#draw-it-yourself) works as in React Native.
 
 ## Android
 
@@ -100,11 +100,11 @@ if (form != null) {
 }
 ```
 
-An answer is `FormAnswer.choices(question, options)`, `FormAnswer.score(question, 4)` or `FormAnswer.text(question, "Dark mode")`. The [rest](#draw-it-yourself) works as in React Native.
+An answer is `FormAnswer.choices(question, options)`, `FormAnswer.score(question, 4)` or `FormAnswer.text(question, "Dark mode")`. For someone who stopped halfway, add `completed = false`. The [rest](#draw-it-yourself) works as in React Native.
 
 ## Good to know
 
-- **A form never opens by itself.** Your code decides when to ask. That's also true for someone with a tracking choice on their phone: if they opted out with `optOut`, no form opens at all.
+- **A form never opens by itself.** Your code decides when to ask. That's also true for someone with a tracking choice on their phone: after `optOut`, no form opens. One that was just opening may still appear, but nothing is counted or sent.
 - **Once per person.** After an answer, the form doesn't open again. With **One per visit**, it can be answered again after half an hour without the app. What someone left halfway, they can finish in the same visit.
 - **Without a network, no form opens.** An answer given while the network is gone waits on the phone, and is sent later. OpenRev takes it up to a day after the visit.
 - **Right after the app was away for half an hour,** a form begins a new visit, with the screen it's on.
@@ -117,7 +117,7 @@ Add this to the privacy details of your app in the stores:
 
 | Store | Data type |
 | --- | --- |
-| App Store | User Content → Other User Content, for Analytics. Linked to the user if you use `identify` |
+| App Store | User Content → Other User Content, for Analytics. Linked to the user if you use `identify`, or if your app knows in another way who it is |
 | Google Play | App activity → Other user-generated content, collected, for Analytics |
 
 If you ask for something more personal, such as an email address, name that too.

@@ -75,7 +75,7 @@ final class SharedCases: XCTestCase {
         }
         if let counts = one["expectCounts"]?.fields {
             for (goal, count) in counts {
-                XCTAssertEqual(Double(events.filter { $0["name"]?.text == goal }.count), count.number, "\(name): \(goal)")
+                XCTAssertEqual(Double(events.filter { ($0["name"] ?? $0["type"])?.text == goal }.count), count.number, "\(name): \(goal)")
             }
             return
         }

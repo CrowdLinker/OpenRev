@@ -47,6 +47,26 @@ describe("React Native SDK package", () => {
     expect(sent[1].answers).toEqual([{ q: "q1", choices: ["a"] }]);
   });
 
+  it("asks again for refused answers, and not after one that was taken", async () => {
+    const form = (version: number) => ({ id: "heard", version, questions: [{ id: "q1", type: "one" }], when: { on: "app" } });
+    const sent: Record<string, unknown>[] = [];
+    let version = 1;
+    const forms = createForms({ ask: async () => [form(version)], visit: () => "s1", send: (e) => void sent.push(e), ready: Promise.resolve(), load: () => null, save: () => {}, now: Date.now });
+    const answers = [{ q: "q1", choices: ["a"] }];
+    await forms.show("heard");
+    const early = forms.answer("heard", answers, false);
+    version = 2;
+    await forms.show("heard");
+    expect(await early).toBe(true);
+    // The answers belong to the form they were given to.
+    expect(sent.at(-1)).toMatchObject({ type: "answer", version: 1 });
+    expect(await forms.answer("heard", answers)).toBe(true);
+    forms.refused("heard", false); // the first one: they answered more since
+    expect(await forms.show("heard")).toEqual({ reason: "answered" });
+    forms.refused("heard", true);
+    expect(await forms.show("heard")).toHaveProperty("form");
+  });
+
   it("makes ids only from a secure random source", async () => {
     // React Native with react-native-get-random-values: getRandomValues, no randomUUID.
     const real = globalThis.crypto;

@@ -13,7 +13,7 @@
 //   GET /e2e/visitor?user= or ?id= what the reports show for that visitor
 //   GET /e2e/installs              the report of app installs
 //   GET /e2e/tests                 how many saw each version of the A/B test "paywall" (the flag "new-books" is on)
-//   GET /e2e/form                  the id of a form for the app, and how often it was shown and answered
+//   GET /e2e/form                  the id of a form for the app, and how often it was shown and answered, and the latest answers
 //   GET /e2e/breakdown/<dimension> a report, as [name, visitors, revenue] rows
 //   GET /e2e/check-sample?user=&os=&device=  checks the events of the sample apps' demo (packages/*/sample)
 //   GET /e2e/screenshots?dir=      saves pictures of the dashboard (needs Playwright)
@@ -210,7 +210,11 @@ createServer(async (req, res) => {
     try {
       const answer =
         name === "form"
-          ? { id: form.id, ...(await api(`/api/sites/${site.id}/forms/${form.id}/results?period=today`)).totals }
+          ? {
+              id: form.id,
+              ...(await api(`/api/sites/${site.id}/forms/${form.id}/results?period=today`)).totals,
+              latest: (await api(`/api/sites/${site.id}/forms/${form.id}/answers`)).responses[0]?.answers ?? [],
+            }
           : name === "installs"
           ? await stats("installs")
           : name === "breakdown"

@@ -156,6 +156,8 @@ internal class AnsweredForms(saved: String? = null) {
         return forms.toString()
     }
 
+    fun isDone(id: String) = forms.optJSONObject(id)?.optBoolean("done") == true
+
     fun remove(id: String): String {
         forms.remove(id)
         return forms.toString()

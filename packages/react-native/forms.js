@@ -51,10 +51,10 @@ export function createForms({ ask, visit, send, ready, load, save, now }) {
     /** Whether the answers are on their way. Without any, or for a form that wasn't shown, they aren't. */
     async answer(id, answers, completed = true) {
       await loaded;
-      const early = MIN_MS - Math.max(0, now() - (open.get(id)?.at ?? 0));
+      const shown = open.get(id); // now: the app may show a newer one while this waits
+      const early = MIN_MS - Math.max(0, now() - (shown?.at ?? 0));
       const kept = Array.isArray(answers) ? answers.map((a) => ({ ...a, ...(Array.isArray(a?.choices) && { choices: [...a.choices] }) })) : []; // the app may change its own
       if (early > 0 && kept.length) await new Promise((done) => setTimeout(done, early));
-      const shown = open.get(id);
       const at = visit();
       if (!shown || !at || !kept.length || over(shown.form)) return false;
       answered = { ...answered, [id]: { visit: at, done: !!completed } };
@@ -63,9 +63,9 @@ export function createForms({ ask, visit, send, ready, load, save, now }) {
       await save(answered);
       return true;
     },
-    /** OpenRev didn't take it and never will, so it doesn't count: they can be asked again. */
-    refused(id) {
-      if (!answered[id]) return;
+    /** OpenRev didn't take it and never will, so it doesn't count: they can be asked again. Unless they answered more since. */
+    refused(id, completed) {
+      if (!answered[id] || (answered[id].done && !completed)) return;
       const { [id]: _, ...rest } = answered;
       answered = rest;
       save(answered);

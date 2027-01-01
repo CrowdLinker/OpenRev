@@ -141,7 +141,7 @@ describe("shared SDK cases (React Native)", () => {
       for (const e of events) expect(e.id).toMatch(UUID);
       if (c.expectCounts) {
         const counts: Record<string, number> = {};
-        for (const e of events) counts[e.name!] = (counts[e.name!] ?? 0) + 1;
+        for (const e of events) counts[e.name ?? e.type] = (counts[e.name ?? e.type] ?? 0) + 1;
         expect(counts).toEqual(c.expectCounts);
         return;
       }

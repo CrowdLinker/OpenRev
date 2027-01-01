@@ -132,6 +132,7 @@ export function createClient(options) {
   let away = false; // in the background
   const queue = []; // events OpenRev hasn't confirmed, oldest first
   let sending = null;
+  let knownVisit = null; // the latest one that OpenRev took a screen or a goal of
   let retryTimer = null;
   let failedRounds = 0; // rounds in a row that left something in the queue
   let begun = null; // the id of the visit that OpenRev knows, from a screen or a goal
@@ -409,7 +410,7 @@ export function createClient(options) {
 
   /** An answer that's gone for good, unless a later one of that form is still on its way. */
   function notTaken(event) {
-    if (event.type === "answer" && !queue.some((e) => e !== event && e.type === "answer" && e.formId === event.formId)) forms.refused(event.formId);
+    if (event.type === "answer" && !queue.some((e) => e !== event && e.type === "answer" && e.formId === event.formId)) forms.refused(event.formId, event.completed);
   }
 
   /** Sends what's in the queue, and tries again later what's left. */
@@ -440,7 +441,8 @@ export function createClient(options) {
     let result;
     let i = 0;
     // OpenRev refuses a form in a visit it doesn't know yet.
-    const waits = (event) => FORM_EVENTS.includes(event.type) && failed.some((f) => f.sessionId === event.sessionId && (f.type === "pageview" || f.type === "goal"));
+    const beginsVisit = (event) => event.type === "pageview" || event.type === "goal";
+    const waits = (event) => FORM_EVENTS.includes(event.type) && event.sessionId !== knownVisit && failed.some((f) => f.sessionId === event.sessionId && beginsVisit(f));
     while (i < queue.length) {
       const event = queue[i];
       if (waits(event)) {
@@ -461,9 +463,11 @@ export function createClient(options) {
       // Without an answer, the server may have it.
       if (result === "done" || (result === "lost" && AT_MOST_ONCE.includes(event.type))) queue.splice(i, 1);
       if (result !== "done") {
-        queue.length = Math.min(queue.length, MAX_QUEUED);
+        // What someone wrote is never what's dropped.
+        queue.splice(MAX_QUEUED, Infinity, ...queue.slice(MAX_QUEUED).filter((e) => e.type === "answer"));
         break;
       }
+      if (beginsVisit(event)) knownVisit = event.sessionId;
       if (failed.length) sentAfterFailure = true;
     }
     if (sentAfterFailure) {

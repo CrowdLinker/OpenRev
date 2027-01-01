@@ -23,7 +23,7 @@ internal class SharedCasesTest(@Suppress("unused") private val name: String, pri
         }
         for (event in events) assertTrue("the id is a UUID", isUuid(event.getString("id")))
         case.optJSONObject("expectCounts")?.let { counts ->
-            for (goal in counts.keys()) assertEquals(goal, counts.getInt(goal), events.count { it.optString("name") == goal })
+            for (goal in counts.keys()) assertEquals(goal, counts.getInt(goal), events.count { it.optString("name").ifEmpty { it.getString("type") } == goal })
             return
         }
         val visitors = mutableListOf<String>()
