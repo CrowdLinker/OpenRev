@@ -230,7 +230,7 @@ describe.each([
     tests = await list();
     expect([tests["test-goal-won"].outcome, tests["test-goal-won"].config.goal, tests["test-harm"].outcome]).toEqual(["The new version won", "signup", null]);
     expect(await report("test-goal-won")).toMatchObject({ state: "decided", verdict: "new", versions: [{ conversions: 100 }, { conversions: 180 }] });
-    expect(JSON.stringify(await report("test-goal-won"))).not.toMatch(/money|currency|USD/);
+    expect(JSON.stringify(await report("test-goal-won"))).not.toMatch(/money|currency|USD|from here/);
     expect(await report("test-harm")).toMatchObject({ hidden: true, state: "stopped" });
     expect(JSON.stringify(await report("test-running"))).not.toMatch(/conversions/);
 

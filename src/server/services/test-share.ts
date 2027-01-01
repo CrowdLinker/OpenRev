@@ -1,5 +1,6 @@
 import type { Database } from "../db/types";
 import type { Site } from "./sites";
+import { SHOW_EVERYONE } from "../lib/test-result";
 import { outcomeOf, testReport, type TestReport } from "./test-results";
 import { getTest, listTests, type Test } from "./tests";
 
@@ -49,7 +50,8 @@ export async function sharedTest(db: Database, site: Site, id: string, sees: Tes
 function reportFor(test: Test, report: TestReport, sees: TestViewer): TestReport {
   // Which page OpenRev can't open is for the team.
   const { unwatched: _team, ...rest } = report;
-  if (!hides(test, sees)) return rest;
+  // There's no button for it on a share link.
+  if (!hides(test, sees)) return { ...rest, advice: rest.advice.replace(SHOW_EVERYONE, "") };
   const running = report.state === "running";
   const what = test.config.goal === null ? "sales" : "a goal";
   return {
