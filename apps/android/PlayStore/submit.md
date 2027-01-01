@@ -103,11 +103,11 @@ Any other instructions. Replace the line with `<...>` in the Play Console, never
 <!-- signInServer -->
 
 ```
-The app shows the reports of an OpenRev (web analytics) its user already has. It creates no accounts.
-On the first screen, tap "Connect your OpenRev". Address: the username given here, then Continue. Token: the password given here, then Connect.
+The app shows reports of an OpenRev (web analytics) its user already has. It creates no accounts.
+Tap "Connect your OpenRev". Address: the username given here, then Continue. Token: the password given here, then Connect.
 All data in it is made up. <what the token can do>
-The camera is only for scanning a code that connects the app. Typing works instead.
-The app sells nothing and links to no purchase. The payments in it are sales on the user's own website.
+The camera only scans a code that connects the app. Typing works too.
+The app sells nothing and links to no purchase. Payments in it are sales on the user's own website.
 ```
 
 If that OpenRev adds sections: a third set, which you get separately.
