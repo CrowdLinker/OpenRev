@@ -554,7 +554,7 @@ A part of the recording, from 1 to `parts`, compressed with gzip and at most 1.5
 ### `GET /heatmaps/page`
 
 One page's heatmap with all its places. Params: `path`, `device`, and the range as above. Without `device` it's about phones, or if
-there are none, the device with the most page views. `data` has `page_views`, `devices`, `places` (up to 500 of each `kind`:
+there are none, the device with the most page views. `data` has `page_views` (`all`, and `buyers`), `devices`, `places` (up to 500 of each `kind`:
 `click`, `rage`, `dead`), `depth`, and `picture` with its `id`, or `null` until a visitor's browser has made one.
 
 ### `GET /heatmaps/pictures/{id}`
