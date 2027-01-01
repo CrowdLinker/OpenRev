@@ -86,8 +86,9 @@ extension OpenRev {
     /// A live form to draw yourself, or nil if there is nothing to ask. It counts as shown. In SwiftUI, `.openRevForm`
     /// shows it in a sheet.
     public static func getForm(_ id: String) async -> Form? {
-        if case .shown(let form) = await openForm(id) { return form }
-        return nil
+        guard case .show(let form) = await findForm(id) else { return nil }
+        client?.countForm(form)
+        return form
     }
 
     /// The answers to a form from `getForm`. False if they weren't taken, for example because they answered before.
@@ -98,14 +99,14 @@ extension OpenRev {
         return await withCheckedContinuation { done in client.answer(id, answers, completed: completed) { done.resume(returning: $0) } }
     }
 
-    static func openForm(_ id: String) async -> FormToShow {
+    static func findForm(_ id: String) async -> FormToShow {
         guard let client else { return .unavailable }
-        return await withCheckedContinuation { done in client.showForm(id) { done.resume(returning: $0) } }
+        return await withCheckedContinuation { done in client.findForm(id) { done.resume(returning: $0) } }
     }
 }
 
 enum FormToShow: Sendable, Equatable {
-    case shown(OpenRev.Form)
+    case show(OpenRev.Form)
     case answered
     case unavailable
 }

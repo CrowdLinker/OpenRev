@@ -83,9 +83,11 @@ final class IntegrationTests: XCTestCase {
             client.start(hold: 0)
             return client
         }
-        func show(_ client: Client) async -> FormToShow { await withCheckedContinuation { done in client.showForm(before.id) { done.resume(returning: $0) } } }
+        func find(_ client: Client) async -> FormToShow { await withCheckedContinuation { done in client.findForm(before.id) { done.resume(returning: $0) } } }
         let client = launch()
-        guard case .shown(let form) = await show(client) else { return XCTFail("no form") }
+        _ = await find(client)  // never opened: it must not count
+        guard case .show(let form) = await find(client) else { return XCTFail("no form") }
+        client.countForm(form)
         XCTAssertEqual(form.questions.map(\.type), [.one, .stars])
         try await Task.sleep(nanoseconds: 1_000_000_000)  // OpenRev refuses what no person can do
         let answers: [OpenRev.FormAnswer] = [.choices(form.questions[0].id, ["other"], other: "A bus"), .score(form.questions[1].id, 4)]
@@ -97,7 +99,7 @@ final class IntegrationTests: XCTestCase {
             after = try await get("form", as: Results.self)
         }
         XCTAssertEqual([after.shown, after.responses, after.completed], [before.shown + 1, before.responses + 1, before.completed + 1])
-        let again = await show(launch())
+        let again = await find(launch())
         XCTAssertEqual(again, .answered)
     }
 

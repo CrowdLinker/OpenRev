@@ -24,7 +24,7 @@ export function createFormSheet(client, warn) {
         return;
       }
       client()
-        .showForm(id)
+        .showForm(id, () => !gone)
         .then(
           (result) => !gone && (result.form ? setForm(result.form) : unavailable(result.reason === "answered" ? "already-answered" : "unavailable")),
           () => unavailable("unavailable"),

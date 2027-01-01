@@ -146,15 +146,18 @@ final class SharedCases: XCTestCase {
                 app.wait(1000)
                 wait(for: [ready], timeout: 5)
             case "forms": app.server.set(forms: value)
-            case "showForm":
+            case "showForm", "dropForm":
                 let shown = Box(FormToShow.unavailable)
                 let answered = expectation(description: "\(name): the form")
-                app.client.showForm(value.text!) {
+                app.client.findForm(value.text!) {
                     shown.value = $0
                     answered.fulfill()
                 }
                 app.settle()
                 wait(for: [answered], timeout: 5)
+                if step[0].text == "dropForm" { break }
+                if case .show(let form) = shown.value { app.client.countForm(form) }
+                app.settle()
                 var word = "shown"
                 if shown.value == .answered { word = "answered" } else if shown.value == .unavailable { word = "unavailable" }
                 XCTAssertEqual(word, step[2].text, "\(name): showForm \(value.text!)")

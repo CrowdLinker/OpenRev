@@ -34,11 +34,12 @@ private struct FormModifier: ViewModifier {
             open = nil
             return
         }
-        let answer = await OpenRev.openForm(id)
-        // The app changed its mind meanwhile.
-        guard isPresented, open == nil else { return }
+        let answer = await OpenRev.findForm(id)
+        // The app changed its mind meanwhile, or SwiftUI started this task again and the other one opens the form.
+        guard !Task.isCancelled, isPresented, open == nil else { return }
         switch answer {
-        case .shown(let form):
+        case .show(let form):
+            OpenRev.client?.countForm(form)
             let progress = FormProgress(form)
             last = progress
             open = progress
@@ -325,10 +326,12 @@ extension OpenRev {
     @MainActor
     public static func showForm(_ id: String, from controller: UIViewController, onDone: @escaping @MainActor (FormResult) -> Void = { _ in }) {
         Task { @MainActor in
-            switch await openForm(id) {
+            switch await findForm(id) {
             case .answered: onDone(.alreadyAnswered)
             case .unavailable: onDone(.unavailable)
-            case .shown(let form): controller.present(FormController(FormProgress(form), onDone), animated: true)
+            case .show(let form):
+                client?.countForm(form)
+                controller.present(FormController(FormProgress(form), onDone), animated: true)
             }
         }
     }

@@ -682,19 +682,25 @@ final class Client: @unchecked Sendable {
 
     // MARK: Forms
 
-    func showForm(_ id: String, _ done: @escaping @Sendable (FormToShow) -> Void) {
+    /// What an app may show. It counts once it's open: countForm.
+    func findForm(_ id: String, _ done: @escaping @Sendable (FormToShow) -> Void) {
         ready { [self] in
             guard load(), state?.optedOut == false else { return done(.unavailable) }
             transport.forms { [self] data in
                 queue.async { [self] in
                     guard state?.optedOut == false, let form = data.flatMap({ OpenRev.Form.find(id, in: $0) }) else { return done(.unavailable) }
-                    let time = clock.now()
-                    if answeredForms.isOver(form, visit: session(at: time)) { return done(.answered) }
-                    openForms[id] = (form, time)
-                    recordForm("shown", form, [:], time)
-                    done(.shown(form))
+                    done(answeredForms.isOver(form, visit: session(at: clock.now())) ? .answered : .show(form))
                 }
             }
+        }
+    }
+
+    func countForm(_ form: OpenRev.Form) {
+        let time = clock.now()
+        queue.async { [self] in
+            guard load(), state?.optedOut == false else { return }
+            openForms[form.id] = (form, time)
+            recordForm("shown", form, [:], time)
         }
     }
 

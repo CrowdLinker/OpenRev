@@ -95,7 +95,7 @@ export interface OpenRevClient {
   /** Calls back when a flag or test may have another answer. Gives a function that ends it. */
   onTestsChange(listener: () => void): () => void;
   /** For <OpenRevForm>. */
-  showForm(id: string): Promise<{ form?: Form; reason?: "answered" | "unavailable" }>;
+  showForm(id: string, wanted?: () => boolean): Promise<{ form?: Form; reason?: "answered" | "unavailable" }>;
   /** A live form to draw yourself, or null: it isn't live, they answered it, there's no network, or they opted out. It counts as shown. */
   getForm(id: string): Promise<Form | null>;
   /** The answers to a form from getForm. False if they weren't taken. `completed: false`: they stopped halfway. */

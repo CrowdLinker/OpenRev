@@ -53,4 +53,5 @@ its visit.
 | --- | --- |
 | `["forms", list]` | What `/api/forms` answers from now on |
 | `["showForm", id, expected]` | The app asks for the form: `shown`, or why not: `answered` or `unavailable` |
+| `["dropForm", id]` | The app asks for the form, but its screen is gone before the answer, so it never opens |
 | `["answer", id, answers, how]` | Somebody answers. `how`: `halfway` if they closed it before the end, `refused` if the SDK must not take it |

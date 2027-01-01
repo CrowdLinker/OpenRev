@@ -90,7 +90,8 @@ async function run(c: Case): Promise<{ events: Payload[]; asked: string[] }> {
       const shown = await app().showForm(a);
       expect(shown.reason ?? "shown", `showForm ${a}`).toBe(b);
       if (shown.form) expect(shown.form).toEqual(liveForms.find((f: any) => f.id === a));
-    } else if (step === "answer") expect(await app().sendAnswers(a, b, { completed: times !== "halfway" }), `answer ${a}`).toBe(times !== "refused");
+    } else if (step === "dropForm") await app().showForm(a, () => false);
+    else if (step === "answer") expect(await app().sendAnswers(a, b, { completed: times !== "halfway" }), `answer ${a}`).toBe(times !== "refused");
     else if (step === "draft") drafts.set(a, b);
     else if (step === "testsReady") await Promise.all([app().testsReady(), vi.advanceTimersByTimeAsync(1000)]);
     else if (step === "on") expect(app().on(a), `on ${a}`).toBe(b);

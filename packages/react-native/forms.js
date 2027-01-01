@@ -30,14 +30,17 @@ export function createForms({ ask, visit, send, ready, load, save, now }) {
   }
 
   return {
-    /** { form }, which counts as shown, or { reason }: "answered" or "unavailable". */
-    async show(id) {
+    /**
+     * { form }, which counts as shown, or { reason }: "answered" or "unavailable". `wanted` says whether anyone still
+     * waits for it: React may take a component away meanwhile, and in strict mode it starts each one twice.
+     */
+    async show(id, wanted = () => true) {
       await loaded;
       if (!visit()) return { reason: "unavailable" };
       // OpenRev before 0.7.0 doesn't know forms for apps, and gives the website's.
       const live = ((await ask()) ?? []).find((f) => f?.id === id && f.when?.on === "app");
       const form = live?.questions.every((q) => KINDS.includes(q.type)) ? live : null;
-      if (!form || !visit()) return { reason: "unavailable" };
+      if (!form || !visit() || !wanted()) return { reason: "unavailable" };
       if (over(form)) return { reason: "answered" };
       open.set(id, { form, at: now() });
       send({ type: "shown", formId: id, version: form.version });

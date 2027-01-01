@@ -220,7 +220,7 @@ public object OpenRev {
             main.post { safely { onDone.onDone(FormResult.UNAVAILABLE) } }
             return
         }
-        client.showForm(id) { answer ->
+        client.findForm(id) { answer ->
             main.post {
                 safely {
                     val form = answer.form
@@ -228,7 +228,10 @@ public object OpenRev {
                         answer.answered -> onDone.onDone(FormResult.ALREADY_ANSWERED)
                         // Nobody is there any more to see it.
                         form == null || activity.isFinishing || activity.isDestroyed -> onDone.onDone(FormResult.UNAVAILABLE)
-                        else -> FormSheet(activity, form, { answers, completed -> client.answer(id, answers, completed) }, onDone::onDone).show()
+                        else -> {
+                            FormSheet(activity, form, { answers, completed -> client.answer(id, answers, completed) }, onDone::onDone).show()
+                            client.countForm(form)
+                        }
                     }
                 }
             }
@@ -243,7 +246,11 @@ public object OpenRev {
     /** A live form to draw yourself, or null if there is nothing to ask. It counts as shown. */
     public suspend fun getForm(id: String): Form? = suspendCoroutine { done ->
         val client = client
-        if (client == null) done.resume(null) else client.showForm(id) { done.resume(it.form) }
+        if (client == null) done.resume(null)
+        else client.findForm(id) { answer ->
+            answer.form?.let(client::countForm)
+            done.resume(answer.form)
+        }
     }
 
     /**

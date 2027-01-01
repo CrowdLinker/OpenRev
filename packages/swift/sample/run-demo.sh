@@ -84,7 +84,7 @@ shown() { e2e form | python3 -c 'import json,sys; print(json.load(sys.stdin)["sh
 before=$(shown)
 launch "" "$(e2e form | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
 for _ in $(seq 120); do [ "$(shown)" = $((before + 1)) ] && break; sleep 0.5; done
-[ "$(shown)" = $((before + 1)) ] || { echo "The form wasn't shown" >&2; exit 1; }
+[ "$(shown)" = $((before + 1)) ] || { shot 4-form; echo "The form was counted $(($(shown) - before)) times instead of once" >&2; exit 1; }
 sleep 3
 shot 4-form
 kill_app

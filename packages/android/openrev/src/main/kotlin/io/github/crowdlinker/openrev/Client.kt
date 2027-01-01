@@ -667,22 +667,27 @@ internal class Client(
 
     // Forms
 
-    fun showForm(id: String, done: (FormToShow) -> Unit) = ready {
+    /** What an app may show. It counts once it's open: countForm. */
+    fun findForm(id: String, done: (FormToShow) -> Unit) = ready {
         if (!load() || state?.optedOut != false) return@ready done(FormToShow(null))
         transport.forms { answer ->
             loop.post {
                 val form = Form.find(id, answer)
-                val time = loop.now()
                 when {
                     state?.optedOut != false || form == null -> done(FormToShow(null))
-                    answeredForms.isOver(form, session(time)) -> done(FormToShow(null, answered = true))
-                    else -> {
-                        openForms[id] = form to time
-                        recordForm("shown", form, JSONObject(), time)
-                        done(FormToShow(form))
-                    }
+                    answeredForms.isOver(form, session(loop.now())) -> done(FormToShow(null, answered = true))
+                    else -> done(FormToShow(form))
                 }
             }
+        }
+    }
+
+    fun countForm(form: Form) {
+        val time = loop.now()
+        loop.post {
+            if (!load() || state?.optedOut != false) return@post
+            openForms[form.id] = form to time
+            recordForm("shown", form, JSONObject(), time)
         }
     }
 

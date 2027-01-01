@@ -88,9 +88,11 @@ internal class SharedCasesTest(@Suppress("unused") private val name: String, pri
                 app.loop.advance(1000)
                 assertTrue("ready", ready)
             }
+            "dropForm" -> client.findForm(value as String) {}
             "showForm" -> {
                 var shown: FormToShow? = null
-                client.showForm(value as String) { shown = it }
+                client.findForm(value as String) { shown = it }
+                shown!!.form?.let(client::countForm)
                 val word = if (shown!!.form != null) "shown" else if (shown!!.answered) "answered" else "unavailable"
                 assertEquals("showForm $value", step.getString(2), word)
             }

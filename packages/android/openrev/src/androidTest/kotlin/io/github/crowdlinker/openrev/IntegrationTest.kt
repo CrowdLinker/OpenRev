@@ -141,9 +141,11 @@ class IntegrationTest {
             call { answer.offer(it) }
             return checkNotNull(answer.poll(20, TimeUnit.SECONDS)) { "no answer in 20 seconds" }
         }
-        fun show(client: Client): FormToShow = answerOf { done -> client.showForm(id) { done(it) } }
+        fun find(client: Client): FormToShow = answerOf { done -> client.findForm(id) { done(it) } }
         val client = launch()
-        val form = show(client).form!!
+        find(client) // never opened: it must not count
+        val form = find(client).form!!
+        client.countForm(form)
         assertEquals(listOf(FormQuestion.Type.ONE, FormQuestion.Type.STARS), form.questions.map { it.type })
         Thread.sleep(1000) // OpenRev refuses what no person can do
         val answers = listOf(FormAnswer.choices(form.questions[0].id, listOf("other"), "A bus"), FormAnswer.score(form.questions[1].id, 4))
@@ -155,7 +157,7 @@ class IntegrationTest {
             Thread.sleep(200)
         }
         for (count in listOf("shown", "responses", "completed")) assertEquals(count, before.getInt(count) + 1, after.getInt(count))
-        assertTrue(show(launch()).answered)
+        assertTrue(find(launch()).answered)
         folder.deleteRecursively()
     }
 
