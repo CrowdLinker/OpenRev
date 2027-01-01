@@ -352,6 +352,20 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(Set(app.server.events.map { $0["sessionId"]?.text }).count, 1)
     }
 
+    /// What's called on the SDK's own queue, like a log function, may ask for a version there.
+    func testAVersionCanBeAskedForOnTheSDKsQueue() {
+        let app = FakeApp()
+        app.launch()
+        let client = app.client!
+        let answered = expectation(description: "answered")
+        client.queue.async {
+            XCTAssertEqual(client.version("never-asked-before"), "original")
+            client.finishWriting()
+            answered.fulfill()
+        }
+        wait(for: [answered], timeout: 5)
+    }
+
     func testDamagedFilesDontStopTracking() throws {
         let app = FakeApp()
         app.launch()

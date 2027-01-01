@@ -15,6 +15,8 @@ OpenRev.start(this, "https://analytics.example.com", "your-website-id")  // in A
 navController.trackScreens()  // or OpenRev.screen("Settings")
 OpenRev.track("subscribed", mapOf("plan" to "pro"))
 OpenRev.identify(userId = "usr_123", email = "jane@example.com")
+OpenRev.version("paywall-headline")  // an A/B test: "original" or "new"
+OpenRev.isOn("new-search")           // a feature flag
 ```
 
 Guide: [docs/tracking/android.md](../../docs/tracking/android.md).
@@ -35,6 +37,7 @@ cd packages/android
 
 - `Client.kt` does the work and knows nothing about Android. The Swift SDK's `Client.swift` is the same, step by step,
   and both run the [shared cases](../sdk-cases): change them together.
+- `Tests.kt` picks the versions of A/B tests and flags, as the server does.
 - [`sample`](sample) is a Compose app with Jetpack Navigation. Its release build is shrunk by R8, like a published app.
 - To try a change in an app of yours, run `./gradlew :openrev:publishToMavenLocal`. In the app's `settings.gradle.kts`,
   put `mavenLocal { content { includeGroup("io.github.crowdlinker") } }` before the other repositories.
@@ -47,7 +50,7 @@ versions don't follow OpenRev's. Releasing needs no signing key, and no account 
 **A published version never changes.** Apps and caches keep its files. To fix something, release the next version.
 
 1. Raise `version` in [`openrev/build.gradle.kts`](openrev/build.gradle.kts) and `VERSION` in `OpenRev.kt` (the build
-   compares them). Merge it.
+   compares them), and write what changed in [`CHANGELOG.md`](CHANGELOG.md). Merge it.
 2. The workflow [Android SDK](../../.github/workflows/android-sdk.yml) tests and builds the library on `main`. When it's
    green, its artifact `android-library` has the files to publish. Never publish a build from your own computer.
 3. A maintainer adds those files to `https://openrev.si/maven`, with their checksums.

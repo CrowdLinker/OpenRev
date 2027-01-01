@@ -10,6 +10,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { placeOf } from "../tests.js";
 
 const [platform, shots, device] = process.argv.slice(2);
 const base = process.env.OPENREV_E2E_URL ?? "http://localhost:3999";
@@ -199,6 +200,20 @@ await step("a screen by name, a goal with properties, and identify", async () =>
   const { props } = seen.events.find((e) => e.name === "signed_up");
   // OpenRev keeps every property as text.
   assert.deepEqual(typeof props === "string" ? JSON.parse(props) : props, { plan: "pro", seats: "3", trial: "true" });
+});
+
+await step("an A/B test and a flag: the version that the server calculates, counted once it's shown", async () => {
+  const version = placeOf("paywall", VISITOR) < 5000 ? "original" : "new";
+  const before = await e2e("tests");
+  await app("testsReady");
+  assert.equal(await app("version", "paywall"), version);
+  await app("showPaywall");
+  assert.deepEqual(await until("the paywall", () => app("paywall")), { version, books: true });
+  await until("somebody who saw it", async () => (await e2e("tests"))[version] === before[version] + 1);
+  // Shown a second time: the same person.
+  await app("render");
+  await settled();
+  assert.deepEqual(await e2e("tests"), { ...before, [version]: before[version] + 1 });
 });
 
 await step("a payment hint: a payment that only has an email finds the visitor", async () => {

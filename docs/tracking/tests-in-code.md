@@ -4,6 +4,8 @@ An [A/B test](../features/tests.md) can change more than text and pictures: anot
 
 One small file does the work. It has no dependencies and runs in the browser, in Node.js 20 or later, and at the edge.
 
+In a phone app, the SDK does it: [A/B tests and feature flags in your app](tests-in-apps.md).
+
 ## Set it up
 
 Download the file from your own OpenRev and keep it next to your code. The second one has the types for TypeScript.
