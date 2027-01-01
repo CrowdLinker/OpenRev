@@ -43,7 +43,7 @@ import { canEdit, useAuth, useGoalNames, useSite } from "../lib/context";
 import { dateTime, timeAgo } from "../lib/format";
 import { ReplaySettings } from "../components/ReplaySettings";
 import { WeeklyEmail } from "../components/WeeklyEmail";
-import { SHARE_SECTIONS, type Instance, type Note, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
+import { DEFAULT_SECTIONS, type Instance, type Note, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
 import { CURRENCIES, timezones } from "./NewSite";
 import { SellerReportSettings } from "./SellerReports";
 
@@ -140,7 +140,7 @@ function SaveRow({ busy, saved, error, onSave }: { busy: boolean; saved: boolean
 function ShareSectionsSettings({ site }: { site: Site }) {
   const { canSeeRevenue } = useSite();
   const instance = useApi<Instance>("/api/instance");
-  const saved = site.settings.shareSections ?? SHARE_SECTIONS;
+  const saved = site.settings.shareSections ?? DEFAULT_SECTIONS;
   const [picked, setPicked] = useState<ShareSection[]>([...saved]);
   const [costs, setCosts] = useState(!!site.settings.shareCosts);
   const { busy, error, saved: done, save } = useSave(site);
