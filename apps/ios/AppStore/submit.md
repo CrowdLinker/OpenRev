@@ -93,12 +93,18 @@ Under iOS App, **1.0 Prepare for Submission**.
 
 **Videos** (App Previews), optional. They play without sound, and always stand before the pictures. Drag them onto the same displays, in this order:
 
-| Files | Where | Size |
+| File in [previews](previews) | Where | Poster frame |
 |---|---|---|
-| `iphone-1-money`, `iphone-2-earns`, `iphone-3-stuck` | iPhone with Dynamic Island (medium display), and once more in Media Manager on the large display | 886 × 1920 |
-| `ipad-1-money`, `ipad-2-earns`, `ipad-3-stuck` | iPad, 13" display | 1600 × 1200 |
+| `iphone-1-money.mp4` | iPhone with Dynamic Island (medium display), and once more in Media Manager on the large display | 0:05, today's revenue |
+| `iphone-2-earns.mp4` | iPhone with Dynamic Island (medium display), and once more in Media Manager on the large display | 0:05, the finger on the chart |
+| `iphone-3-stuck.mp4` | iPhone with Dynamic Island (medium display), and once more in Media Manager on the large display | **0:10**, the red error |
+| `ipad-1-money.mp4` | iPad, 13" display | 0:05, today's revenue |
+| `ipad-2-earns.mp4` | iPad, 13" display | 0:05, the finger on the chart |
+| `ipad-3-stuck.mp4` | iPad, 13" display | **0:11**, the red error |
 
-Apple needs some time for each. Then point at a video and choose its **poster frame**, the picture shown where videos don't play by themselves: Apple takes the one at 5 seconds unless you choose another. A poster frame of an approved version can only be changed with a new version.
+The iPhone's are 886 × 1920, the iPad's 1600 × 1200. Next to each is a sheet (`.png`) with one frame a second.
+
+Apple needs some time for each. Then point at a video and choose its **poster frame**, the picture shown where videos don't play by themselves. Apple takes the one at 5 seconds, so only the two third videos need a change. A poster frame of an approved version can only be changed with a new version.
 
 To make them again, for a new look: change [film](film) and push, download what the workflow "iOS videos" filmed, and run `node apps/ios/scripts/store-previews.mjs` with its folder.
 
