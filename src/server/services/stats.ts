@@ -128,7 +128,14 @@ export function sessionFilterSql(db: Database, filters: Filter[], alias = "s"): 
       // Most visits reach no goal, and say so themselves: then SQLite needn't look at their events. PostgreSQL joins the
       // two tables instead, and this would mislead its planner: on a big website, the funnel took four times as long.
       const some = f.dim === "goal" && db.dialect === "sqlite" ? `${alias}.goals > 0 AND ` : "";
-      parts.push(`${negate ? "NOT " : ""}EXISTS (SELECT 1 FROM events fe WHERE ${some}fe.session_id = ${alias}.id AND fe.type = '${type}' AND ${c.sql})`);
+      // A visit knows its last page, and with one page view that's its only page: most visits need no look at their events
+      // here either. Not its first page: a visit can begin with a goal, on a page that it never viewed.
+      const from =
+        f.dim === "page" && db.dialect === "sqlite"
+          ? `(SELECT ${alias}.exit_page AS path WHERE ${alias}.exit_page IS NOT NULL
+              UNION ALL SELECT path FROM events WHERE (${alias}.pageviews > 1 OR ${alias}.exit_page IS NULL) AND session_id = ${alias}.id AND type = 'pageview') fe WHERE `
+          : `events fe WHERE ${some}fe.session_id = ${alias}.id AND fe.type = '${type}' AND `;
+      parts.push(`${negate ? "NOT " : ""}EXISTS (SELECT 1 FROM ${from}${c.sql})`);
       params.push(...c.params);
     }
   }
