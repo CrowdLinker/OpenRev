@@ -53,16 +53,16 @@ The APK from the workflow "Android app" isn't for Google Play: its key is thrown
 
 ## Known limit: some heatmaps are silent for TalkBack
 
-Now and then a heatmap is on the screen and works, but Android System WebView tells Android that its page is empty. Somebody who uses TalkBack then hears nothing of it. Nobody else notices. Measured on emulators on January 1, 2027:
+Now and then a heatmap is on the screen and works, but Android System WebView tells Android that its page is empty. Somebody who uses TalkBack then hears nothing of it. Nobody else notices. With an up-to-date web view it's about 1 heatmap in 300, with older ones more. What a person can do: go back and open the heatmap again. Measured on emulators on January 1, 2027:
 
 | Android System WebView | Silent heatmaps | Silent recordings |
 |---|---|---|
-| 124 (2024) | 10 of 265 | 0 of 50 |
-| 133 (2025) | 4 of 450 | 0 of 50 |
-| 149 | 0 of 200 | 0 of 50 |
+| 124 (2024) | 27 of 865 | 0 of 200 |
+| 133 (2025) | 9 of 1,050 | 0 of 200 |
+| 149 (the newest) | 2 of 600 | 0 of 150 |
 
 - **Opening the heatmap again** often helps, but not always.
 - **Updating Android System WebView** in Google Play probably helps more. We haven't proved that.
 - We don't know the cause. Asking for the page's text later didn't help.
 
-The test `readsEveryHeatmap` opens 200 heatmaps at every push and fails when more than 14 are silent with web views before 133, more than 5 before 149, and any at all from 149 on. With the numbers above, luck alone makes one run in 100 red. A rate twice as high isn't always found at once: it takes about two pushes with 124 and seven with 133. Number 8 of the checks in [submit.md](submit.md#7-the-bundle-for-testers-first) is the same on a real phone.
+The test `readsEveryHeatmap` opens 200 heatmaps at every push and fails when more than 14 are silent with web views before 133, more than 5 before 149, and more than 3 from 149 on. With the numbers above, luck alone makes fewer than one run in 100 red. A rate twice as high isn't always found at once: on average it takes about four pushes with 124, eight with 133 and 22 with 149. For 149 the rate itself is uncertain, because 600 openings are few. Number 8 of the checks in [submit.md](submit.md#7-the-bundle-for-testers-first) is the same on a real phone. One silent heatmap there is this limit, and nothing new.

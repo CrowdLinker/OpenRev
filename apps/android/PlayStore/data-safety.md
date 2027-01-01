@@ -10,7 +10,7 @@ Answers for the Play Console: Monitor and improve, Policy and programs, App cont
 | Is all of the user data collected by your app encrypted in transit? | **Yes** | the app sends requests with HTTPS only (`NetworkTransport`), and takes files of recorded pages with HTTPS only (`PageFiles`) |
 | Which methods of account creation does your app support? | **My app does not allow users to create an account** | people connect an OpenRev they already have |
 | Can users log in with accounts that were created outside of the app? | **Yes**, other | with a code or a token from their OpenRev |
-| Do you provide a way for users to request that their data is deleted? | **Yes** | disconnecting in Settings deletes everything on the device, and the key on the server if it came from a code. The rest is in the person's own OpenRev, where they delete it |
+| Do you provide a way for users to request that their data is deleted? | **Yes** | disconnecting in Settings deletes everything on the device, and the key on the server if it came from a code. The rest is in the person's own OpenRev, where they delete it. If Google asks for a link: https://openrev.si/privacy/app#delete |
 
 Leave independent security review and UPI unticked.
 

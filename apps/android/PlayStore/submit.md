@@ -164,6 +164,8 @@ If a "Yes" opens further questions, none of that content is violent, sexual or a
 
 **Financial features:** My app doesn't provide any financial features. It shows sales, and moves no money.
 
+**App-level trader status and Terms of Service:** yes, a trader, if you said so for the account. Leave the field for terms of service empty: the app has none of its own.
+
 **Health apps:** My app doesn't have any health features. "Health" in the app is about a website.
 
 **News apps:** No.
@@ -331,7 +333,7 @@ An emulator can't show these.
 5. **Tests.** Turn a flag that nobody uses on and off again, and look at it in the dashboard.
 6. **Widget.** Put it on the home screen. Look again the next morning: it should have the new day.
 7. **Offline.** Turn on airplane mode and open the app. The last figures are there, and it says that they're old.
-8. **TalkBack.** Turn it on, scroll through Today, and check that it reads what's on the screen. Then open a heatmap and switch to Computers and back to Phones: it should still read the buttons below the page, such as "Scrolling".
+8. **TalkBack.** Turn it on, scroll through Today, and check that it reads what's on the screen. Then open a heatmap and switch to Computers and back to Phones: it should still read the buttons below the page, such as "Scrolling". Do this with a few heatmaps. If one of them is silent, go back and open it again: that's a [known limit](release.md#known-limit-some-heatmaps-are-silent-for-talkback).
 
 ## Later versions
 

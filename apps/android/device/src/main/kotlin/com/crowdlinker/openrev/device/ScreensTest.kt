@@ -204,14 +204,14 @@ class ScreensTest : DeviceTest() {
     /**
      * One heatmap after another. Each is a new web view, and the text of each should be there for TalkBack. Some web views show the page
      * and say that it's empty, which the app can't help so far (PlayStore/release.md). This fails when it gets worse than it was on
-     * January 1, 2027: 10 of 265 with version 124, 4 of 450 with 133, none of 200 with 149.
+     * January 1, 2027: 27 of 865 with version 124, 9 of 1,050 with 133, 2 of 600 with 149.
      */
     @Test fun readsEveryHeatmap() {
         if (Build.VERSION.SDK_INT < 30) return
         val version = checkNotNull(WebView.getCurrentWebViewPackage()?.versionName).substringBefore('.').toInt()
         val openings = 200
-        // By the measured rates, luck alone makes one run in 100 red.
-        val allowed = if (version >= 149) 0 else if (version >= 133) 5 else 14
+        // By the measured rates, luck alone makes fewer than one run in 100 red.
+        val allowed = if (version >= 149) 3 else if (version >= 133) 5 else 14
         open()
         tap("demo")
         wait("headline")
