@@ -2,6 +2,8 @@ package com.crowdlinker.openrev
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -10,6 +12,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.crowdlinker.openrev.model.AppSection
@@ -42,8 +45,11 @@ class StoreTest {
     private fun take(look: String) = Harness(rule).run {
         window.open(app.sites.first())
         show().shot("store-$look-1-today")
-        // A first sale: its journey leads to it.
-        rule.onAllNodes(hasTestTag("payment") and hasText("from", substring = true) and !hasText("Renewal", substring = true)).onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        // A first sale: its journey leads to it. The newest few can all be renewals, so it's looked for in the whole list.
+        at(AppSection.REVENUE, Route.Payments(emptyList()))
+        val sale = hasTestTag("payment") and hasAnyDescendant(hasText("from", substring = true) and !hasText("Renewal", substring = true))
+        rule.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(sale)
+        rule.onAllNodes(sale).onFirst().performSemanticsAction(SemanticsActions.OnClick)
         settle()
         shot("store-$look-2-journey")
         at(AppSection.MORE, Route.At(Place.TESTS), Route.Test("yearly-first", "Yearly prices first"))

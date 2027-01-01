@@ -124,6 +124,8 @@ abstract class DeviceTest {
     }
 
     protected fun go(section: String) {
+        // A tablet's sidebar is longer than its screen, and stays where choosing a website left it.
+        if (isTablet) repeat(5) { if (!has(tag("section-$section"))) device.findObject(tag("sidebar"))?.scroll(Direction.UP, 0.8f) }
         tap("section-$section")
         wait(section)
         settle()

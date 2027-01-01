@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Message
 import android.util.Base64
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -159,6 +160,9 @@ private class Stage {
             return null
         }
         this.view = view
+        // As high as its content, which is the default here, means for a web view that the page's window has no height at all. The
+        // player fills its window, so nothing of it would be seen.
+        view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         view.setBackgroundColor(Paint.TRANSPARENT)
         view.settings.apply {
             javaScriptEnabled = true
