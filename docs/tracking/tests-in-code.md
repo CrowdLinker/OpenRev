@@ -137,9 +137,9 @@ const tests = await openrev.forRequest(req, { user: session.userId });
 tests.on("new-checkout"); // true for everyone on the list, and for the flag's share of everyone else
 ```
 
-- Use the same id that you give to [`identify`](identify.md). Capital letters count.
+- Use the same id that you give to [`identify`](identify.md). Capital letters count. Ids like `usr_123` are better than email addresses: whoever reads the list then learns nobody's address.
 - **Take the id from your own session,** never from the address or from what a visitor sends. Otherwise anyone could say they're someone else.
-- **Keep the key on the server.** A key made by a viewer is enough, but it can read your website's numbers.
+- **Keep the key on the server.** A key made by a viewer is enough, but it can read your website's numbers. An account token (`ort_…`) doesn't work here.
 - `forPage`, for the browser, doesn't know the list: people on it only have the flag if they're in its share. Let your server decide, and hand the answer to your page. With a `serverKey`, `forPage` throws an error, because every visitor could read the key.
 - If the key doesn't work, the list doesn't either, and your server's log says so. The flag's share still works.
 

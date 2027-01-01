@@ -125,7 +125,7 @@ When the new version won, or there's no winner, **Show the new version to everyo
 2. Set the share of visitors who have it, from 0 to 100%.
 3. Choose **Turn on**.
 
-**For certain people:** put their user ids on the flag's list, such as your own team or a few customers who want to try something first. They have it whatever the share is, so 0% with a list means only them. It works where [your own server asks](../tracking/tests-in-code.md#a-flag-for-certain-people). At most 500 people can be on a list.
+**For certain people:** put their user ids on the flag's list, such as your own team or a few customers who want to try something first. They have it whatever the share is, so 0% with a list means only them. It works where [your own server asks](../tracking/tests-in-code.md#a-flag-for-certain-people). At most 500 people can be on a list. Better use ids than email addresses.
 
 A change reaches your website within about 90 seconds. With a larger share, everyone who has it keeps it. Turned off, nobody has it. At most 20 tests and flags can be on at the same time.
 

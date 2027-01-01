@@ -603,7 +603,8 @@ website within about 90 seconds.
 ## Who has a flag
 
 `GET /flags/people`: the user ids that have a [feature flag](../features/tests.md#feature-flags) whatever its share, for each
-flag that's on and has a list. For your server only. [A small file](../tracking/tests-in-code.md#a-flag-for-certain-people)
+flag that's on and has a list. For your server only, so it needs an API key of the website.
+Account tokens, and with them phones, get `403`. [A small file](../tracking/tests-in-code.md#a-flag-for-certain-people)
 asks for it and does the rest.
 
 ```json

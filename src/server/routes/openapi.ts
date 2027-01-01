@@ -462,7 +462,7 @@ export function openApiSpec(base: string) {
         },
       },
       "/flags/people": {
-        get: { summary: "The user ids that have a feature flag whatever its share, for each flag that's on. For your server: keep them out of the browser", parameters: [websiteId], responses: ok("User ids by the flag's key") },
+        get: { summary: "The user ids that have a feature flag whatever its share, for each flag that's on. For your server: keep them out of the browser", description: "Only with an API key of the website.", parameters: [websiteId], responses: { ...ok("User ids by the flag's key"), 403: { description: "An account token, such as a phone's" } } },
       },
       "/tests/{key}/seen": {
         post: {

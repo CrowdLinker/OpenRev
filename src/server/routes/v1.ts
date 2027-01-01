@@ -515,8 +515,11 @@ export function v1Routes() {
   // For a server that shows who's on a flag's list what the flag turns on. It asks often, so it doesn't wait for reports.
   app.get("/flags/people", async (c) => {
     const { db } = c.get("rt");
+    const { id } = await site(c);
+    // The ids can be email addresses, and phones get none of those. A phone's token looks like any other account token.
+    if (!c.get("apiKey")!.siteId) fail(403, "Only an API key of the website can read who is on a flag's list. Make one in its settings, under API & MCP");
     // Not through ok(): a flag may be called "revenue", and nothing here is about money.
-    return c.json({ status: "success", data: await flagPeople(db, (await site(c)).id) }, 200, { "Cache-Control": "private, no-store" });
+    return c.json({ status: "success", data: await flagPeople(db, id) }, 200, { "Cache-Control": "private, no-store" });
   });
 
   // A server that shows a test's versions itself, where the page can't say so (data-openrev-test).

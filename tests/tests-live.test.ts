@@ -4,7 +4,8 @@ import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { sha256Hex } from "../src/server/lib/crypto";
 import type { ResponseCache } from "../src/server/lib/share-cache";
-import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
+import type { PhoneRight } from "../src/shared/phone-rights";
+import { claimPairing, createApiKey, createPairing, createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { changeFormSettings } from "../src/server/services/forms";
 import { getSite, invalidateSite } from "../src/server/services/sites";
 import { scheduledWork } from "../src/server/services/scheduled-work";
@@ -467,8 +468,8 @@ describe.each([
       await db.run("INSERT INTO api_keys (id, user_id, site_id, name, key_hash, prefix, created_at) VALUES (?, ?, ?, 'k', ?, 'or_', 0)", [`key-${user}`, user, site, await sha256Hex(text)]);
       return text;
     };
-    const ask = async (token?: string) => {
-      const res = await app.request("http://openrev.test/api/v1/flags/people", { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    const ask = async (token?: string, query = "") => {
+      const res = await app.request(`http://openrev.test/api/v1/flags/people${query}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
       return { res, json: (await res.json()) as any };
     };
 
@@ -482,6 +483,13 @@ describe.each([
       const { res, json: list } = await ask(token);
       expect([list.data, res.headers.get("cache-control")]).toEqual([{ "new-checkout": ["usr_secret_1", "Usr_2"] }, "private, no-store"]);
       expect((await ask()).res.status).toBe(401);
+      // Not to the owner's own account tokens either: a phone has one, with or without boxes ticked.
+      const byHand = (await createApiKey(db, { userId: "owner", siteId: null, name: "script" })).key;
+      const phone = async (rights: PhoneRight[]) => (await claimPairing(db, (await createPairing(db, "owner", rights)).code, "Phone"))!.token;
+      for (const account of [byHand, await phone([]), await phone(["tests"])]) {
+        const { res: refused, json } = await ask(account, "?websiteId=site");
+        expect([refused.status, json.error.message]).toEqual([403, expect.stringContaining("API key of the website")]);
+      }
       // What every browser gets says nothing about it, and neither do the settings.
       const open = JSON.stringify(await live()) + (await db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = 'site'"))!.settings;
       expect(open).toContain("new-checkout");
