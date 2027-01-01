@@ -56,7 +56,7 @@ export const TEST_TOOLS = (websiteProp: object) => [
         changes: {
           type: "object",
           description:
-            'What the browser changes: {"parts":[…]}, up to 20. Each part has `is` (text, picture, hide or show), `at` (its places: an id or body, then steps such as "#hero>h1:nth-of-type(1)"), `was` (what is there now: the text, the picture\'s address, or how the part\'s text begins) and, for a text or picture, `to`. Where `was` doesn\'t match, nothing changes and nobody counts.',
+            'What the browser changes: {"parts":[…]}, up to 20. Each part has `is` (text, picture, hide or show), `at` (its places: an id or body, then steps such as "#hero>h1:nth-of-type(1)"), `was` (what is there now: the text, the picture\'s address, or how the part\'s text begins) and, for a text or picture, `to`. Where `was` doesn\'t match, nothing changes and nobody counts. `to` is text, and can\'t have characters that a website could read as code, such as { or }.',
         },
       },
     },
