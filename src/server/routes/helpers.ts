@@ -9,7 +9,7 @@ import { withoutEmails } from "../lib/plain";
 import { resolveRange } from "../lib/time";
 import { sanitizeGoalName } from "../lib/validate";
 import { rangeNotes } from "../services/rollup-reports";
-import { FilterError, firstDataTimestamp, parseFilters, type Dimension, type StatsQuery } from "../services/stats";
+import { FilterError, firstDataTimestamp, goalOfPages, parseFilters, type Dimension, type StatsQuery } from "../services/stats";
 import { testPage, testSizeQuery, testSizeReport } from "../services/test-size";
 import { getMembership, getSite, proxySiteAccess, roleAtLeast, sharedSections, type Role, type Site } from "../services/sites";
 
@@ -86,6 +86,9 @@ export const hidesPeople = (c: Context<AppEnv>) => c.get("isPublic") && !sharedS
 
 /** What the Revenue tab breaks revenue down by: all that a share link without the Dashboard can be asked about visits. */
 export const REVENUE_DIMENSIONS: readonly Dimension[] = ["channel", "source", "utm_campaign", "country", "entry_page"];
+
+/** What goes with `goal_visitors`: without cookies, someone who comes back on another day is a new person, so it's too low. */
+export const goalNote = (q: StatsQuery, dim: Dimension): { cookieless?: boolean } => (goalOfPages(q, dim) === null ? {} : { cookieless: !!q.site.settings.cookieless });
 
 /** Builds the stats query (date range + filters) from request query params, or from `query`. */
 export async function statsQuery(c: Context<AppEnv>, site: Site, query: Record<string, string | undefined> = c.req.query()): Promise<StatsQuery> {
