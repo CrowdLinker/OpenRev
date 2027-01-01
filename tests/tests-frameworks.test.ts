@@ -86,6 +86,8 @@ interface Options {
   slow?: number;
   /** When the framework starts, after its file has come. */
   at?: number;
+  /** OpenRev's file comes this much later, and the page's own script doesn't wait for it. */
+  late?: number;
   /** What's after the # in the owner's own link. */
   link?: string;
 }
@@ -114,7 +116,11 @@ async function newPage(name: Name) {
   const http = createServer((req, res: ServerResponse) => {
     const { pathname } = new URL(req.url!, "http://x");
     if (pathname === "/api/tests/site") return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ v: 1, domain: "", visits: false, tests: [{ key: "headline", kind: "test", versions: [["original", 1], ["new", 9999]], otherwise: "original", pages: ["/"], changes: { parts: o.parts } }] }));
-    if (client[pathname]) return void res.writeHead(200, { "Content-Type": "text/javascript" }).end(client[pathname]);
+    const script = (code: string) => void res.writeHead(200, { "Content-Type": "text/javascript" }).end(code);
+    if (options.late && pathname === "/js/script.tests-head.js") return void setTimeout(() => script(client[pathname]), options.late);
+    // The page's own script begins once OpenRev shows the page. On a busy computer that can take longer than `at`.
+    if (!options.late && pathname === `/${encodeURIComponent(name)}.js`) return script(`(function go() { if (document.documentElement.style.opacity) return void setTimeout(go, 10); ${client[pathname]}\n})();`);
+    if (client[pathname]) return script(client[pathname]);
     if (pathname !== "/") return void res.writeHead(404).end();
     res.writeHead(200, { "Content-Type": "text/html" });
     const { whole } = options;
@@ -239,7 +245,7 @@ setTimeout(() => hydrateRoot(document.getElementById("root"), <App />, { onRecov
 const place = document.getElementById("widget"); const root = createRoot(place); root.render(<i>Chat</i>);
 setTimeout(() => { root.unmount(); place.append(document.querySelector("h1")); setTimeout(() => {${SPLIT}}); }, options.at);`, {});
     const [vue, angular] = ["vue/dist/vue.global.prod.js", "angular/angular.min.js"].map((file) => readFileSync(require.resolve(file), "utf8"));
-    const mount = (more: string) => `${vue};setTimeout(() => { const app = Vue.createApp({ mounted() { window.started = true; } }); ${more} app.mount("#root"); }, options.at);`;
+    const mount = (more: string) => `${vue};window.Vue = Vue;setTimeout(() => { const app = Vue.createApp({ mounted() { window.started = true; } }); ${more} app.mount("#root"); }, options.at);`;
     client[`/${encodeURIComponent("Vue, its HTML is the template")}.js`] = mount("");
     client[`/${encodeURIComponent("Vue with [[ ]]")}.js`] = mount('app.config.compilerOptions.delimiters = ["[[", "]]"];');
     client["/AngularJS.js"] = `${angular};setTimeout(() => { angular.module("shop", []); angular.bootstrap(document.getElementById("root"), ["shop"]); window.started = true; }, options.at);`;
@@ -365,6 +371,16 @@ setTimeout(() => { root.unmount(); place.append(document.querySelector("h1")); s
       await o.open();
       expect(await o.started()).toEqual(fine(name));
       expect(await o.page.evaluate("read")).toEqual(["New headline", "New headline", "New headline"]);
+      expect(await o.page.locator("h1 span").count()).toBe(12);
+    });
+  }
+
+  for (const name of ["no framework", "React 19, its own"] as Name[]) {
+    test.concurrent(`${name}: a script that's faster than OpenRev keeps the original, and nobody counts`, async ({ on }) => {
+      const o = await on(name);
+      await o.open({ late: 1500 });
+      await until(() => o.page.evaluate("!!window.openrevTests.seen && !document.documentElement.style.opacity"), (got) => expect(got).toBe(true));
+      expect(await o.started()).toEqual({ ...FINE, texts: ["Old headline"], seen: [] });
       expect(await o.page.locator("h1 span").count()).toBe(12);
     });
   }
