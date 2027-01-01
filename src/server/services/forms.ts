@@ -189,7 +189,7 @@ async function changeFormsIn(db: Database, siteId: string, change: (forms: FormS
  * changed meanwhile may have found nothing to write yet.
  */
 export async function publishForms(db: Database, siteId: string): Promise<void> {
-  const read = async () => (await liveForms(db, siteId)).map(({ id, config }): LiveForm => ({ id, include: config.include, exclude: config.exclude }));
+  const read = async () => (await liveForms(db, siteId)).map(({ id, config }): LiveForm => ({ id, include: config.include, exclude: config.exclude, ...(config.when.on === "app" && { app: true as const }) }));
   let written = "";
   for (let attempt = 0; attempt < 20; attempt++) {
     const live = await read();

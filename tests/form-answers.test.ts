@@ -137,6 +137,40 @@ describe.each([
     expect(await days()).toEqual([[1, 1]]);
   });
 
+  it("come from an app only to its own forms, and from a website only to the website's", async () => {
+    const forWebsite = formId;
+    const forApp = await make({ when: { on: "app" }, include: ["/pricing"] });
+    const ids = async (query = "") => ((await (await app.request(`http://openrev.test/api/forms?website=site${query}`)).json()) as any).forms.map((f: any) => f.id);
+    expect([await ids(), await ids("&app=1")]).toEqual([[forWebsite], [forApp]]);
+    // The app's code says where, so the page is gone. And no page of the website loads anything for it.
+    expect((await getForm(db, "site", forApp))!.config.include).toEqual([]);
+    await updateForm(db, "site", forWebsite, { status: "paused" });
+    expect(await optionalFiles(rt, { type: "pageview", websiteId: "site", href: "https://example.com/pricing" }, false)).toEqual({});
+    await updateForm(db, "site", forWebsite, { status: "live" });
+
+    const phone = { ip: "203.0.113.9", userAgent: "okhttp/4.12", geo: null };
+    await settings({ appIds: ["com.example.app"] });
+    await ingestEvent(rt, { type: "pageview", websiteId: "site", href: "app://com.example.app/Thanks%3F", visitorId: "visitor-1", sessionId: "session-visitor-1", app: { os: "ios", version: "1.0" } } as never, phone);
+    const fromApp = (extra = {}) => body("visitor-1", { formId: forApp, href: "app://com.example.app/Thanks%3F", ...extra });
+    const reason = async (data: unknown) => (await send(data, { "User-Agent": "okhttp/4.12" })).json.reason;
+    expect(await reason(fromApp({ href: "app://com.other/Thanks" }))).toBe("app_not_allowed");
+    expect(await reason(fromApp({ href: "https://example.com/pricing" }))).toBe("not_live");
+    expect(await reason(fromApp({ formId: forWebsite }))).toBe("not_live");
+    expect(await reason(fromApp({ sessionId: "session-nobody" }))).toBe("no_visit");
+    // An app's user agent isn't checked for bots. That's no way in for one: writing app:// in its request doesn't help.
+    const bot = { "User-Agent": "Googlebot/2.1 (+http://www.google.com/bot.html)" };
+    for (const type of ["shown", "answer"]) {
+      expect((await send(fromApp({ type, formId: forWebsite }), bot)).json.reason).toBe("not_live");
+      expect((await send(fromApp({ type, href: "app://com.other/Thanks" }), bot)).json.reason).toBe("app_not_allowed");
+    }
+    expect(await rows("form_responses")).toEqual([]);
+    expect(await rows("form_days")).toEqual([]);
+    expect((await send(fromApp({ type: "shown" }), { "User-Agent": "okhttp/4.12" })).json).toEqual({ ok: true });
+    expect((await send(fromApp(), { "User-Agent": "okhttp/4.12" })).json).toEqual({ ok: true });
+    expect(await reason(fromApp())).toBe("answered");
+    expect(await rows("form_responses")).toMatchObject([{ form_id: forApp, visitor_id: "visitor-1", path: "/Thanks?" }]);
+  });
+
   it("can come once per visit, if the form says so", async () => {
     formId = await make({ repeat: "visit" });
     for (const session of ["session-a", "session-b"]) {
