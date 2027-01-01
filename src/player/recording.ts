@@ -98,7 +98,7 @@ function stage(main: HTMLElement, playable: Playable, moments: Moment[], notes: 
   let playing = false;
   let size = { width: 390, height: 700 };
   const player = recordedPage(playable.events, root);
-  const zoom = zoomable(scroller, {
+  const zoom = zoomable(scroller, sheet, {
     fit: () => Math.max(0.01, Math.min(scroller.clientWidth / size.width, scroller.clientHeight / size.height)),
     onView: ({ scale }) => {
       Object.assign(sheet.style, { width: `${size.width * scale}px`, height: `${size.height * scale}px` });
