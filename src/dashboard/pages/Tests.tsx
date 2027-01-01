@@ -83,7 +83,7 @@ export function TestsPage() {
 
 function Row({ test, tz }: { test: Listed; tz?: string }) {
   const { config, kind, status } = test;
-  const what = kind === "flag" ? `${share(config.share)} of visitors` : `${pagesText(config)} · ${decides(config)}`;
+  const what = kind === "flag" ? `${share(config.share)} of visitors` : [...(config.pages ? [pagesText({ ...config, pages: config.pages })] : []), decides(config)].join(" · ");
   const when = kind === "flag" ? null : status === "live" ? `Until ${day(test.ends_at!, tz)}` : status === "draft" ? `${config.weeks} weeks` : `Ended ${day(test.ended_at!, tz)}`;
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-4">

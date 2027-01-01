@@ -65,8 +65,8 @@ export function pagesText({ pages, not = [] }: Pick<TestConfig, "pages"> & Parti
 /** What decides a test. An empty goal is one that a share link doesn't name. */
 export const decides = ({ goal }: Pick<TestConfig, "goal">) => (goal === null ? "Purchases" : goal ? `Goal: ${goal}` : "A goal");
 
-/** What a share link gets of a test (services/test-share.ts). */
-export type SharedTest = Pick<TestItem, "id" | "name" | "kind" | "status" | "started_at" | "ends_at" | "ended_at" | "kept_at"> & { config: Pick<TestConfig, "pages" | "goal" | "weeks" | "share"> };
+/** What a share link gets of a test (services/test-share.ts). `pages`: null when it doesn't name them. */
+export type SharedTest = Pick<TestItem, "id" | "name" | "kind" | "status" | "started_at" | "ends_at" | "ended_at" | "kept_at"> & { config: Pick<TestConfig, "goal" | "weeks" | "share"> & { pages: string[] | null } };
 
 /** A page of a test to begin with. For a pattern, what's before its first *. */
 export const startPage = (domain: string, { pages }: Pick<TestConfig, "pages">): string => {

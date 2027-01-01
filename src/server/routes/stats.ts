@@ -327,8 +327,8 @@ export function statsRoutes() {
     return c.json({ range: rangeInfo(q, "payments"), currency: q.site.currency, ...report });
   });
 
-  /** What a viewer of a link may know of tests on purchases, and of those on goals, whose numbers are on the Dashboard. */
-  const testViewer = (c: Context<AppEnv>) => ({ revenue: c.get("canSeeRevenue"), goals: sections(c).includes("dashboard") });
+  /** What a viewer of a link may know of tests on purchases, and of those on goals, which are on the Dashboard, like pages. */
+  const testViewer = (c: Context<AppEnv>) => ({ revenue: c.get("canSeeRevenue"), dashboard: sections(c).includes("dashboard") });
 
   app.get("/tests", async (c) => {
     shared(c, "tests");

@@ -158,7 +158,7 @@ export function SharedTestPage({ id }: { id: string }) {
     test.kind === "flag"
       ? [["Visitors who have it", share(config.share)]]
       : [
-          ["Pages", pagesText(config)],
+          ...(config.pages ? [["Pages", pagesText({ pages: config.pages })] as [string, string]] : []),
           ["What decides", decides(config)],
           ["Length", `${config.weeks} weeks`],
           ["Started", day(test.started_at!, tz)],

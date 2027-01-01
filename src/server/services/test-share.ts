@@ -10,24 +10,24 @@ import { getTest, listTests, type Test } from "./tests";
  * what it changes, or who started it.
  */
 
-/** What the link shows otherwise: `revenue` for tests on purchases and all money, `goals` for tests on a goal. */
+/** What the link shows otherwise: `revenue` for tests on purchases and all money, `dashboard` for tests on a goal and for pages. */
 export interface TestViewer {
   revenue: boolean;
-  goals: boolean;
+  dashboard: boolean;
 }
 
 /** A goal that the link doesn't show. Null is a purchase. */
 const SOME_GOAL = "";
 
 const isShown = (test: Test) => test.status !== "draft";
-const hides = ({ config }: Test, sees: TestViewer) => (config.goal === null ? !sees.revenue : !sees.goals);
+const hides = ({ config }: Test, sees: TestViewer) => (config.goal === null ? !sees.revenue : !sees.dashboard);
 
 const shown = (test: Test, sees: TestViewer) => ({
   id: test.id,
   name: test.name,
   kind: test.kind,
   status: test.status,
-  config: { pages: test.config.pages, goal: test.config.goal !== null && !sees.goals ? SOME_GOAL : test.config.goal, weeks: test.config.weeks, share: test.config.share },
+  config: { pages: sees.dashboard ? test.config.pages : null, goal: test.config.goal !== null && !sees.dashboard ? SOME_GOAL : test.config.goal, weeks: test.config.weeks, share: test.config.share },
   started_at: test.started_at,
   ends_at: test.ends_at,
   ended_at: test.ended_at,

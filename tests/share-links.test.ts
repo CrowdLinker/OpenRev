@@ -218,17 +218,19 @@ describe.each([
     expect(Object.keys(tests["test-goal-won"]).sort()).toEqual(["config", "ended_at", "ends_at", "id", "kept_at", "kind", "name", "outcome", "started_at", "status"]);
     expect([tests["test-goal-won"].outcome, tests["test-goal-won"].config.goal, tests["test-harm"].outcome, tests["test-harm"].config.goal]).toEqual([null, "", null, null]);
     expect(tests["flag-on"].config.share).toBe(2000);
+    expect((await visit(link.token, "stats/tests")).text).not.toContain("/pricing");
     for (const id of ["test-goal-won", "test-harm"]) {
       const { text, json } = await visit(link.token, `stats/tests/${id}`);
       expect(json.report).toMatchObject({ hidden: true, verdict: null });
       expect(json.report.versions.map((v: Json) => Object.keys(v))).toEqual([["name", "visitors"], ["name", "visitors"]]);
-      expect(text).not.toMatch(/signup|conversions|money|difference|"harm"|precaution|currency/);
+      expect(text).not.toMatch(/signup|pricing|conversions|money|difference|"harm"|precaution|currency/);
     }
 
     // The Dashboard shows goals, so their tests have a result. Still no money.
     await change(link.id, { sections: ["dashboard", "tests"] });
     tests = await list();
     expect([tests["test-goal-won"].outcome, tests["test-goal-won"].config.goal, tests["test-harm"].outcome]).toEqual(["The new version won", "signup", null]);
+    expect(tests["test-goal-won"].config.pages).toEqual(["/pricing"]);
     expect(await report("test-goal-won")).toMatchObject({ state: "decided", verdict: "new", versions: [{ conversions: 100 }, { conversions: 180 }] });
     expect(JSON.stringify(await report("test-goal-won"))).not.toMatch(/money|currency|USD|from here/);
     expect(await report("test-harm")).toMatchObject({ hidden: true, state: "stopped" });

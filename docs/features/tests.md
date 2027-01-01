@@ -126,7 +126,7 @@ A flag has no result. To know what a change brings, make a test.
 
 A [share link](team-and-sharing.md#what-the-link-shows) can show your tests: turn on **Tests** under **What the link shows**. It's off until you do, also for links you already have. The link only reads. Whoever has it sees:
 
-- **The list:** the name of each test and flag that is or was on, its pages, what decides, its dates, and what came of it.
+- **The list:** the name of each test and flag that is or was on, its pages (when the link also shows the Dashboard), what decides, its dates, and what came of it.
 - **A test's page:** the same result that you see, or how long it still runs and how many visitors saw each version.
 - **A flag's page:** the share of visitors who have it.
 
