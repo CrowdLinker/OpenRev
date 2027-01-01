@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
+import java.io.File
 import java.util.regex.Pattern
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -122,20 +123,20 @@ class ScreensTest : DeviceTest() {
         }
         waitForText("What happened")
         Thread.sleep(6_000)
-        shot("watch")
+        showsAPage("watch")
         val player = wait("player")
         player.pinchOpen(0.6f)
         Thread.sleep(1_500)
-        shot("watch-zoomed")
+        showsAPage("watch-zoomed")
         device.pressHome()
         Thread.sleep(4_000)
         open()
         waitForText("What happened")
-        shot("watch-back")
+        showsAPage("watch-back")
         device.setOrientationLeft()
         Thread.sleep(3_000)
         waitForText("What happened")
-        shot("watch-sideways")
+        showsAPage("watch-sideways")
         device.unfreezeRotation()
         device.setOrientationNatural()
         device.pressBack()
@@ -147,14 +148,36 @@ class ScreensTest : DeviceTest() {
         waitForText("What happened")
         // Web views differ in where they put a button's label.
         assertNotNull("It started by itself", until(20) { device.findObject(By.desc("Play")) ?: device.findObject(By.text("Play")) })
-        shot("watch-waiting")
+        showsAPage("watch-waiting")
         device.pressBack()
         wait("recordings")
         goTo("heatmaps")
         wait("heatmap-link").click()
         waitForText("page views. Tap a spot")
         Thread.sleep(3_000)
-        shot("heatmap")
+        showsAPage("heatmap")
+    }
+
+    /** Google Play's picture of a recording (scripts/store-pictures.mjs): the real thing, on a screen as high as the other pictures. */
+    @Test fun recordingForTheStore() {
+        if (Build.VERSION.SDK_INT < 36 || isTablet) return
+        try {
+            shell("wm size 1080x2139")
+            open()
+            tap("demo")
+            wait("headline")
+            goTo("recordings")
+            // The visitor who got stuck.
+            wait("recording")
+            device.findObjects(tag("recording")).last().click()
+            waitForText("What happened")
+            wait(By.text(Pattern.compile("0:(2[4-9]|3\\d) / .*")))
+            showsAPage("store-phone-4-recording")
+            val (back, player) = wait(By.desc("Back")).visibleBounds to wait("player").visibleBounds
+            File(folder, "store-phone-4-recording.json").writeText("[0, ${back.top - 16}, ${device.displayWidth}, ${player.bottom - back.top + 16}]")
+        } finally {
+            shell("wm size reset")
+        }
     }
 
     /** From a real server, with the token of a phone that may watch: its files, and a picture. */
@@ -167,14 +190,14 @@ class ScreensTest : DeviceTest() {
         tap("recording")
         waitForText("What happened")
         Thread.sleep(5_000)
-        shot("real-watch")
+        showsAPage("real-watch")
         device.pressBack()
         wait("recordings")
         goTo("heatmaps")
         wait("heatmap-link").click()
         waitForText("page views. Tap a spot")
         Thread.sleep(3_000)
-        shot("real-heatmap")
+        showsAPage("real-heatmap")
     }
 
     /** With the token of a phone that may, on a real server. */

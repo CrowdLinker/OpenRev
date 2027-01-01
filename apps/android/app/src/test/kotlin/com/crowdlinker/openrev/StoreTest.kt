@@ -7,18 +7,14 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.crowdlinker.openrev.model.AppSection
 import com.crowdlinker.openrev.model.Place
 import com.crowdlinker.openrev.model.Route
-import java.io.File
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,14 +50,7 @@ class StoreTest {
         shot("store-$look-2-journey")
         at(AppSection.MORE, Route.At(Place.TESTS), Route.Test("yearly-first", "Yearly prices first"))
         shot("store-$look-3-test")
-        at(AppSection.MORE, Route.At(Place.RECORDINGS))
-        // The visitor who got stuck: their clicks did nothing.
-        rule.onAllNodesWithTag("recording").onLast().performClick()
-        settle()
-        // There's no web view here. The script draws the player into this frame.
-        val frame = rule.onNodeWithTag("player").fetchSemanticsNode().boundsInRoot
-        File("../screenshots/jvm/store-$look-4-recording.json").writeText("[${frame.left}, ${frame.top}, ${frame.width}, ${frame.height}]")
-        shot("store-$look-4-recording")
+        // The fourth is a recording. There's no web view here: an emulator takes that one (ScreensTest.recordingForTheStore).
         at(AppSection.REVENUE)
         shot("store-$look-5-revenue")
         at(AppSection.REVENUE, Route.Profit)

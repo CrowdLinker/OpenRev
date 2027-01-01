@@ -2,6 +2,7 @@ package com.crowdlinker.openrev.device
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Rect
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -32,7 +33,7 @@ abstract class DeviceTest {
     protected val instrumentation = InstrumentationRegistry.getInstrumentation()
     protected val context: Context = instrumentation.context
     protected val device: UiDevice = UiDevice.getInstance(instrumentation)
-    private val folder = File(context.getExternalFilesDir(null), "screens").apply { mkdirs() }
+    protected val folder = File(context.getExternalFilesDir(null), "screens").apply { mkdirs() }
 
     /** What `scripts/test-server.mjs` wrote to server.json, handed over by whoever starts the tests. */
     protected fun given(name: String): String = requireNotNull(InstrumentationRegistry.getArguments().getString(name)) { "Start the tests with -e $name …" }
@@ -86,6 +87,22 @@ abstract class DeviceTest {
     protected fun shot(name: String) {
         device.waitForIdle(3_000)
         device.takeScreenshot(File(folder, "$name.png"))
+    }
+
+    /** What the player shows above its buttons has to be a page: a blank one has one color, and a few around it. */
+    protected fun showsAPage(name: String) {
+        var colors = 0
+        until(20) {
+            val player = wait("player").visibleBounds
+            val screen = instrumentation.uiAutomation.takeScreenshot() ?: return@until null
+            val screenshot = screen.copy(Bitmap.Config.ARGB_8888, false)
+            val seen = HashSet<Int>()
+            for (y in player.top until player.top + player.height() / 2 step 3) for (x in player.left until player.right step 3) seen += screenshot.getPixel(x, y)
+            colors = seen.size
+            (colors >= 24).takeIf { it } ?: run { Thread.sleep(1_000); null }
+        }
+        shot(name)
+        assertTrue("The player of $name is blank: $colors colors", colors >= 24)
     }
 
     // What's on the screen

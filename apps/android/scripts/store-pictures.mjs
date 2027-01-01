@@ -3,6 +3,9 @@
 //   DEMO_GOOD_DAY=1 ./gradlew :app:recordRoborazziDebug --tests '*StoreTest*'
 //   node scripts/store-pictures.mjs [<only this number>]
 //
+// The fourth shows the player, which needs a real web view. Android 16's emulator takes it (ScreensTest.recordingForTheStore): put
+// store-phone-4-recording.png and .json of the workflow's "screens-android-16" in screenshots/device first.
+//
 // Phones get a calm background and a headline, without a picture of a device. Tablets get the screen as it is: that's what Google
 // asks for there. The feature graphic is made here as well. Needs Playwright's Chromium and the font Inter.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -13,7 +16,7 @@ const { chromium } = createRequire(import.meta.url)("playwright");
 const app = join(import.meta.dirname, "..");
 const shots = join(app, "screenshots/jvm");
 const to = join(app, "PlayStore/screenshots");
-const demo = join(app, "kit/src/main/resources/openrev-player-demo/demo-lumen");
+const device = join(app, "screenshots/device");
 const only = Number(process.argv[2]) || null;
 
 // The strongest first: search results show no more than three. The same words as in the App Store.
@@ -37,25 +40,6 @@ const BACKGROUND = "radial-gradient(120% 70% at 50% 0, #ffffff, #ece8ff 70%)";
 
 const browser = await chromium.launch();
 
-/** The player with the demo's recording in it, after some seconds, as large as its place in the app. */
-async function player(recording, seconds, [, , width, height]) {
-  const scale = 3;
-  const context = await browser.newContext({ viewport: { width: Math.round(width / scale), height: Math.round(height / scale) }, deviceScaleFactor: scale, hasTouch: true, isMobile: true });
-  const page = await context.newPage();
-  const { data } = JSON.parse(readFileSync(join(demo, `recordings/${recording}.json`), "utf8"));
-  await page.exposeFunction("openrevSaid", (text) => {
-    const message = JSON.parse(text);
-    if (message.type === "ready") return page.evaluate((what) => openrevPlayer.open(what), { kind: "recording", data, currency: "USD", theme: "light", address: "https://openrev.example" });
-    if (message.type === "file") return page.evaluate(([name, bytes]) => openrevPlayer.file(name, bytes), [message.name, readFileSync(join(demo, `recordings/${recording}-${message.name}.gz`)).toString("base64")]);
-  });
-  await page.addInitScript(() => (window.openrevApp = { postMessage: (text) => openrevSaid(text) }));
-  await page.goto(`file://${join(app, "app/src/main/assets/openrev-player.html")}`);
-  await page.waitForTimeout(seconds * 1000);
-  const shot = await page.screenshot();
-  await context.close();
-  return shot;
-}
-
 async function draw({ width, height }, html) {
   const page = await browser.newPage({ viewport: { width, height } });
   await page.setContent(`<!doctype html><meta charset="utf-8"><style>* { margin: 0; box-sizing: border-box } body { width: ${width}px; height: ${height}px; overflow: hidden }</style>${html}`);
@@ -77,20 +61,19 @@ const save = (name, data) => {
 
 for (const [index, [shot, name, title]] of pictures.entries()) {
   if (only && only !== index + 1) continue;
-  const screen = readFileSync(join(shots, `store-phone-${shot}.png`));
-  const scale = 1050 / screen.readUInt32BE(16);
-  let inside = "";
+  let screen;
   if (shot === "4-recording") {
-    const frame = JSON.parse(readFileSync(join(shots, "store-phone-4-recording.json"), "utf8"));
-    const [x, y, width, height] = frame.map((length) => length * scale);
-    inside = `<img src="${picture(await player("demo-recording-3", 14, frame))}" style="position:absolute;left:${x}px;top:${y}px;width:${width}px;height:${height}px">`;
-  }
+    // Without the system's bars, like the others.
+    const [, y, width, height] = JSON.parse(readFileSync(join(device, "store-phone-4-recording.json"), "utf8"));
+    const scale = 1050 / width;
+    screen = `<div style="height:${height * scale}px;overflow:hidden"><img src="${picture(readFileSync(join(device, "store-phone-4-recording.png")))}" style="display:block;width:1050px;margin-top:${-y * scale}px"></div>`;
+  } else screen = `<img src="${picture(readFileSync(join(shots, `store-phone-${shot}.png`)))}" style="display:block;width:1050px">`;
   save(
     `phone-${name}.jpg`,
     await draw(
       PHONE,
       `<body style="background:${BACKGROUND};text-align:center"><h1 style="${FONT};font-size:106px;line-height:1.08;padding-top:112px;height:426px">${title}</h1>
-      <div style="display:inline-block;position:relative;width:1050px;border-radius:72px;overflow:hidden;box-shadow:0 0 0 3px #d9d3f2"><img src="${picture(screen)}" style="display:block;width:1050px">${inside}</div>`,
+      <div style="display:inline-block;position:relative;width:1050px;border-radius:72px;overflow:hidden;box-shadow:0 0 0 3px #d9d3f2">${screen}</div>`,
     ),
   );
 }
