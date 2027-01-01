@@ -1,0 +1,263 @@
+/**
+ * Tests in the browser: script.tests-head.js. A line in the page's head asks for it (shared/tests-line.ts), because it has
+ * to run before the page shows; the tracker's other files come too late for that. It works out the visitor's version and
+ * changes the page as it arrives, before the browser paints it. If the page draws a part again, it's changed again.
+ *
+ * Both versions count at the same moment and under the same condition: every part of the test was found, and was what the
+ * owner had seen. Otherwise one side would miss visitors that the other has.
+ */
+import { isOwnPath, type Changes, type PartChange } from "../shared/test-changes";
+import type { TestsHead } from "../shared/tests-line";
+import { isOnPage, isUnit, pickVersion, readPreview, type LiveTest } from "../shared/tests";
+import { change, lookFor, changing, find, isReact, takeBack, watch, type Changing } from "./changes";
+import { pathOf } from "./page";
+
+/** What this file can do, as in `needs` of a test. */
+const KNOWN = ["page", "text", "picture", "hide", "show"];
+const MAX_CHANGES = 200;
+/** A visitor can look at a tested page again, and gets the second one again. A page that always sends them back ends here. */
+const MAX_JUMPS = 10;
+const BACK_MS = 3000;
+const VISIT_MS = 30 * 60_000;
+
+/** A test that's on this page. */
+interface Running extends Changing {
+  test: LiveTest;
+  version: string;
+  counted: boolean;
+}
+
+(function () {
+  const w = window as unknown as Window & { openrevTests?: TestsHead };
+  const d = document;
+  const t = w.openrevTests;
+  if (!t || t.seen) return;
+  t.seen = [];
+  /** The tracker's file for tests sends what's in the list, and listens for more (script.tests.js). */
+  t.saw = (key, version) => {
+    if (t.seen!.some((s) => s[0] === key)) return;
+    t.seen!.push([key, version]);
+    w.dispatchEvent(new CustomEvent("openrev", { detail: { type: "test", value: key } }));
+  };
+  const quietly = <T>(run: () => T): T | undefined => {
+    try {
+      return run();
+    } catch {
+      /* the browser keeps nothing */
+    }
+  };
+
+  // ---- who it is ------------------------------------------------------------------
+
+  const cookie = (name: string) => {
+    const m = d.cookie.match(new RegExp("(?:^|; )" + name + "=([^;]*)"));
+    return m ? m[1] : null;
+  };
+  // Pages without https have no randomUUID.
+  const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => (n + 256).toString(16).slice(1)).join("");
+
+  /**
+   * The id the tracker counts this visitor or visit by. The tracker runs after this file, so on a first page the id is made
+   * here, where and how the tracker would, and it goes on with it. Null when the browser keeps none, or when it isn't
+   * certain that cookies are allowed: without the tracker's tag, or when its file has another name, nobody can tell. It
+   * could be the consent build.
+   */
+  function unit(visits: boolean): string | null {
+    const el = Document.prototype.querySelector.call(d, "script[data-website-id]");
+    const tag = el instanceof HTMLScriptElement ? el : null;
+    const { cookieless, domain = "" } = tag?.dataset ?? {};
+    const src = tag?.src ?? "";
+    // An id from another website of the owner. The tracker takes it over, so it's only read here.
+    const given = (name: string) => {
+      const query = new URLSearchParams(location.search);
+      const id = query.get("_or_" + name) || query.get("_df_" + name);
+      return isUnit(id) ? id : null;
+    };
+    if (visits || cookieless === "true" || /\.cookieless\./.test(src) || (/\.consent\./.test(src) && cookie("openrev_consent") !== "1")) {
+      const key = "openrev_session_id";
+      return (
+        quietly(() => {
+          let id = given("sid") || (Date.now() - Number(sessionStorage.getItem(key + "_t")) < VISIT_MS ? sessionStorage.getItem(key) : null);
+          if (!isUnit(id)) {
+            id = newId();
+            sessionStorage.setItem(key, id);
+            sessionStorage.setItem(key + "_t", String(Date.now()));
+          }
+          return id;
+        }) || null
+      );
+    }
+    const name = "openrev_visitor_id";
+    const known = cookie(name) || cookie("datafast_visitor_id");
+    if (isUnit(known)) return known;
+    const from = given("vid");
+    if (from || !/^[^?#]+\/script(\.hash)?(\.consent)?\.js($|[?#])/.test(src)) return from;
+    const id = newId();
+    const set = `${name}=${id}; max-age=31536000; path=/; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
+    const root = domain.replace(/^www\./, "");
+    if (root.indexOf(".") > 0 && ("." + location.hostname).slice(-root.length - 1) === "." + root) d.cookie = `${set}; domain=.${root}`;
+    if (!cookie(name)) d.cookie = set;
+    return cookie(name) === id ? id : null;
+  }
+
+  // ---- the tests ------------------------------------------------------------------
+
+  let tests: LiveTest[] = [];
+  let running: Running[] = [];
+  let address = "";
+
+  // ---- the second page ------------------------------------------------------------
+
+  /** Where the visitor was sent: the test, the version if it counts, and the path. Only for the next page. */
+  const JUMP = "openrev_jump";
+  /** By test: how often this visit was sent on, and when. */
+  const JUMPS = "openrev_jumps";
+  const keep = (key: string, value: unknown) =>
+    quietly(() => {
+      sessionStorage.setItem(key, JSON.stringify(value));
+      return true;
+    });
+  const read = <T>(key: string) => quietly(() => JSON.parse(sessionStorage.getItem(key)!) as T | null);
+  const jumps = read<Record<string, [times: number, at: number]>>(JUMPS) || {};
+  /** This test's second page sends visitors back, or away. The rest of the visit gets the original. */
+  function giveUp(key: string) {
+    jumps[key] = [MAX_JUMPS, 0];
+    keep(JUMPS, jumps);
+  }
+
+  /** Nobody is sent on from a page they were just sent to: two tests could send them in a circle. */
+  let sent = read<[key: string, version: string | null, path: string]>(JUMP);
+  if (sent) {
+    quietly(() => sessionStorage.removeItem(JUMP));
+    const [key, version, path] = sent;
+    if (path !== pathOf(location.pathname)) giveUp(key);
+    else if (version) t.saw(key, version);
+    // The owner looks at it: nobody counts, but they got there.
+    else t.found = true;
+  }
+
+  /**
+   * Whether the visitor can be sent to the second page. The browser has to remember it, or a page that sends them back
+   * would never end. The same goes for the original, so that both versions count under the same condition.
+   */
+  function mayJump(key: string): boolean {
+    const [times, at] = jumps[key] || [0, 0];
+    if (times >= MAX_JUMPS || !keep(JUMPS, jumps)) return false;
+    // Nobody reads a page and comes back that fast. The second page has sent them.
+    if (Date.now() - at > BACK_MS) return true;
+    giveUp(key);
+    return false;
+  }
+
+  /** Sends the visitor to the second page. Campaign tags and the rest of the address go with them. False when the browser can't remember it. */
+  function leave(run: Running, url: URL): boolean {
+    const { key } = run.test;
+    url.search = location.search;
+    url.hash = location.hash;
+    jumps[key] = [(jumps[key] || [0])[0] + 1, Date.now()];
+    if (!keep(JUMPS, jumps) || !keep(JUMP, [key, run.counted ? run.version : null, pathOf(url.pathname)])) return false;
+    // The browser will say that they came from here. The tracker needs to know where they really came from.
+    quietly(() => sessionStorage.setItem("openrev_from", [location.href.split("#")[0], d.referrer, pathOf(url.pathname)].join(" ")));
+    clearTimeout(t!.timer);
+    d.documentElement.style.setProperty("opacity", "0", "important");
+    t!.timer = w.setTimeout(t!.show, 3000);
+    location.replace(url.href);
+    return true;
+  }
+
+  const paths = () => {
+    const path = pathOf(location.pathname);
+    return location.hash ? [path, path + location.hash.split("?")[0]] : [path];
+  };
+  const isHere = (test: LiveTest) => isOnPage(test, ...paths());
+
+  /** Tests of the page before, whose changes are still there. */
+  let left: Running[] = [];
+  const putBack = () => left.splice(0).forEach(takeBack);
+
+  /** The tests of the page the visitor is on now. True when they're on their way to a second one. */
+  function choose(): boolean {
+    address = location.pathname + location.hash;
+    const here = tests.filter(isHere);
+    left = left.concat(running.filter((run) => here.indexOf(run.test) < 0));
+    const next: Running[] = [];
+    for (const test of here) {
+      const now = running.filter((run) => run.test === test)[0];
+      if (now) {
+        next.push(now);
+        continue;
+      }
+      const changes = test.changes as Changes;
+      const page = "page" in changes ? changes.page : null;
+      const url = new URL(page || "", location.href);
+      // Someone who came to the second page by themselves isn't part of the test.
+      if (page !== null && (!isOwnPath(page) || pathOf(url.pathname) === paths()[0] || sent || !mayJump(test.key))) continue;
+      const { version, counted } = pickVersion({ ...test, needs: (test.needs || []).filter((need) => KNOWN.indexOf(need) < 0) }, t!.unit, Date.now(), preview);
+      const run: Running = { test, version, counted, ...changing("parts" in changes ? changes.parts : [], version !== test.otherwise, MAX_CHANGES) };
+      if (page !== null && run.on) {
+        if (leave(run, url)) return true;
+        run.on = run.counted = false;
+      }
+      next.push(run);
+    }
+    running = next;
+    sent = null;
+    return false;
+  }
+
+  let waiting = true;
+  /** With `early`, the next page may not be drawn yet: what the last one had is only put back when it is, or it would be seen. */
+  function look(early?: boolean) {
+    if (t!.late) {
+      // The time ran out while a text was still arriving: this visit gets the original. Nothing is changed or counted yet.
+      running = tests = [];
+      return;
+    }
+    if (address !== location.pathname + location.hash && choose()) return;
+    if (!early) putBack();
+    // First look at all of them, then change: one part can be inside another, and the time can still run out.
+    const puts = running.map(lookFor);
+    if (waiting && running.some((run) => run.arriving)) return running.forEach((run) => (run.met = new WeakMap()));
+    running.forEach((run, i) => {
+      const found = change(run, puts[i]);
+      if (found && run.counted) t!.saw!(run.test.key, run.version);
+      if (preview && run.test.key === preview.key) {
+        t!.found = found;
+        if (found) t!.early ??= !run.parts.some((part) => part.at.some((place) => isReact(find(place))));
+      }
+    });
+    if (waiting) t!.show();
+    waiting = false;
+  }
+
+  /** The owner looks at a version: that one, and of every other test what everyone gets, or its original. Nothing counts, and no id is made. */
+  const preview = readPreview(t.preview);
+
+  Promise.resolve(t.data)
+    .then((answer) => {
+      const { tests: live, visits } = (answer || {}) as { tests?: LiveTest[]; visits?: boolean };
+      if (!live) return t.show(!!t.timer);
+      // It came too late, or this browser's owner doesn't want to be counted.
+      if (t.late || quietly(() => !preview && localStorage.getItem("openrev_ignore") === "true")) return t.show();
+      if (live.length && !preview) t.unit = unit(!!visits);
+      tests = live.filter((test) => test.changes);
+      if (!tests.length) return t.show();
+      // The page is there already, and nobody waited: the line doesn't know this page yet.
+      if (!t.timer && tests.some(isHere)) return t.show(true);
+      if (choose()) return;
+      look();
+      watch(() => look(), tests.some(({ changes }) => ((changes as { parts?: PartChange[] }).parts || []).some((part) => part.is === "hide")));
+      d.addEventListener("DOMContentLoaded", () => look());
+      // Some websites draw the next page first and change the address after that.
+      for (const name of ["pushState", "replaceState"] as const) {
+        const change = history[name];
+        history[name] = function (this: History, ...args) {
+          change.apply(this, args);
+          quietly(() => look(true));
+          if (left.length) setTimeout(look, 300);
+        };
+      }
+      ["popstate", "hashchange"].forEach((type) => w.addEventListener(type, () => setTimeout(look)));
+    })
+    .catch(() => t.show(!!t.timer));
+})();

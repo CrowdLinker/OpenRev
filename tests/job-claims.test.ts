@@ -19,6 +19,12 @@ const T = Date.UTC(2026, 3, 13, 8, 5);
 function watched(db: Database) {
   const trips: string[] = [];
   const state = { stopAt: (_sql: string): "before" | "after" | null => null, stopped: false };
+  let over = () => {};
+  const end = new Promise<void>((done) => (over = done));
+  const stop = () => {
+    state.stopped = true;
+    over();
+  };
   // What's read at once is one trip, as on D1.
   const joined: Database = { ...db, reads: async (list) => { const rows = []; for (const s of list) rows.push(await db.all(s.sql, s.params)); return rows; } };
   const spy = <K extends "all" | "first" | "run" | "batch" | "reads">(k: K) =>
@@ -28,13 +34,13 @@ function watched(db: Database) {
       const sql = typeof args[0] === "string" ? args[0] : args[0].map((s) => s.sql).join(";\n");
       trips.push(sql);
       const at = state.stopAt(sql);
-      if (at === "before") state.stopped = true;
+      if (at === "before") stop();
       if (state.stopped) return new Promise(() => {});
       const res = await (joined[k] as (...a: unknown[]) => Promise<unknown>)(...args);
-      if (at === "after") state.stopped = true;
+      if (at === "after") stop();
       return state.stopped ? new Promise(() => {}) : res;
     }) as unknown as Database[K];
-  return { trips, state, db: { ...db, all: spy("all"), first: spy("first"), run: spy("run"), batch: spy("batch"), reads: spy("reads") } as Database };
+  return { trips, state, end, db: { ...db, all: spy("all"), first: spy("first"), run: spy("run"), batch: spy("batch"), reads: spy("reads") } as Database };
 }
 
 describe.each([
@@ -75,8 +81,9 @@ describe.each([
   async function stoppedRun(at: number, where: (sql: string) => "before" | "after" | null, limited = true) {
     const w = watched(db);
     w.state.stopAt = where;
-    void runScheduled(limited ? await cloudflare(w.db) : await testRuntime(w.db), at);
-    await vi.waitFor(() => expect(w.state.stopped).toBe(true), 5000);
+    // Over when it's stopped, however long that takes, or when it returns without that.
+    await Promise.race([runScheduled(limited ? await cloudflare(w.db) : await testRuntime(w.db), at), w.end]);
+    expect(w.state.stopped).toBe(true);
   }
 
   it("gives a job to one run, and only for a while", async () => {
@@ -255,7 +262,7 @@ describe.each([
 
   it("starts each job when there's something for it, and not without", async () => {
     quiet();
-    const all = ["ads", "explain-payments", "health", "heat-delete", "heatmaps", "installs", "replay", "replay-delete", "search-console", "site-check", "social"];
+    const all = ["ads", "explain-payments", "health", "heat-delete", "heatmaps", "installs", "replay", "replay-delete", "search-console", "site-check", "social", "uptime"];
     const started = async (at: number) => (await runScheduled({ ...(await testRuntime(db)), replay: { store: { delete: async () => {} } } as never }, at)).map((n) => n.replace(/:.*/, "")).filter((n) => all.includes(n)).sort();
     expect(await started(T)).toEqual([]);
     await giveWork(db);
@@ -263,7 +270,7 @@ describe.each([
     await db.run("INSERT INTO heat_pictures (id, site_id, path, device, session_id, visitor_id, asked_at, taken_at, deleted_at) VALUES ('p', 'work', '/', 'desktop', 'x', 'v', ?, ?, ?)", [T, T, T - HOUR]);
     expect(await started(T + MIN)).toEqual(all);
     // The files of the recording, the picture, the page view, the payment, the install and the looks at the website are done.
-    expect(await started(T + 11 * MIN)).toEqual(["ads", "replay", "replay-delete", "search-console", "social"]);
+    expect(await started(T + 11 * MIN)).toEqual(["ads", "replay", "replay-delete", "search-console", "social", "uptime"]); // Whether it's up is asked again.
     // An alert about Site Health that had to wait is work for that.
     await db.run("INSERT INTO instance (key, value) VALUES ('health-alerts-waiting', ?)", [JSON.stringify({ siteId: "gone", ids: [], msg: {}, at: T })]);
     expect(await started(T + 21 * MIN)).toContain("health");
@@ -289,7 +296,7 @@ describe.each([
         let n = 0;
         w.state.stopAt = (sql) => (/^UPDATE alerts SET last_triggered_at/.test(sql) && ++n === nth ? "before" : null);
         const run = runScheduled(await cloudflare(w.db), at + r * 10 * MIN);
-        await Promise.race([run, vi.waitFor(() => expect(w.state.stopped).toBe(true), 5000)]);
+        await Promise.race([run, w.end]);
       }
       expect(sent.filter((x) => x.includes(`src${h}`)).length, String(h)).toBeGreaterThanOrEqual(nth - 1);
     }

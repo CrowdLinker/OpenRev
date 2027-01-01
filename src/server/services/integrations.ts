@@ -5,9 +5,12 @@ import type { ProviderConfig, WebhookRequest } from "../providers/types";
 import { recordServerGoal } from "./ingest";
 import { explainAgain } from "./match";
 import { unnamePayments, withoutErased } from "./erase";
-import { isKnownVisitor, linkSubscription, recordPayment, saveRef, settleTrials, type NormalizedGoal, type PaymentRow } from "./payments";
+import { boughtAfterAll, recordFailed, settleFailed } from "./failed-payments";
+import { isKnownVisitor, linkSubscription, recordPayment, saveRef, settleTrials, visitorOfUser, type NormalizedGoal, type PaymentRow } from "./payments";
 import { getInstanceValue, getSecret } from "./instance";
 import { getSite, type Site } from "./sites";
+import { managedOf, publicManaged } from "./one-key";
+import { endSubscription, failedSeenKey, leftOutOf, onlyListed, rememberLeftOut } from "./products";
 import { countsAsRevenue, recordTestPayment } from "./test-payments";
 import { notifyPayment } from "./notify";
 
@@ -69,10 +72,12 @@ export async function publicIntegration(rt: Runtime, row: IntegrationRow, baseUr
   const provider = getProvider(row.provider);
   const decrypted = await decryptConfig(rt, row);
   const config = decrypted ?? {};
+  const managed = await publicManaged(rt, row, config, baseUrl);
   const masked: Record<string, string | null> = {};
   for (const field of provider?.fields ?? []) {
     const v = config[field.key];
-    masked[field.key] = v ? (field.secret ? "••••" + v.slice(-4) : v) : null;
+    // A key that can make webhooks can do more than one that reads, so not even its end is sent.
+    masked[field.key] = v ? (field.secret ? "••••" + (managed && field.key === provider?.oneKey?.field ? "" : v.slice(-4)) : v) : null;
   }
   const missing = (provider?.fields ?? []).filter((f) => f.required && !config[f.key]).map((f) => f.label);
   const tokenQuery = config.token ? `?token=${encodeURIComponent(config.token)}` : "";
@@ -88,6 +93,10 @@ export async function publicIntegration(rt: Runtime, row: IntegrationRow, baseUr
     last_error: decrypted ? row.last_error : UNREADABLE_CONFIG_ERROR,
     config: masked,
     webhook_url: `${baseUrl}/api/webhooks/${row.id}${tokenQuery}`,
+    /** The webhook that OpenRev made with a key, or null when it was made by hand. */
+    managed,
+    /** Events a webhook made by hand may lack, until one of them has come. */
+    add_events: !managed && provider?.failedEvents && row.last_event_at && !(await getInstanceValue(rt.db, failedSeenKey(row.id))) ? provider.failedEvents : null,
   };
 }
 
@@ -106,6 +115,8 @@ async function resolveGoalVisitor(rt: Runtime, site: Site, provider: string, g: 
     const r = await db.first<{ visitor_id: string }>("SELECT visitor_id FROM checkout_refs WHERE site_id = ? AND ref = ?", [site.id, g.ref]);
     if (r) return r.visitor_id;
   }
+  const user = await visitorOfUser(db, site.id, g.userIds);
+  if (user) return user;
   if (g.email) {
     // Emails can be claimed from the tracker, so only use one that a single visitor has (as resolveVisitor does).
     const vs = await db.all<{ id: string }>("SELECT id FROM visitors WHERE site_id = ? AND LOWER(email) = ? LIMIT 2", [site.id, g.email.toLowerCase()]);
@@ -140,24 +151,49 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
 
   const missing = provider.fields.filter((f) => f.required && !config[f.key]);
   if (missing.length) {
-    await setStatus(`Missing ${missing.map((f) => f.label).join(", ")} — add it in Settings → Revenue.`);
+    // It's being set up right now, or that stopped halfway, which the connection says itself.
+    if (!managedOf(config)) await setStatus(`Missing ${missing.map((f) => f.label).join(", ")} — add it in Settings → Revenue.`);
     return { status: 401, body: { error: "Integration is not fully configured" } };
   }
 
-  let valid = false;
-  try {
-    valid = await provider.verify(req, config);
-  } catch {
-    valid = false;
-  }
+  const verified = async (c: ProviderConfig) => {
+    try {
+      return await provider.verify(req, c);
+    } catch {
+      return false;
+    }
+  };
+  const managed = managedOf(config);
+  let valid = await verified(config);
+  /** Sent by the webhook that ours took over from. */
+  let old = false;
+  for (const webhookSecret of valid ? [] : (managed?.oldSecrets ?? [])) if (await verified({ ...config, webhookSecret })) old = valid = true;
   if (!valid) {
-    await setStatus("Invalid webhook signature — check the signing secret.");
+    await setStatus(
+      managed?.id
+        ? `Invalid webhook signature — another webhook in ${provider.name} may send to this address, or someone changed the secret there.`
+        : "Invalid webhook signature — check the signing secret.",
+    );
     return { status: 401, body: { error: "Invalid signature" } };
   }
 
   try {
-    const result = await provider.parse(req, config);
-    const test = !!row.test_mode || !!result.test;
+    const parsed = await provider.parse(req, config);
+    const test = !!row.test_mode || !!parsed.test;
+    // First, as finding out what was sold can fail.
+    if (parsed.settled) await settleFailed(db, site.id, provider.id, parsed.settled, provider.askFailed ? undefined : row.id);
+    if (parsed.failed && !managedOf(config)) await db.run("INSERT INTO instance (key, value) SELECT ?, '1' FROM integrations WHERE id = ? ON CONFLICT (key) DO NOTHING", [failedSeenKey(row.id), row.id]);
+    if (parsed.failed && (!test || site.settings.countTestPayments)) {
+      const problem = await recordFailed(rt, site, row.id, provider, config, parsed.failed);
+      if (problem) parsed.ignored = problem;
+    }
+    const out = await leftOutOf(db, site.id, provider.id, config, parsed);
+    const result = out ? { ...parsed, payments: [], goals: [], links: [], ignored: out.reason } : parsed;
+    // Trials and subscriptions of a test account aren't real either.
+    const counted = !test || !!site.settings.countTestPayments;
+    if (out && counted && parsed.sold?.subscription && out.products.length) await endSubscription(db, site.id, provider.id, parsed.sold.subscription);
+    // A test sale that wouldn't count anyway says nothing about the list.
+    if (out && parsed.payments.some((p) => p.type !== "refund") && counted) await rememberLeftOut(db, row.id, out.products);
     // A test payment that the website counts proves no sale, so it gets the weakest evidence.
     const receivedVia = test ? "api" : provider.signsWebhooks?.(config) === false ? "webhook_token" : "webhook";
     const recorded: PaymentRow[] = [];
@@ -170,16 +206,19 @@ export async function handleWebhook(rt: Runtime, integrationId: string, req: Web
       }
       const { payment, created } = await recordPayment(rt, site, { ...p, provider: provider.id, receivedVia });
       recorded.push(payment);
-      if (created) rt.waitUntil(notifyPayment(rt, site, payment).catch(() => {}));
+      // A refund of 0 was taken back before OpenRev heard of it.
+      if (created && (payment.type !== "refund" || Number(payment.amount))) rt.waitUntil(notifyPayment(rt, site, payment).catch(() => {}));
+      // Also when the event comes again, as this may have failed the first time.
+      if (payment.type === "new" && payment.visitor_id) await boughtAfterAll(db, site.id, payment.visitor_id, Number(payment.ts));
     }
-    // Trials and subscriptions of a test account aren't real either.
-    const counted = !test || !!site.settings.countTestPayments;
-    const goals = counted ? (result.goals ?? []) : [];
+    // Ours sent the same event. A payment is stored once however often it comes, but a goal would count twice.
+    const twice = old && !!managed?.at && !!result.sentAt && result.sentAt >= managed.at;
+    const goals = counted && !twice ? (result.goals ?? []) : [];
     if (counted) for (const l of result.links ?? []) await linkSubscription(db, site.id, provider.id, l);
     if (counted) for (const r of result.refs ?? []) await saveRef(db, site.id, provider.id, r);
     for (const g of goals) {
       const visitorId = await resolveGoalVisitor(rt, site, provider.id, g);
-      if (visitorId) await recordServerGoal(rt, site, { name: g.name, visitorId, props: g.props, timestamp: g.timestamp });
+      if (visitorId) await recordServerGoal(rt, site, { name: g.name, visitorId, props: g.props, timestamp: g.timestamp, eventId: g.eventId ? `${provider.id}:${g.eventId}` : null });
     }
     if (!result.unsigned) await setStatus(null);
     return {
@@ -201,7 +240,7 @@ export async function importPage(rt: Runtime, row: IntegrationRow, cursor: strin
   if (!site) throw new Error("Unknown website");
   const config = await decryptConfig(rt, row);
   if (!config) throw new Error(UNREADABLE_CONFIG_ERROR);
-  const page = await provider.importHistory(config, cursor);
+  const page = await onlyListed(rt.db, site.id, provider.id, config, await provider.importHistory(config, cursor));
   let imported = 0;
   let tests = 0;
   const sent = page.payments.map((p) => ({ ...p, provider: provider.id, receivedVia: p.test || row.test_mode ? ("api" as const) : ("import" as const) }));
@@ -226,6 +265,6 @@ export async function importPage(rt: Runtime, row: IntegrationRow, cursor: strin
   }
   if (!page.nextCursor) await settleTrials(rt.db, site.id, provider.id);
   if (!page.nextCursor) await explainAgain(rt.db, site.id, provider.id);
-  return { imported, tests, nextCursor: page.nextCursor };
+  return { imported, tests, ...(page.left ? { left_out: page.left } : {}), nextCursor: page.nextCursor };
 }
 

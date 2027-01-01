@@ -1,14 +1,17 @@
 import { Hono, type Context } from "hono";
 import { getCookie } from "hono/cookie";
 import { getPeerIp, requestProto, type AppEnv, type AuthUser } from "../context";
-import { appFromRegistration, isChallenge, isLoopback, OAuthError, READ, redirectAllowed, redirectWith, sameResource, secureBase } from "../lib/assistants";
+import { ANSWERS, appFromRegistration, EXTRA_NAMES, EXTRAS, isChallenge, isLoopback, OAuthError, PEOPLE, READ, redirectAllowed, redirectWith, sameResource, secureBase, TESTS, TESTS_NAME } from "../lib/assistants";
 import { configuredPublicUrl } from "../lib/base-path";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { networkOf } from "../lib/net";
 import { RateLimiter } from "../lib/rate-limit";
+import { cleanLimits, type TestLimits } from "../lib/test-limits";
+import { TestError } from "../../shared/test-rules";
 import {
   ACCESS_TTL,
   allowApp,
+  appBehind,
   disconnectAssistant,
   exchangeCode,
   findApp,
@@ -17,7 +20,9 @@ import {
   refreshTokens,
   registerApp,
   revokeToken,
+  stopTestsOf,
   type App,
+  type GrantableSite,
   type Tokens,
 } from "../services/assistants";
 import { SESSION_COOKIE } from "../services/auth";
@@ -89,7 +94,7 @@ export function discoveryRoutes() {
     const found = (body: Record<string, unknown>) => c.json(body, 200, { "Cache-Control": "no-store" });
     const document = c.req.param("document");
     if (document === "oauth-protected-resource" && ["", "mcp", own, `${own}/mcp`].includes(path)) {
-      return found({ resource: `${base}/mcp`, resource_name: "OpenRev", authorization_servers: [base], scopes_supported: [READ], bearer_methods_supported: ["header"] });
+      return found({ resource: `${base}/mcp`, resource_name: "OpenRev", authorization_servers: [base], scopes_supported: [READ, ...EXTRAS, TESTS], bearer_methods_supported: ["header"] });
     }
     if (document === "oauth-authorization-server" && ["", own].includes(path)) {
       return found({
@@ -104,7 +109,7 @@ export function discoveryRoutes() {
         code_challenge_methods_supported: ["S256"],
         token_endpoint_auth_methods_supported: ["none"],
         revocation_endpoint_auth_methods_supported: ["none"],
-        scopes_supported: [READ],
+        scopes_supported: [READ, ...EXTRAS, TESTS],
         client_id_metadata_document_supported: true,
         authorization_response_iss_parameter_supported: true,
       });
@@ -285,8 +290,24 @@ async function readConsent(c: Context<AppEnv>, user: AuthUser, query: unknown): 
   if (!isChallenge(challenge) || params.get("code_challenge_method") !== "S256") refuse("invalid_request", "The app didn't protect its request with PKCE (S256), so OpenRev can't connect it");
   const resource = params.get("resource");
   if (resource !== undefined && !sameResource(resource, `${base}/mcp`)) refuse("invalid_target", `The app asked for another address than ${base}/mcp`);
-  // Scopes aren't checked: every connection gets READ and nothing else, and the app is told so with its tokens.
+  // Scopes aren't checked: every connection gets READ and what the person ticks, whatever the app asked for. It's told so
+  // with its tokens.
   return { app, redirectUri, challenge: challenge!, back };
+}
+
+/** What the person ticked about tests: on which of the websites, and the limits. Nothing unless they ticked it. */
+function testsAllowed(input: unknown, sites: GrantableSite[]): { sites: string[]; limits: TestLimits } | undefined {
+  if (input === undefined || input === null || input === false) return undefined;
+  const picked = (input as { sites?: unknown }).sites;
+  if (!Array.isArray(picked) || !picked.length) fail(400, "Choose a website where it may start tests");
+  const own = new Set(sites.filter((site) => site.admin).map((site) => site.id));
+  if (picked.some((id) => !own.has(id as string))) fail(400, "It can only start tests on websites you picked for it, and where you're an owner or admin. Reload the page.");
+  try {
+    return { sites: [...new Set(picked as string[])], limits: cleanLimits(input) };
+  } catch (err) {
+    if (err instanceof TestError) fail(400, err.message);
+    throw err;
+  }
 }
 
 export function assistantRoutes() {
@@ -308,8 +329,17 @@ export function assistantRoutes() {
 
   app.delete("/:id", async (c) => {
     const user = requireUser(c);
-    if (!(await disconnectAssistant(c.get("rt").db, c.req.param("id"), user.id))) fail(404, "Assistant not found");
-    return c.json({ ok: true });
+    const rt = c.get("rt");
+    const client = await appBehind(rt.db, c.req.param("id"), user.id);
+    if (!client || !(await disconnectAssistant(rt.db, c.req.param("id"), user.id))) fail(404, "Assistant not found");
+    // Its tests go on until their planned end, unless the person wants them to stop. After it's gone: then it can't start another one.
+    if (c.req.query("tests") !== "stop") return c.json({ ok: true, stopped: 0 });
+    try {
+      return c.json({ ok: true, stopped: await stopTestsOf(rt, { client, user: user.id }) });
+    } catch (err) {
+      console.error("[openrev] stopping an assistant's tests failed:", err);
+      return c.json({ ok: true, stopped: 0, still: "The assistant is disconnected, but its tests may still run. Look under Tests on each website, and stop them there." });
+    }
   });
 
   /** What the consent page shows. */
@@ -329,6 +359,7 @@ export function assistantRoutes() {
       },
       user: { id: user.id, email: user.email },
       sites: await grantableSites(c.get("rt"), user.id),
+      names: { people: EXTRA_NAMES[PEOPLE], answers: EXTRA_NAMES[ANSWERS], tests: TESTS_NAME },
       cancel: request.back({ error: "access_denied", error_description: "The person didn't allow it" }),
     });
   });
@@ -336,7 +367,7 @@ export function assistantRoutes() {
   /** The person pressed Allow. Everything is checked again: the page only sends back what it was opened with. */
   app.post("/allow", async (c) => {
     const user = requireUser(c);
-    const body = await readJson<{ query?: unknown; user?: unknown; sites?: unknown }>(c);
+    const body = await readJson<{ query?: unknown; user?: unknown; sites?: unknown; people?: unknown; answers?: unknown; tests?: unknown }>(c);
     // The page names an account. If someone else signed in meanwhile in another tab, that isn't who agreed.
     if (body.user !== user.id) fail(409, "You're signed in with another account now. Reload the page.");
     const request = await readConsent(c, user, body.query);
@@ -344,6 +375,7 @@ export function assistantRoutes() {
     const picked = new Set(body.sites);
     const sites = (await grantableSites(c.get("rt"), user.id)).filter((site) => picked.delete(site.id));
     if (picked.size) fail(400, "You no longer have access to one of these websites. Reload the page.");
+    const tests = testsAllowed(body.tests, sites);
     const rt = c.get("rt");
     const code = await allowApp(rt.db, {
       userId: user.id,
@@ -353,6 +385,8 @@ export function assistantRoutes() {
       challenge: request.challenge,
       resource: mcpAddress(c),
       sites,
+      extras: [...(body.people === true ? [PEOPLE] : []), ...(body.answers === true ? [ANSWERS] : [])],
+      tests,
     });
     if (!code) fail(401, "You were signed out. Sign in and try again.");
     return c.json({ url: request.back({ code }) });

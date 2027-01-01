@@ -218,6 +218,7 @@ describe.each(DATABASES)("HTTP API (%s)", (_name, makeDb) => {
     expect(pages.json.dimension).toBe("page");
     const spec = await call("/api/v1/openapi.json");
     expect(spec.json.openapi).toBe("3.1.0");
+    expect(spec.json.paths["/analytics/realtime"].get.parameters.map((p: { name: string }) => p.name)).toEqual(["websiteId"]);
     expect(Object.keys(spec.json.components.schemas.Range.properties)).toEqual(expect.arrayContaining([...Object.keys(pages.json.range), "estimated", "limitedFrom"]));
     cookie = saved;
   });

@@ -1,7 +1,10 @@
+import type { TestLimits } from "./lib/test-limits";
 import type { Context } from "hono";
 import type { Database } from "./db/types";
 import { configuredPublicUrl, type BasePathConfig } from "./lib/base-path";
+import type { DemoPage } from "./lib/demo-page";
 import type { GeoResolver } from "./lib/geo";
+import type { reportPace } from "./lib/report-pace";
 import type { ResponseCache } from "./lib/share-cache";
 import { isPublicIp } from "./lib/net";
 import type { ProxyAuthConfig } from "./lib/proxy-auth";
@@ -10,9 +13,9 @@ import { ipMatches } from "./lib/validate";
 import type { SmtpSettings } from "./services/email";
 import type { ArchiveStore } from "./services/archive";
 import type { ReplayStorage } from "./services/replay";
-import type { Site } from "./services/sites";
+import type { Role, Site } from "./services/sites";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.5.0";
 
 export interface AppConfig extends BasePathConfig {
   /** Secret used to encrypt provider credentials. Falls back to a generated value stored in the database. */
@@ -62,11 +65,16 @@ export interface AppConfig extends BasePathConfig {
   rawMaxGb?: number;
   /** SITE_CHECKS=off: this server never opens the websites themselves (services/health-check.ts), whatever their settings say. */
   siteChecksOff?: boolean;
+  /** The scheduled jobs don't run every 10 minutes by themselves (Vercel without a frequent cron job). */
+  jobsWait?: boolean;
   /**
-   * For instances with made-up data only, like the live demo: public share links also show the Visitors tab and
-   * visitor profiles, which they otherwise never do. Never set it where real people are tracked.
+   * For instances with made-up data only, like the live demo: public share links also show visitors,
+   * recordings, heatmaps, speed and Site Health, which they otherwise never do, and browsers can't send in recordings or
+   * pictures of pages. Never set it where real people are tracked.
    */
   demoMode?: boolean;
+  /** The bar, title and picture of a demo instance (DEMO_LINK, DEMO_TITLE, …). Only set with demoMode. */
+  demoPage?: DemoPage;
   /**
    * Whether to trust X-Forwarded-For style headers. For rate limits, `true` (the default) trusts them from
    * private or loopback peers, and a list trusts them only from those proxy addresses (IPs or IPv4 CIDRs).
@@ -142,6 +150,8 @@ export interface Runtime {
   queriesLeft?: () => number;
   /** On Cloudflare's Free plan, which also lets a run compute for 10 ms only. */
   freePlan?: boolean;
+  /** Cloudflare's Workers Paid plan, as far as the settings say so. Without it, a request there may compute for 10 ms only. */
+  paidPlan?: boolean;
   /** Object storage for raw rows before RAW_MAX_GB deletes them. Without it they're deleted without a copy. */
   archive?: ArchiveStore;
   /** Where session recordings are kept (services/replay.ts). Without a store, replay can't be turned on. */
@@ -153,14 +163,22 @@ export type AppEnv = {
     rt: Runtime;
     user: AuthUser | null;
     apiKey: ApiKeyAuth | null;
+    /** Reports of a busy website take turns with other requests' reports. Set on /api/v1 once the key is known. */
+    reportPace?: ReturnType<typeof reportPace>;
     /** Website resolved for stats routes (dashboard, public share links, API). */
     site: Site;
     /** True on public share links: personal data (names, emails) is hidden. */
     isPublic: boolean;
-    /** False on share links with "Hide revenue on share links" and for members without "Can see revenue" (lib/revenue.ts). */
+    /** On a share link: which one (services/share-links.ts). "" for the website's own. */
+    shareLinkId: string;
+    /** False on share links that hide revenue and for members without "Can see revenue" (lib/revenue.ts). */
     canSeeRevenue: boolean;
+    /** What the signed-in member, or the API key's creator, is on `site`. Not set on share links. */
+    role?: Role;
     /** The path this request was served under ("" at the root, "/analytics" under a prefix): lib/base-path.ts. */
     basePath: string;
+    /** When an event came in. It may wait for a busy database after that (app.ts). */
+    arrivedAt?: number;
   };
 };
 
@@ -176,7 +194,15 @@ export interface ApiKeyAuth {
   userId: string;
   siteId: string | null;
   /** Set when the caller is an assistant someone connected by signing in, not an API key: what they allowed it. */
-  connection?: { scopes: string[]; /** Website id → whether they allowed revenue there. */ sites: Map<string, boolean> };
+  connection?: {
+    scopes: string[];
+    /** Website id → whether they allowed revenue there. */
+    sites: Map<string, boolean>;
+    /** Website id → what it may do with tests there, for the websites where it may. */
+    tests: Map<string, TestLimits>;
+    /** The app, which stays the same when the person connects it again. */
+    app: { client: string; name: string };
+  };
 }
 
 export interface ClientIp {

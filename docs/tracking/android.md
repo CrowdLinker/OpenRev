@@ -16,15 +16,8 @@ dependencies are Kotlin's standard library and Google's Play Install Referrer li
 1. In OpenRev, open **Settings → Tracking code → Mobile apps** and add your app's package name (its `applicationId`),
    like `com.example.app`. OpenRev ignores events from other apps. Debug builds with an id of their own, like
    `com.example.app.debug`, need a line too.
-2. The library isn't on Maven Central yet. Build it from the OpenRev repository, with a JDK 17 or later and the Android
-   SDK, which puts it in the Maven repository on your computer:
-
-   ```bash
-   git clone https://github.com/CrowdLinker/OpenRev
-   cd OpenRev/packages/android && ./gradlew :openrev:publishToMavenLocal
-   ```
-
-3. Add that repository in `settings.gradle.kts`, and the library in your app's `build.gradle.kts`:
+2. The library is in OpenRev's own Maven repository, not on Maven Central. Add that repository in `settings.gradle.kts`,
+   and the library in your app's `build.gradle.kts`:
 
    ```kotlin
    // settings.gradle.kts
@@ -32,13 +25,16 @@ dependencies are Kotlin's standard library and Google's Play Install Referrer li
        repositories {
            google()
            mavenCentral()
-           mavenLocal { content { includeGroup("io.github.crowdlinker") } }
+           maven {
+               url = uri("https://openrev.si/maven")
+               content { includeGroup("io.github.crowdlinker") }  // only OpenRev comes from here
+           }
        }
    }
 
    // app/build.gradle.kts
    dependencies {
-       implementation("io.github.crowdlinker:openrev-android:0.1.0")
+       implementation("io.github.crowdlinker:openrev-android:0.1.1")
    }
    ```
 
@@ -188,7 +184,9 @@ The SDK reports each install once, with what Google Play says about it, and Open
 The SDK doesn't record payments: they come from your payment provider or your backend, and are credited to the source
 that brought the visitor.
 
-**In-app purchases.** After a purchase, send the visitor id to your backend with the purchase token:
+**With RevenueCat**, connect its webhook and add one line to your app: see [RevenueCat](../revenue/revenuecat.md) (beta).
+
+**In-app purchases without it.** After a purchase, send the visitor id to your backend with the purchase token:
 
 ```kotlin
 override fun onPurchasesUpdated(result: BillingResult, purchases: List<Purchase>?) {

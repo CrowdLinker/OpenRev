@@ -1,11 +1,11 @@
 import type { Database } from "../db/types";
 import { startOfLocalDay } from "../lib/time";
-import { parseSettings, sharedSections } from "./sites";
+import { openLink, showsCounts } from "./share-links";
 import { REALTIME_WINDOW } from "./stats";
 
 /**
  * The live badge ("● 3 online · 1,297 visitors today · stats →") that sites embed to link to their public
- * dashboard. It only exists for sites with a share link, and only shows two numbers that dashboard already
+ * dashboard. It only exists for share links, and only shows two numbers that dashboard already
  * shows, so it reveals nothing the link doesn't.
  */
 export interface BadgeData {
@@ -15,24 +15,21 @@ export interface BadgeData {
 
 export const BADGE_TTL_MS = 30_000;
 const MAX_CACHED = 1000;
-const cache = new Map<string, { at: number; data: BadgeData | null }>();
+const cache = new Map<string, { at: number; until: number; data: BadgeData | null }>();
 /** Bumped by clearBadgeCache, so a count that was being read while settings changed isn't cached. */
 let clears = 0;
 
-export const isShareToken = (token: string) => /^[a-z0-9]{10,40}$/.test(token);
-
-/** Counts for a share token, or null when no site has that token. Cached briefly per process. */
+/** Counts for a share token, or null when no link that shows them has it. Cached briefly per process. */
 export async function badgeData(db: Database, token: string, now = Date.now()): Promise<BadgeData | null> {
   const hit = cache.get(token);
-  if (hit && now - hit.at < BADGE_TTL_MS) return hit.data;
+  if (hit && now - hit.at < BADGE_TTL_MS && now < hit.until) return hit.data;
   const generation = clears;
 
-  const site = await db.first<{ id: string; timezone: string; settings: string }>("SELECT id, timezone, settings FROM sites WHERE share_token = ?", [
-    token,
-  ]);
+  const link = await openLink(db, token, now);
   let data: BadgeData | null = null;
-  // Visitor counts: only while the share link shows the Dashboard or Realtime tab.
-  if (site && sharedSections(parseSettings(site.settings), false).some((s) => s === "dashboard" || s === "realtime")) {
+  // Visitor counts: only while the link shows the Dashboard or Realtime tab, and never past its password.
+  if (link && !link.passwordHash && showsCounts(link.site)) {
+    const { site } = link;
     // Same definitions as the dashboard: visitors whose session started today (site time zone), and
     // visitors seen within the realtime window.
     const row = await db.first<{ today: number; online: number }>(
@@ -45,7 +42,7 @@ export async function badgeData(db: Database, token: string, now = Date.now()): 
 
   if (generation === clears) {
     if (cache.size >= MAX_CACHED) cache.delete(cache.keys().next().value!);
-    cache.set(token, { at: now, data });
+    cache.set(token, { at: now, until: link?.expiresAt ?? Infinity, data });
   }
   return data;
 }
@@ -79,6 +76,18 @@ function textWidth(s: string): number {
 }
 
 const escapeXml = (s: string) => s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** A pill with one line of text, the first part in bold. */
+export function labelSvg(strong: string, rest: string, theme: "light" | "dark" = "light"): string {
+  const t = THEMES[theme];
+  const label = `${strong}${rest}`;
+  const width = Math.ceil(28 + textWidth(label) * 1.05);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="26" viewBox="0 0 ${width} 26" role="img" aria-label="${escapeXml(label)}">
+<title>${escapeXml(label)}</title>
+<rect x="0.5" y="0.5" width="${width - 1}" height="25" rx="12.5" fill="${t.bg}" stroke="${t.border}"/>
+<text x="14" y="17" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" xml:space="preserve"><tspan fill="${t.strong}" font-weight="600">${escapeXml(strong)}</tspan><tspan fill="${t.text}">${escapeXml(rest)}</tspan></text>
+</svg>`;
+}
 
 export function badgeSvg(data: BadgeData, theme: "light" | "dark" = "light"): string {
   const t = THEMES[theme];

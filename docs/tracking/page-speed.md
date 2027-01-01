@@ -33,13 +33,13 @@ Every number is the 75th percentile: three out of four page loads were this fast
 
 A lower conversion rate for slow visits is a link, not proof. People with an old phone or a poor connection may also buy less for other reasons.
 
-The device tabs narrow everything but the list of devices. Other dashboard filters don't apply, because the counters aren't kept per source or campaign. Days are in your website's timezone. The page is for members of the website: share links don't show it. Members who can't see revenue get the page without amounts and purchases.
+The device tabs narrow everything but the list of devices. Other dashboard filters don't apply, because the counters aren't kept per source or campaign. Days are in your website's timezone. The page is for members of the website: share links don't show it (except on a [demo instance](../features/team-and-sharing.md#demo-instances), which has made-up data only). Members who can't see revenue get the page without amounts and purchases.
 
 The same report is in the [API](../api/README.md#get-analyticsspeed) and the MCP tool `get_page_speed`.
 
 ## How it works
 
-- **Your page comes first.** The tracking script doesn't measure anything itself. Once your page has loaded and the browser has nothing else to do, it loads a second small file, `script.speed.js` (1.6 kB compressed), from the same place. The browser remembers what happened before that. Only a reaction to an early click that took less than about 0.1 seconds is lost to it, and then the page counts as fast.
+- **Your page comes first.** The tracking script doesn't measure anything itself. Once your page has loaded and the browser has nothing else to do, it loads a second small file, `script.speed.js` (1.7 kB compressed), from the same place. The browser remembers what happened before that. Only a reaction to an early click that took less than about 0.1 seconds is lost to it, and then the page counts as fast.
 - **Only when it's on.** The answer to a pageview tells the script whether this visit is measured. When it's off, or this visit isn't picked, the file is never requested.
 - **One small request.** What was measured is sent when the visitor leaves the page or switches to another tab. What happens on that page afterwards isn't counted. A single-page app sends another one if more pages are viewed after that.
 - **One visit can't outweigh the others.** At most five loads of the same page count per visit in half an hour.

@@ -24,6 +24,23 @@ npm run dev:cf                              # optional: the Cloudflare Worker wi
 
 CI runs all of the above plus a Docker build.
 
+## Where things are
+
+```
+src/
+  tracker/        browser script, and the files for page speed, replay and heatmaps
+  server/
+    db/           D1, SQLite and Postgres adapters + migrations
+    lib/          UA parsing, bot detection, channel classification, timezone and currency math
+    services/     ingestion, stats, payments and attribution, costs, Site Health, alerts, scheduler
+    providers/    payment provider adapters (Stripe, Paddle, Polar, ...)
+    routes/       dashboard API, public REST API v1, MCP server, webhooks
+  runtime/        Cloudflare Worker, Node.js and Vercel entry points
+  dashboard/      React + Tailwind dashboard
+  shared/         code that the server and the dashboard both use
+packages/         SDKs for Swift, Android and React Native, the CLI and the installer
+```
+
 ## Ground rules
 
 - **Runtime-agnostic server code.** Shared code under `src/server` must run on Cloudflare Workers and Node.js: use Web APIs (`fetch`, `crypto.subtle`), no Node built-ins. The only Node-only code is the Node runtime in `src/runtime/` (`node.ts` and the helpers it uses: `public-post.ts` for alert webhooks, `node-socket.ts` for SMTP, `node-static.ts` for the dashboard and tracker files) and the database adapters `src/server/db/sqlite-node.ts` / `postgres.ts`. Runtime-specific capabilities reach shared code through the `Runtime` object (e.g. `postPublic`, `smtpConnect`).
@@ -66,7 +83,8 @@ They are published by the **Publish an npm package** workflow through npm truste
 stored anywhere, and every release needs a maintainer's 2FA:
 
 1. Bump `version` in `packages/<package>/package.json` and merge the PR. For `openrev-react-native`, also `VERSION` in
-   `core.js`, and write what changed in its `CHANGELOG.md`. A version may be left out: the workflow publishes what's there.
+   `core.js`. Write what changed in the `CHANGELOG.md` of `react-native` or `openrev`. A version may be left out: the
+   workflow publishes what's there.
 2. Run the workflow from the Actions tab on `main`, picking the package's folder. It stages the release with
    `npm stage publish`. It doesn't run on tags, so an OpenRev release (`v0.1.0`, ...) never republishes them.
 3. A package maintainer approves the staged version on npmjs.com (package → Staged Packages) with 2FA. It goes
@@ -79,7 +97,7 @@ publishes its first version once by hand (`npm publish` in its folder, with 2FA)
 The Swift SDK isn't published anywhere: Swift Package Manager reads `Package.swift` at the root of this repository, and
 its versions are OpenRev's release tags. Its own version, `OpenRev.version`, is what it sends in the user agent.
 
-The Android library is made for Maven Central, as `io.github.crowdlinker:openrev-android`:
+The Android library is `io.github.crowdlinker:openrev-android` in our own Maven repository, `https://openrev.si/maven`:
 [packages/android](packages/android/README.md#releasing) says how a maintainer releases it.
 
 The installer clones `main`, so most changes to OpenRev reach users without a new installer release. Release it only

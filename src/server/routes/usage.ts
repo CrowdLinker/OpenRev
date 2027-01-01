@@ -4,6 +4,7 @@ import { safeEqual } from "../lib/crypto";
 import { verifyApiKey } from "../services/auth";
 import { pageviewUsage, parseUsageMonths, USAGE_MONTHS_MAX } from "../services/usage";
 import { fail } from "./helpers";
+import { allNumbers } from "./public-numbers";
 
 /**
  * Instance usage can be read by an instance admin, signed in or with one of their account tokens (`ort_`), and, when
@@ -38,6 +39,12 @@ export function usageRoutes() {
     const { problems, full, ...usage } = await pageviewUsage(rt.db, { months });
     // Without RAW_MAX_GB those jobs don't run, so what they said last isn't news.
     return c.json(rt.config.rawMaxGb ? { ...usage, ...(problems ? { problems } : {}), ...(full ? { full } : {}) } : usage);
+  });
+
+  // The public numbers of every website that shows them, for a page about several websites.
+  app.get("/numbers", async (c) => {
+    await requireUsageReader(c);
+    return c.json({ websites: await allNumbers(c) });
   });
 
   return app;

@@ -258,13 +258,20 @@ export function currencyCode(v: unknown): string | null {
   return typeof v === "string" && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : null;
 }
 
+/** Provider errors can repeat the key or a part of it ("Invalid API Key provided: rk_live_****1234"). They are shown and stored, so it's taken out. */
+export function withoutKeys(text: string, ...keys: (string | undefined)[]): string {
+  let out = text;
+  for (const key of keys) if (key) out = out.replaceAll(key, "[key]");
+  return out.replace(/\b(?:[a-z]{2,8}_(?:live|test|sdbx|oat|org|pat)_|whsec_|pdl_)[\w*.\-]+/gi, "[key]");
+}
+
 /** GETs a provider API with a bearer key, for history imports. Errors carry the provider's name and `status`. */
 export async function apiGet<T = Record<string, unknown>>(provider: string, url: string, key: string): Promise<T> {
   const res = await fetch(url, { headers: { Authorization: `Bearer ${key}`, Accept: "application/json" } });
   if (!res.ok) {
     const body = await res.text();
     const hint = res.status === 401 || res.status === 403 ? " Check the API key and its permissions." : "";
-    throw Object.assign(new Error(`${provider} API error ${res.status}: ${body.slice(0, 300)}${hint}`), { status: res.status });
+    throw Object.assign(new Error(`${provider} API error ${res.status}: ${withoutKeys(body, key).slice(0, 300)}${hint}`), { status: res.status });
   }
   return res.json() as Promise<T>;
 }

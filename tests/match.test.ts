@@ -12,6 +12,7 @@ import { identifyVisitor, ingestEvent, type IncomingEvent } from "../src/server/
 import { getSecret } from "../src/server/services/instance";
 import { importPage, type IntegrationRow } from "../src/server/services/integrations";
 import { explainOldPayments } from "../src/server/services/match";
+import { clearDay } from "../src/server/services/raw-rows";
 import { recordPayment, type NormalizedPayment, type PaymentRow } from "../src/server/services/payments";
 import { getSite, invalidateSite, type Site } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
@@ -300,6 +301,24 @@ describe.each(DATABASES)("why a payment has a source, or none (%s)", (_name, mak
     // Their visit before the sale may be deleted; without old visits deleted there was none.
     expect((await pay("came back", { timestamp: now - 40 * DAY, visitorId: "visitor-back" })).match_reason).toBe("unknown");
     expect((await pay("came later", { timestamp: now - 10 * DAY, visitorId: "visitor-back" })).match_reason).toBe("no_visit");
+  });
+
+  it("doesn't call an old visitor id unknown when RAW_MAX_GB may have deleted the visitor", async () => {
+    const start = now - 60 * DAY;
+    await visit("visitor-gone", 60 * DAY - HOUR);
+    await visit("visitor-new1", DAY);
+    await rt.db.run("INSERT INTO rollup_hours (site_id, ts, visits) VALUES (?, ?, 1)", [site.id, start]);
+    await rt.db.run("INSERT INTO rollup_days (site_id, ts, ts_end, visitors, new_visitors, visits, pageviews, bounces, duration, views, goals, outbounds, created_at) VALUES (?, ?, ?, 1, 1, 1, 1, 1, 0, 1, 0, 0, 1)", [site.id, start, start + DAY]);
+    await rt.db.run("UPDATE sites SET raw_from = ? WHERE id = ?", [now - 40 * DAY, site.id]);
+    invalidateSite(site.id);
+    site = (await getSite(rt.db, site.id))!;
+    // Days with totals alone don't say so: RETENTION_DAYS keeps the visitors.
+    expect((await pay("nothing deleted", { timestamp: now - 58 * DAY, visitorId: "app-user-1234" })).match_reason).toBe("unknown_visitor_id");
+    expect(await clearDay(rt.db, site.id, start, start + DAY, now, { batches: 100, until: Infinity })).toBe(true);
+    expect(await rt.db.first("SELECT id FROM visitors WHERE site_id = ? AND id = 'visitor-gone'", [site.id])).toBeNull();
+    expect((await pay("imported later", { timestamp: now - 58 * DAY, visitorId: "visitor-gone" })).match_reason).toBe("unknown");
+    expect((await pay("past midnight", { timestamp: now - 40 * DAY + HOUR, visitorId: "visitor-gone" })).match_reason).toBe("unknown");
+    expect((await pay("since then", { timestamp: now, visitorId: "app-user-1234" })).match_reason).toBe("unknown_visitor_id");
   });
 });
 

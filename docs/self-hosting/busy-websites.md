@@ -18,7 +18,9 @@ is at most 500 MB, which is too small to need this.
 1. **Daily totals.** Once the database is half as big as `RAW_MAX_GB`, OpenRev adds up every day that is over: visits,
    visitors, pageviews, bounces, goals and time, for each page, source, country and so on. Each day is checked against
    its visits. Reports over more than about three months then read these totals, which takes a second instead of a
-   minute.
+   minute. On D1, both begin sooner: totals from 1 GB on, and reports read them once their range has more than about
+   300,000 pageviews. D1 runs one query at a time, so reading more than that would [keep it
+   busy](cloudflare.md#busy-database).
 2. **Room.** Once the database is bigger than `RAW_MAX_GB`, the visits of the oldest days are deleted, only as many
    days as needed. Before a day goes, its totals are checked once more, and it's [archived](#archive) if you want that.
    A day whose totals don't match stays, and is added up again. A day also stays until its totals are two days old, so a
@@ -46,7 +48,7 @@ These stay for ever, whatever the size of the database:
   out to be one person, older days still count two.
 - **Funnels, visitor profiles and filters only cover the visits that are left.** The dashboard says from which date, and
   the API sends `"limitedFrom"`.
-- **CSV exports** contain the visits that are left.
+- **Exports** contain the visits that are left. The page says from which day.
 - Someone who isn't identified, never paid, and comes back after their last visit was deleted counts as a new visitor.
 - Someone you identified who first pays long after their visits were deleted is credited to the right source. The pages
   they saw and the goals they reached back then get no revenue, since those events are gone, and their profile and the

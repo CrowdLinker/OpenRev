@@ -1,17 +1,22 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getClientIpInfo, getPeerIp, publicUrl, type AppEnv } from "../context";
+import { DatabaseBusyError } from "../db/types";
+import { whileBusy } from "../db/while-busy";
 import { geoFromHeaders } from "../lib/geo";
-import { cachedShareStats } from "../lib/share-cache";
-import { BADGE_TTL_MS, badgeData, badgeSvg, isShareToken } from "../services/badge";
+import { uuid } from "../lib/ids";
+import { BADGE_TTL_MS, badgeData, badgeSvg } from "../services/badge";
 import { handleWebhook } from "../services/integrations";
-import { ingestEvent, type IncomingEvent, type RequestMeta } from "../services/ingest";
+import { ingestEvent, type IncomingEvent, type IngestResult, type RequestMeta } from "../services/ingest";
 import { optionalFiles } from "../services/optional-files";
 import { noteRefusal } from "../services/setup";
-import { parseSite } from "../services/sites";
-import { fail } from "./helpers";
+import { isShareToken } from "../services/share-links";
 import { postbackRoutes } from "./installs";
+import { sharedHeatmapRoutes } from "./heatmaps";
+import { sharedReplayRoutes } from "./replay";
+import { numbersBadge, openNumbers } from "./public-numbers";
 import { openReport } from "./seller-reports";
+import { countLinkOpen, throughLink, unlockLink } from "./share-links";
 import { statsRoutes } from "./stats";
 
 const MAX_EVENT_BYTES = 32 * 1024;
@@ -58,7 +63,20 @@ export function publicRoutes() {
     } catch {
       return c.json({ ok: false, reason: "invalid_json" }, 400, corsHeaders);
     }
-    const result = await ingestEvent(rt, body, await requestMeta(c));
+    const meta = { ...(await requestMeta(c)), optedOut: optedOut(c) };
+    const arrival = { id: uuid(), at: c.get("arrivedAt") ?? Date.now() };
+    // The page doesn't send it again, so a database that's busy for a moment must not lose the visit.
+    const storing = whileBusy(() => ingestEvent(rt, body, meta, arrival));
+    // On Workers this goes on when the visitor leaves meanwhile.
+    rt.waitUntil(storing.catch(() => {}));
+    let result: IngestResult;
+    try {
+      result = await storing;
+    } catch (err) {
+      if (!(err instanceof DatabaseBusyError)) throw err;
+      console.warn("[openrev] An event was lost:", err.message);
+      return c.json({ ok: false, reason: "busy" }, 503, { ...corsHeaders, "Retry-After": String(err.retryAfter) });
+    }
     if (!result.ok) rt.waitUntil(noteRefusal(rt.db, body.websiteId, result.reason, body.href).catch(() => {}));
     return c.json(result.ok ? { ok: true, ...(await optionalFiles(rt, body, optedOut(c), c.req.header("user-agent")).catch(noFiles)) } : result, 202, corsHeaders);
   };
@@ -92,24 +110,22 @@ export function publicRoutes() {
 
   // ---- public share links -----------------------------------------------------------------
 
-  app.use("/api/share/:token/*", async (c, next) => {
-    const token = c.req.param("token") ?? "";
-    if (!/^[a-z0-9]{10,40}$/.test(token)) fail(404, "Dashboard not found");
-    const row = await c.get("rt").db.first("SELECT * FROM sites WHERE share_token = ?", [token]);
-    if (!row) fail(404, "Dashboard not found");
-    const site = parseSite(row as never);
-    c.set("site", site);
-    c.set("isPublic", true);
-    // "Hide revenue on share links" only applies here: members follow their own "Can see revenue".
-    c.set("canSeeRevenue", !site.settings.hideRevenue);
-    // Share links are public and read-only: viewers of the same link share a briefly cached response (lib/share-cache.ts).
-    return cachedShareStats(c, next, row);
-  });
+  app.post("/api/share/:token/unlock", unlockLink);
+  app.use("/api/share/:token/*", throughLink);
+  app.post("/api/share/:token/open", countLinkOpen);
   app.route("/api/share/:token/stats", statsRoutes());
+  // Only on a demo instance (DEMO_MODE): see demoViewer.
+  app.route("/api/share/:token/replay", sharedReplayRoutes());
+  app.route("/api/share/:token/heatmaps", sharedHeatmapRoutes());
 
   // ---- seller's report ------------------------------------------------------------------------------------
 
   app.post("/api/report/:token", openReport);
+
+  // ---- public numbers (docs/features/public-numbers.md) ---------------------------------------------------
+
+  app.get("/api/numbers/:token", openNumbers);
+  app.get("/api/numbers/:token/badge.svg", numbersBadge);
 
   // ---- live badge, embedded on other sites (docs/features/live-badge.md) --------------------------------
 

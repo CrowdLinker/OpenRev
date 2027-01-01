@@ -7,26 +7,37 @@ import { isValidCurrency, toMinor } from "../lib/currency";
 import { isValidClientId } from "../lib/ids";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { RateLimiter } from "../lib/rate-limit";
+import { reportPace } from "../lib/report-pace";
 import { withoutRevenue } from "../lib/revenue";
 import { comparedSoFar } from "../lib/time";
 import { clampString, isEmail, sanitizeGoalName, sanitizeProps } from "../lib/validate";
 import { claimPairing, verifyApiKey } from "../services/auth";
 import { identifyVisitor, recordServerGoal } from "../services/ingest";
+import { recordServerSeen } from "../services/test-recording";
+import { retentionGroup, retentionReport } from "../services/customer-retention";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { installGroup, installReport } from "../services/installs";
 import { tracedRevenue } from "../services/traced";
+import { noteEffect } from "../services/before-after";
+import { aiPages } from "../services/ai-pages";
+import { crawlerLists } from "../services/crawler-lists";
 import { crawlerReport, recordCrawls, type CrawlHit } from "../services/crawlers";
 import { searchKeywords } from "../services/search-console";
 import { socialReport } from "../services/social";
+import { errorAccess } from "../services/error-health";
+import { timingReport } from "../services/timing";
 import { healthReport } from "../services/health";
 import { speedReport } from "../services/speed-report";
+import { failedGroup, failedReport } from "../services/failed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
 import { deletePayment, recordPayment, withoutBefore } from "../services/payments";
 import { notifyPayment } from "../services/notify";
-import { proxySitesFor, type Site } from "../services/sites";
+import { proxySitesFor, type Role, type Site } from "../services/sites";
 import * as stats from "../services/stats";
 import { addV1CostRoutes } from "./costs";
-import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, siteForUser } from "./helpers";
+import { addV1FormRoutes } from "./forms";
+import { addV1HeatRoutes } from "./heatmaps";
+import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, siteForUser, testSizeAnswer } from "./helpers";
 import { eraseRoute } from "./erase";
 import { openApiSpec } from "./openapi";
 
@@ -155,7 +166,13 @@ export function v1Routes() {
     const apiKey = key ? await verifyApiKey(c.get("rt").db, key) : null;
     if (!apiKey) return c.json({ status: "error", error: { code: 401, message: "Missing or invalid API key (Authorization: Bearer <key>)" } }, 401);
     c.set("apiKey", apiKey);
+    const pace = reportPace(c.get("rt"));
+    c.set("reportPace", pace);
     await next();
+    const timing = pace.timing();
+    if (!timing) return;
+    c.header("Server-Timing", timing);
+    c.header("Access-Control-Expose-Headers", "Retry-After, Server-Timing");
   });
 
   app.onError((err, c) => {
@@ -164,15 +181,21 @@ export function v1Routes() {
     return c.json({ status: "error", error: { code: status, message: err.message } }, status);
   });
 
-  /** The key's website. Keys act as the member who created them, so they see revenue when that member does. */
-  const site = async (c: Context<AppEnv>, min: "viewer" | "admin" = "viewer") => {
+  /**
+   * The key's website. Keys act as the member who created them, so they see revenue when that member does. What a viewer
+   * may do only reads, so from here on it takes turns on a busy website (lib/report-pace.ts). Writes don't wait.
+   */
+  const member = async (c: Context<AppEnv>, min: Role = "viewer") => {
     const apiKey = c.get("apiKey")!;
     const id = apiKey.siteId ?? c.req.query("websiteId") ?? c.req.query("website_id");
     if (!id) fail(400, "`websiteId` query parameter is required with account tokens");
-    const { site, canSeeRevenue } = await siteForUser(c, id, min);
-    c.set("canSeeRevenue", canSeeRevenue);
-    return site;
+    const found = await siteForUser(c, id, min);
+    c.set("role", found.role);
+    c.set("canSeeRevenue", found.canSeeRevenue);
+    if (min === "viewer") c.set("rt", c.get("reportPace")!.runtime(found.site));
+    return found;
   };
+  const site = async (c: Context<AppEnv>, min?: Role) => (await member(c, min)).site;
   const query = (c: Context<AppEnv>, s: Site) => buildStatsQuery(c.get("rt").db, s, c.req.query(), { revenue: c.get("canSeeRevenue") });
   /** Success envelope, without revenue data for keys that can't see revenue (lib/revenue.ts). */
   const ok = (c: Context<AppEnv>, data: unknown, extra: Record<string, unknown> = {}, opts: { purchaseConversion?: boolean } = {}) => {
@@ -236,6 +259,12 @@ export function v1Routes() {
     return ok(c, await stats.timeseries(c.get("rt").db, q), { currency: s.currency, interval: q.range.interval, range: rangeInfo(q) });
   });
 
+  app.get("/analytics/timing", async (c) => {
+    const s = await site(c);
+    const q = await query(c, s);
+    return ok(c, await timingReport(c.get("rt").db, q), { currency: s.currency, range: rangeInfo(q) }, { purchaseConversion: true });
+  });
+
   app.get("/analytics/realtime", async (c) => {
     const s = await site(c);
     const r = await stats.realtime(c.get("rt").db, s, Date.now(), { revenue: c.get("canSeeRevenue") });
@@ -253,6 +282,13 @@ export function v1Routes() {
     });
     return ok(c, rows, { dimension: dim, currency: s.currency, range: rangeInfo(q) }, { purchaseConversion: dim !== "goal" });
   };
+  app.get("/notes/:noteId/effect", async (c) => {
+    const s = await site(c);
+    const effect = await noteEffect(c.get("rt").db, s, c.req.param("noteId"), { revenue: c.get("canSeeRevenue") });
+    if (!effect) fail(404, "Note not found");
+    return ok(c, effect, { currency: s.currency });
+  });
+
   // Registered before /analytics/:dimension, which would otherwise take "mrr".
   // Payments, lifetime value and MRR are revenue as a whole: refused to keys that can't see revenue.
   app.get("/analytics/mrr", async (c) => {
@@ -270,6 +306,14 @@ export function v1Routes() {
     return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q, profitNotes(report.group)) });
   });
 
+  app.get("/analytics/failed-payments", async (c) => {
+    const s = await site(c);
+    requireRevenue(c);
+    const q = await query(c, s);
+    const { rows, ...report } = await failedReport(c.get("rt").db, q, failedGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
+    return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q, "payments") });
+  });
+
   app.get("/analytics/search-keywords", async (c) => {
     const s = await site(c);
     const q = await query(c, s);
@@ -285,7 +329,13 @@ export function v1Routes() {
     const s = await site(c);
     const q = await query(c, s);
     const report = await crawlerReport(c.get("rt").db, q, { timezone: s.timezone, category: c.req.query("category") });
-    return ok(c, report, { currency: s.currency, range: rangeInfo({ ...q, filters: [] }) });
+    const ai_pages = await aiPages(c.get("rt").db, q, {
+      timezone: s.timezone,
+      sort: c.req.query("page_sort"),
+      unvisited: c.req.query("unvisited") === "1",
+      limit: Number(c.req.query("limit")) || undefined,
+    });
+    return ok(c, { ...report, ai_pages }, { currency: s.currency, range: rangeInfo({ ...q, filters: [] }) });
   });
 
   app.get("/analytics/social", async (c) => {
@@ -304,7 +354,7 @@ export function v1Routes() {
 
   app.get("/analytics/health", async (c) => {
     const s = await site(c);
-    return ok(c, await healthReport(c.get("rt").db, s, { revenue: c.get("canSeeRevenue"), checksOff: c.get("rt").config.siteChecksOff }), { currency: s.currency });
+    return ok(c, await healthReport(c.get("rt").db, s, { revenue: c.get("canSeeRevenue"), errors: errorAccess(c.get("role"), s, true), checksOff: c.get("rt").config.siteChecksOff, jobsWait: c.get("rt").config.jobsWait }), { currency: s.currency });
   });
 
   app.get("/analytics/mrr/breakdown", async (c) => {
@@ -313,6 +363,22 @@ export function v1Routes() {
     const q = await query(c, s);
     const group = mrrGroup(c.req.query("group"));
     return ok(c, await mrrBreakdown(c.get("rt").db, q, group), { currency: s.currency, group, range: rangeInfo(q, "payments") });
+  });
+
+  app.get("/analytics/retention", async (c) => {
+    const s = await site(c);
+    requireRevenue(c);
+    const { db } = c.get("rt");
+    const q = await buildStatsQuery(db, s, { period: "all", ...c.req.query() }, { revenue: true });
+    const { rows, ...report } = await retentionReport(db, q, retentionGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
+    return ok(c, rows, { ...report, currency: s.currency, range: rangeInfo(q, "payments") });
+  });
+
+  app.get("/analytics/test-size", async (c) => {
+    const s = await site(c);
+    const ask = { goal: c.req.query("goal"), page: c.req.query("page"), improvement: c.req.query("improvement") };
+    const { range, ...report } = await testSizeAnswer(c.get("rt").db, s, ask, { revenue: c.get("canSeeRevenue") });
+    return ok(c, report, { range });
   });
 
   app.get("/analytics/traced", async (c) => {
@@ -387,6 +453,8 @@ export function v1Routes() {
   });
 
   addV1CostRoutes(app, { site, query, ok });
+  addV1FormRoutes(app, { member, ok });
+  addV1HeatRoutes(app, { member, ok });
 
   /** Requests from crawlers, reported by the website's server (middleware or access logs). Up to 1,000 per call. */
   app.post("/crawls", async (c) => {
@@ -399,9 +467,11 @@ export function v1Routes() {
       const path = h?.path ?? h?.url;
       const userAgent = h?.user_agent ?? h?.userAgent;
       if (typeof path !== "string" || typeof userAgent !== "string") fail(422, "Each hit needs `path` (or `url`) and `user_agent`");
-      hits.push({ path, userAgent: userAgent.slice(0, 1000), timestamp: parseTimestamp(h.timestamp) });
+      hits.push({ path, userAgent: userAgent.slice(0, 1000), timestamp: parseTimestamp(h.timestamp), ip: typeof h.ip === "string" ? h.ip : null });
     }
-    return ok(c, await recordCrawls(c.get("rt").db, s, hits));
+    // Used here and dropped: it's not stored and not in any log.
+    const lists = hits.some((h) => h.ip) ? await crawlerLists(c.get("rt")) : null;
+    return ok(c, await recordCrawls(c.get("rt").db, s, hits, Date.now(), lists));
   });
 
   app.post("/goals", async (c) => {
@@ -421,6 +491,19 @@ export function v1Routes() {
       fail(422, result.reason === "unknown_visitor" ? "No visit recorded for this visitor yet — make sure the tracking script runs before sending server-side goals." : result.reason);
     }
     return c.json({ status: "success", data: { name, visitor_id: visitorId } }, 201);
+  });
+
+  // A server that shows a test's versions itself, where the page can't say so (data-openrev-test).
+  app.post("/tests/:key/seen", async (c) => {
+    const s = await site(c, "admin");
+    const body = await readJson(c);
+    const visitorId = visitorFrom(body);
+    const sessionId = isValidClientId(body.openrev_session_id) ? body.openrev_session_id : null;
+    if (!visitorId && !sessionId) fail(422, "`openrev_visitor_id` (or `visitor_id`) is required, or `openrev_session_id` on a website without cookies");
+    const result = await recordServerSeen(c.get("rt"), s, { key: c.req.param("key"), version: typeof body.version === "string" ? body.version : null, visitorId, sessionId, timestamp: parseTimestamp(body.timestamp) });
+    if (result.ok) return c.json({ status: "success" }, 201);
+    if (result.reason === "no_test") fail(404, "No test with this key is running");
+    fail(422, "No visit recorded for this visitor yet. Send it again after their first pageview, or let the page say it with data-openrev-test");
   });
 
   app.get("/goals", async (c) => {

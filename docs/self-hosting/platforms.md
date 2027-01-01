@@ -1,6 +1,6 @@
 # Other platforms
 
-OpenRev ships as a Cloudflare Worker and as a Docker image / Node.js server, so it runs almost anywhere.
+OpenRev ships as a Cloudflare Worker, a Vercel project, and a Docker image / Node.js server, so it runs almost anywhere.
 
 | Platform | How |
 |---|---|
@@ -12,6 +12,8 @@ OpenRev ships as a Cloudflare Worker and as a Docker image / Node.js server, so 
 | **Coolify / CapRover / Dokku** | Deploy the repository with the Dockerfile, mount a volume at `/data`, expose port 3000. |
 | **DigitalOcean / Hetzner / any VPS** | Use the [one-command installer](../../README.md#-quick-start) with the Docker target, or [docker.md](docker.md). |
 | **Kubernetes** | Use the image `ghcr.io/crowdlinker/openrev:latest` with a PersistentVolumeClaim at `/data` (SQLite, single replica) or `DATABASE_URL` (PostgreSQL). Health probe: `GET /api/health`. |
+
+On Render, Railway, Fly.io and the like, set two [settings](configuration.md) yourself: `PUBLIC_URL`, the address people open (links in emails, alerts and webhook addresses use it), and `OPENREV_SECRET`, from `openssl rand -hex 32`. Render's button already generates the secret. Without one, OpenRev makes its own and keeps it in the database, next to what it encrypts.
 
 ## Choosing a database
 

@@ -1,5 +1,5 @@
 import { Check, Copy, Globe2, Loader2, Monitor, Smartphone, Tablet, X } from "lucide-react";
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { url } from "../lib/base";
 import { colorFor, flag, initials } from "../lib/format";
@@ -264,10 +264,11 @@ export function Avatar({ name, size = 32 }: { name: string; image?: string | nul
   );
 }
 
+/** On white in dark mode: many icons are black on nothing (GitHub). */
 export function Favicon({ domain, size = 16 }: { domain?: string | null; size?: number }) {
   const [failed, setFailed] = useState(false);
   if (!domain || failed) return <Globe2 className="shrink-0 text-zinc-400" style={{ width: size, height: size }} />;
-  return <img src={url(`/api/favicon/${encodeURIComponent(domain)}`)} alt="" width={size} height={size} onError={() => setFailed(true)} className="shrink-0 rounded-sm" loading="lazy" />;
+  return <img src={url(`/api/favicon/${encodeURIComponent(domain)}`)} alt="" width={size} height={size} onError={() => setFailed(true)} className="shrink-0 rounded-sm dark:bg-white" loading="lazy" />;
 }
 
 export function Flag({ country, className }: { country?: string | null; className?: string }) {
@@ -280,14 +281,49 @@ export function DeviceIcon({ device, className = "h-4 w-4" }: { device?: string 
   return <Monitor className={cx("shrink-0 text-zinc-400", className)} />;
 }
 
-/** Simple dropdown anchored to a button. */
+const MOVES: Record<string, (at: number, count: number) => number> = {
+  ArrowDown: (at, count) => (at + 1) % count,
+  ArrowUp: (at, count) => (at <= 0 ? count : at) - 1,
+  Home: () => 0,
+  End: (_, count) => count - 1,
+};
+
+/**
+ * Simple dropdown anchored to a button. The arrow keys, Home and End go through what's in it (the down arrow opens it),
+ * and Escape goes back to the button.
+ */
 export function Dropdown({ button, children, align = "left", className }: { button: (open: boolean) => ReactNode; children: (close: () => void) => ReactNode; align?: "left" | "right"; className?: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const byKey = useRef(false);
+  const inside = () => [...(panel.current?.querySelectorAll<HTMLElement>("a, button:not(:disabled)") ?? [])];
+  useEffect(() => {
+    if (open && byKey.current) inside()[0]?.focus();
+    byKey.current = false;
+  }, [open]);
+  const move = (e: ReactKeyboardEvent) => {
+    const to = MOVES[e.key];
+    // In a field, these keys are the field's.
+    if (!to || (e.target as HTMLElement).matches("input, select, textarea")) return;
+    if (!open) {
+      if (e.key !== "ArrowDown") return;
+      byKey.current = true;
+      setOpen(true);
+    } else {
+      const all = inside();
+      all[to(all.indexOf(document.activeElement as HTMLElement), all.length)]?.focus();
+    }
+    e.preventDefault();
+  };
   useEffect(() => {
     if (!open) return;
     const onDoc = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (panel.current?.contains(document.activeElement)) ref.current?.querySelector<HTMLElement>("button")?.focus();
+      setOpen(false);
+    };
     document.addEventListener("mousedown", onDoc);
     document.addEventListener("keydown", onKey);
     return () => {
@@ -296,25 +332,25 @@ export function Dropdown({ button, children, align = "left", className }: { butt
     };
   }, [open]);
   return (
-    <div className="relative" ref={ref}>
+    <div className="relative" ref={ref} onKeyDown={move}>
       <div onClick={() => setOpen((o) => !o)}>{button(open)}</div>
       {open && (
-        <div className={cx("card absolute z-40 mt-1.5 min-w-[200px] p-1 shadow-lg", align === "right" ? "right-0" : "left-0", className)}>{children(() => setOpen(false))}</div>
+        <div ref={panel} className={cx("card absolute z-40 mt-1.5 min-w-[200px] p-1 shadow-lg", align === "right" ? "right-0" : "left-0", className)}>{children(() => setOpen(false))}</div>
       )}
     </div>
   );
 }
 
+export const menuItemLook = (active?: boolean, className?: string) =>
+  cx(
+    "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition hover:bg-zinc-100 dark:hover:bg-zinc-800",
+    active && "bg-zinc-100 font-medium dark:bg-zinc-800",
+    className,
+  );
+
 export function MenuItem({ onClick, children, active, className }: { onClick?: () => void; children: ReactNode; active?: boolean; className?: string }) {
   return (
-    <button
-      onClick={onClick}
-      className={cx(
-        "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition hover:bg-zinc-100 dark:hover:bg-zinc-800",
-        active && "bg-zinc-100 font-medium dark:bg-zinc-800",
-        className,
-      )}
-    >
+    <button onClick={onClick} className={menuItemLook(active, className)}>
       {children}
     </button>
   );

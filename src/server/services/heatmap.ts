@@ -1,6 +1,7 @@
 import type { Runtime } from "../context";
 import { queriesLeft } from "../db/query-budget";
 import type { Database, Statement } from "../db/types";
+import { reachedTenths } from "../lib/reached";
 import { startOfLocalDay } from "../lib/time";
 import { countedPath, deletePictures, deviceOf, pictureRules, pictureWanted, type Device } from "./heat-pictures";
 import type { IncomingEvent, RequestMeta } from "./ingest";
@@ -92,7 +93,7 @@ export async function heatWanted(rt: Runtime, site: Site, body: IncomingEvent, d
   if ((body.type ?? "pageview") !== "pageview" || !replaySettings(site.settings).heatmaps) return no;
   const path = openPath(rt, site, body);
   if (path === null || !inSample(`${body.sessionId} heat`, await rateToday(rt.db, site, now))) return no;
-  return { heat: true, picture: await pictureWanted(rt.db, site, path, deviceOf(device()), now) };
+  return { heat: true, picture: await pictureWanted(rt.db, site, path, deviceOf(device()), now, body.sessionId) };
 }
 
 // ---- taking them in ---------------------------------------------------------------
@@ -405,4 +406,79 @@ export async function heatPages(db: Database, site: Site, range: HeatRange): Pro
     [...params, ...params],
   );
   return rows.map((r) => ({ path: r.path, views: Number(r.views) }));
+}
+
+// ---- answering ------------------------------------------------------------------------
+
+/** What to show of a heatmap. `revenue`: whoever asks can see revenue. */
+export interface HeatQuestion {
+  range: HeatRange;
+  path: string;
+  device: Device;
+  revenue: boolean;
+}
+
+/** Without `buyers` for someone who can't see revenue: who bought is revenue data. Then `all` is all there is. */
+type Counted<T> = Omit<T, "buyers" | "others"> & { all: number; buyers?: number };
+const counted =
+  (revenue: boolean) =>
+  <T extends { buyers: number; others: number }>({ buyers, others, ...rest }: T): Counted<T> => ({ ...rest, all: buyers + others, ...(revenue ? { buyers } : {}) });
+
+const isOn = (site: Site) => replaySettings(site.settings).heatmaps;
+
+/** One page's heatmap for the dashboard, and what the totals below are made of. */
+export async function heatAnswer(rt: Runtime, site: Site, ask: HeatQuestion) {
+  const map = await heatmap(rt.db, site, ask.path.slice(0, 2048), ask.device, ask.range, rt.config.retentionDays);
+  const count = counted(ask.revenue);
+  return { on: isOn(site), ...map, views: count(map.views), depth: map.depth.map(count), places: map.places.map(count) };
+}
+
+export async function heatPagesAnswer(rt: Runtime, site: Site, range: HeatRange) {
+  return { on: isOn(site), pages: await heatPages(rt.db, site, range) };
+}
+
+/** With fewer page views, one visitor changes the picture. As for page speed (FEW_SAMPLES). */
+export const FEW_VIEWS = 50;
+/** Places per kind in the totals. */
+export const TOP_PLACES = 20;
+
+const OFF = "Heatmaps are off for this website, so nothing is measured now. Any numbers here are from before. An owner or admin can turn them on in OpenRev under Settings → Session replay.";
+
+/**
+ * The numbers behind the heatmaps without the pictures, for the API and assistants: the pages that were measured, or with
+ * `path` one page on one device. The same counts as in the dashboard, with fewer places.
+ */
+export async function heatTotals(rt: Runtime, site: Site, ask: Omit<HeatQuestion, "path"> & { path?: string | null }) {
+  const off = isOn(site) ? {} : { message: OFF };
+  if (!ask.path) {
+    const { on, pages } = await heatPagesAnswer(rt, site, ask.range);
+    return { on, ...off, pages: pages.map(({ path, views }) => ({ path, page_views: views, few: views < FEW_VIEWS })) };
+  }
+  const { on, path, device, devices, views, depth, places } = await heatAnswer(rt, site, { ...ask, path: ask.path });
+  const saw = reachedTenths(depth, (d) => d.all);
+  const buyersSaw = reachedTenths(depth, (d) => d.buyers ?? 0);
+  const total = (list: { all: number; buyers?: number }[]) => ({
+    all: list.reduce((sum, p) => sum + p.all, 0),
+    ...(ask.revenue ? { buyers: list.reduce((sum, p) => sum + (p.buyers ?? 0), 0) } : {}),
+  });
+  const clicks = (kind: Kind) => {
+    const all = places.filter((p) => p.kind === kind);
+    // A row without a place has the clicks on places that weren't kept apart.
+    const top = all.filter((p) => p.target).slice(0, TOP_PLACES);
+    return { ...total(all), places: top.map(({ kind: _kind, target, ...n }) => ({ place: target, ...n })), elsewhere: total(all.filter((p) => !top.includes(p))) };
+  };
+  return {
+    on,
+    ...off,
+    path,
+    device,
+    page_views: views,
+    few: views.all < FEW_VIEWS,
+    ...(ask.revenue ? { few_buyers: (views.buyers ?? 0) < FEW_VIEWS } : {}),
+    devices,
+    scroll: views.all ? saw.map((share, i) => ({ down: i * 10, share, ...(ask.revenue ? { share_of_buyers: views.buyers ? buyersSaw[i] : null } : {}) })) : [],
+    clicks: clicks("click"),
+    rage_clicks: clicks("rage"),
+    dead_clicks: clicks("dead"),
+  };
 }

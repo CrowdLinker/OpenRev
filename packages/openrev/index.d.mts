@@ -13,3 +13,5 @@ export function parseLogLine(line: string): { path: string; user_agent: string; 
 export function configPath(env: Record<string, string | undefined>, home?: string): string;
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 export function cleanStrings(value: Json): Json;
+export const TRACE_REASONS: Record<string, string>;
+export const AD_CHANNELS: string[];

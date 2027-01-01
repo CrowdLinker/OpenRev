@@ -1,6 +1,8 @@
 import { AlertTriangle, ArrowLeft, CreditCard, DollarSign, MousePointerClick, Play, Target, Trash2, Video, X } from "lucide-react";
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import { lazy, useState, type ReactNode } from "react";
 import { Link, useLocation, useSearch } from "wouter";
+import { AdMark } from "../components/AdMark";
+import { Later } from "../components/Boundary";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { recordingLink, useReplay } from "../components/RecordingsLink";
 import { Badge, Button, Card, DeviceIcon, Empty, ErrorBox, Favicon, Flag, Loading, Spinner } from "../components/ui";
@@ -65,7 +67,7 @@ const name = (r: Row) => visitorName(String(r.visitor_id), r.visitor_name as str
 const length = (r: Row) => duration(Math.max(1, (Number(r.last_at) - Number(r.started_at)) / 1000));
 
 export function RecordingsPage() {
-  const { site, meta, role, canSeeRevenue } = useSite();
+  const { apiBase, pageBase, meta, role, canSeeRevenue } = useSite();
   const [q] = useDashQuery();
   const [, navigate] = useLocation();
   const asked = new URLSearchParams(useSearch());
@@ -73,14 +75,14 @@ export function RecordingsPage() {
   const { on, watch } = useReplay();
   const extra = Object.fromEntries(ASKED.map((k) => [k, asked.get(k) ?? undefined]));
   // A page of this list only: other dates or filters start with their first one.
-  const list = `${site?.id} ${show} ${toSearch(q, extra)}`;
+  const list = `${meta?.site.id} ${show} ${toSearch(q, extra)}`;
   const [turned, setTurned] = useState({ list, page: 0 });
   const page = turned.list === list ? turned.page : 0;
   const setPage = (to: number) => setTurned({ list, page: to });
   const { data, loading, error } = useApi<{ recordings: Row[]; more: boolean; currency: string }>(
-    site && watch ? `/api/sites/${site.id}/replay/recordings?${toSearch(q, { ...extra, show, offset: page ? String(page * 30) : undefined })}` : null,
+    meta && watch ? `${apiBase}/replay/recordings?${toSearch(q, { ...extra, show, offset: page ? String(page * 30) : undefined })}` : null,
   );
-  if (!site) return <Loading />;
+  if (!meta) return <Loading />;
   if (!watch) return <Empty title="Only owners and admins can watch recordings" icon={<Video className="h-6 w-6" />}>An owner or admin can let viewers watch in Settings → Session replay.</Empty>;
 
   const about = extra.payment
@@ -102,7 +104,7 @@ export function RecordingsPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <FilterBar />
-        <PeriodPicker storageKey={site.id} />
+        <PeriodPicker storageKey={meta.site.id} />
       </div>
       <Card className="p-4">
         <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -148,7 +150,7 @@ export function RecordingsPage() {
         <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
           {data?.recordings.map((r) => (
             <li key={String(r.id)}>
-              <a href={recordingLink(site.id, String(r.id))} className="flex items-center gap-3 rounded-lg px-2 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
+              <a href={recordingLink(pageBase, String(r.id))} className="flex items-center gap-3 rounded-lg px-2 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600 dark:bg-brand-500/10">
                   <Play className="h-4 w-4" />
                 </span>
@@ -158,9 +160,13 @@ export function RecordingsPage() {
                     <Marks r={r} currency={data.currency} />
                   </span>
                   <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-zinc-500">
-                    <span>{dateTime(Number(r.started_at), meta?.site.timezone)}</span>
+                    <span>{dateTime(Number(r.started_at), meta.site.timezone)}</span>
                     <span className="flex items-center gap-1">
-                      <Favicon domain={r.referrer_domain as string | null} size={12} /> {String(r.source || "Direct")}
+                      <Favicon domain={r.referrer_domain as string | null} size={12} />
+                      <span>
+                        {String(r.source || "Direct")}
+                        <AdMark channel={r.channel} />
+                      </span>
                     </span>
                     <span className="flex items-center gap-1">
                       <Flag country={r.country as string | null} /> {String(r.city || countryName(r.country as string | null))}
@@ -202,14 +208,14 @@ interface Details {
 }
 
 export function RecordingPage({ id }: { id: string }) {
-  const { site, meta } = useSite();
+  const { apiBase, pageBase, meta, isPublic } = useSite();
   const [, navigate] = useLocation();
-  const base = site ? `/api/sites/${site.id}/replay/recordings/${encodeURIComponent(id)}` : null;
+  const base = apiBase ? `${apiBase}/replay/recordings/${encodeURIComponent(id)}` : null;
   const { data, error } = useApi<Details>(base);
   const [failed, setFailed] = useState<Error>();
   let body: ReactNode = <Loading />;
   if (error) body = <ErrorBox error={error} />;
-  else if (data && site) {
+  else if (data) {
     const r = data.recording;
     const remove = async () => {
       if (!confirm("Delete this recording? This can't be undone.")) return;
@@ -225,14 +231,21 @@ export function RecordingPage({ id }: { id: string }) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <Link href={`/visitors/${r.visitor_id}`} className="text-lg font-semibold hover:underline">
-                {name(r)}
-              </Link>
+              {isPublic && !meta?.visitors ? (
+                <span className="text-lg font-semibold">{name(r)}</span>
+              ) : (
+                <Link href={`/visitors/${r.visitor_id}`} className="text-lg font-semibold hover:underline">
+                  {name(r)}
+                </Link>
+              )}
               <Marks r={{ ...r, revenue: data.payments.reduce((a, p) => a + Number(p.revenue), 0) }} currency={data.currency} />
             </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-sm text-zinc-500">
               <span>{dateTime(Number(r.started_at), meta?.site.timezone)}</span>
-              <span>{String(r.source || "Direct")}</span>
+              <span>
+                {String(r.source || "Direct")}
+                <AdMark channel={r.channel} />
+              </span>
               <span className="flex items-center gap-1">
                 <DeviceIcon device={r.device as string | null} className="h-3.5 w-3.5" /> {[r.browser, r.os].filter(Boolean).join(" · ")}
               </span>
@@ -246,9 +259,9 @@ export function RecordingPage({ id }: { id: string }) {
         </div>
         <ErrorBox error={failed} />
         <Card className="p-3 sm:p-4">
-          <Suspense fallback={<Loading />}>
+          <Later fallback={<Loading />}>
             <Player base={base!} parts={Number(r.parts)} startedAt={Number(r.started_at)} events={data.events} payments={data.payments} currency={data.currency} />
-          </Suspense>
+          </Later>
         </Card>
         {data.others.length > 0 && (
           <Card className="p-4">
@@ -256,7 +269,7 @@ export function RecordingPage({ id }: { id: string }) {
             <ul className="space-y-1 text-sm">
               {data.others.map((o) => (
                 <li key={String(o.id)}>
-                  <a href={recordingLink(site.id, String(o.id))} className="hover:underline">
+                  <a href={recordingLink(pageBase, String(o.id))} className="hover:underline">
                     {dateTime(Number(o.started_at), meta?.site.timezone)} <span className="text-zinc-500">· {length(o)}</span>
                   </a>
                 </li>

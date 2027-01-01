@@ -89,6 +89,16 @@ interface Payload {
   // ---------------------------------------------------------------------------
   // Cookies & ids
   // ---------------------------------------------------------------------------
+  // A test sent the visitor here from another page: where they came from before that (tests-head.ts).
+  let from: string = d.referrer;
+  try {
+    const [page, before, to] = sessionStorage.openrev_from.split(" ");
+    // The page's policy may shorten the address to the website's, or leave it out. Then only the page they were sent to can tell.
+    if (page === from || (!page.indexOf(from) && to === location.pathname.replace(/(.)\/$/, "$1"))) from = before;
+    delete sessionStorage.openrev_from;
+  } catch {
+    /* there's none */
+  }
   const VISITOR_COOKIE = "openrev_visitor_id";
   const SESSION_COOKIE = "openrev_session_id";
   const CONSENT_COOKIE = "openrev_consent";
@@ -178,25 +188,31 @@ interface Payload {
     setCookie(VISITOR_COOKIE, id!, 31536000);
     return id;
   }
+  const isOver = (last: number) => Date.now() - last > SESSION_TTL * 1000;
+  /** The visit the browser remembers: none after 30 minutes without activity. In cookie mode, another tab's counts too. */
+  function storedSession(): string | null {
+    if (!cookieless) return getCookie(SESSION_COOKIE) || getCookie("datafast_session_id");
+    try {
+      return isOver(Number(sessionStorage.getItem(SESSION_COOKIE + "_t"))) ? null : sessionStorage.getItem(SESSION_COOKIE);
+    } catch {
+      return null;
+    }
+  }
   function sessionId(): string {
     if (__CONSENT__) checkConsent!();
-    let id: string | null;
+    newVisit();
+    // A page that stays in view keeps its visit, however long nothing happens: someone can watch a video on it.
+    let id = storedSession() || mem.s;
+    if (!validId(id)) id = uuid();
+    mem.s = id;
     if (cookieless) {
       try {
-        id = sessionStorage.getItem(SESSION_COOKIE);
-        const last = Number(sessionStorage.getItem(SESSION_COOKIE + "_t") || 0);
-        if (!validId(id) || Date.now() - last > SESSION_TTL * 1000) id = uuid();
         sessionStorage.setItem(SESSION_COOKIE, id!);
         sessionStorage.setItem(SESSION_COOKIE + "_t", String(Date.now()));
       } catch {
-        id = uuid();
+        /* storage blocked */
       }
-      return id!;
-    }
-    id = getCookie(SESSION_COOKIE) || getCookie("datafast_session_id") || mem.s;
-    if (!validId(id)) id = uuid();
-    mem.s = id;
-    setCookie(SESSION_COOKIE, id!, SESSION_TTL);
+    } else setCookie(SESSION_COOKIE, id!, SESSION_TTL);
     return id!;
   }
 
@@ -236,17 +252,24 @@ interface Payload {
       return;
     }
     const payload: Payload = {
+      // First, because it can begin a new visit. The optional files name the one they measured, and don't keep it going.
+      sessionId: (data.sessionId as string) || sessionId(),
       type,
       websiteId,
-      href: loc.href,
-      referrer: d.referrer || null,
+      href: address(),
+      referrer: back ? null : from || null,
+      back,
       visitorId: visitorId(),
-      sessionId: sessionId(),
       screenWidth: w.screen ? screen.width : undefined,
       language: nav.language,
       hash: hashMode || undefined,
       ...data,
     };
+    // For a form that asks buyers (forms.ts).
+    if (type === "payment") {
+      api$.paid = pages.length;
+      tell(type, 1);
+    }
     const body = JSON.stringify(payload);
     try {
       if (beacon && nav.sendBeacon) {
@@ -254,7 +277,10 @@ interface Payload {
         return;
       }
       const req = fetch(api, { method: "POST", body, keepalive: true, headers: { "Content-Type": "text/plain" } });
-      req.then((r) => r.json()).then((answer: { load?: string[] }) => answer.load!.forEach(loadFile)).catch(() => {});
+      req.then((r) => r.json()).then((answer: { load?: string[]; picture?: boolean }) => {
+        if (answer.picture) tell("picture", 1);
+        answer.load!.forEach(loadFile);
+      }).catch(() => {});
       // The consent build needs to know whether it got through; the others don't wait.
       if (__CONSENT__) {
         const done = req.then((r) => r.status < 500, () => false);
@@ -289,7 +315,7 @@ interface Payload {
     if (d.readyState === "complete") later();
     else w.addEventListener("load", later);
   }
-  /** Tells them what happens: an "openrev" event on window, with a detail of { type: "pageview" | "goal" | "consent", value }. */
+  /** Tells them what happens: an "openrev" event on window, with a detail of { type: "pageview" | "goal" | "consent" | "picture" | "payment" | "showForm", value }. */
   function tell(type: string, value: unknown) {
     w.dispatchEvent(new CustomEvent("openrev", { detail: { type, value } }));
   }
@@ -303,13 +329,32 @@ interface Payload {
   let visibleSince = d.visibilityState === "visible" ? Date.now() : 0;
   let engaged = 0;
 
+  // Someone comes back to a tab that was in the background for more than 30 minutes: that's a new visit, and it begins
+  // with a page view. What brought them the first time doesn't count again: neither the referrer nor the tags in the address.
+  let hiddenAt = 0;
+  /** A timer: they came back, but may only be going through their tabs. */
+  let returning: number | undefined;
+  /** This is such a visit. The server needs to know: inside a social app, the browser names the app again. */
+  let back: true | undefined;
+  let oldQuery = "";
+  const address = () => (loc.search === oldQuery ? loc.href.replace(oldQuery, "") : loc.href);
+  /** They stay, or do something. */
+  function newVisit() {
+    if (!returning) return;
+    returning = undefined;
+    mem.s = lastPage = null;
+    back = true;
+    oldQuery = loc.search;
+    pageview();
+  }
+
   function flushEngagement() {
     if (__CONSENT__) checkConsent!();
     if (visibleSince) {
       engaged += Date.now() - visibleSince;
       visibleSince = d.visibilityState === "visible" ? Date.now() : 0;
     }
-    if (engaged > 1000 && lastPage) send("engagement", { engagedMs: engaged }, true);
+    if (engaged > 1000 && lastPage && !returning) send("engagement", { engagedMs: engaged }, true);
     engaged = 0;
   }
 
@@ -320,6 +365,7 @@ interface Payload {
   function pageview() {
     const page = currentPage();
     if (page === lastPage) return;
+    if (returning) return newVisit();
     if (lastPage) flushEngagement();
     lastPage = page;
     visibleSince = d.visibilityState === "visible" ? Date.now() : 0;
@@ -354,9 +400,13 @@ interface Payload {
   d.addEventListener("visibilitychange", () => {
     if (d.visibilityState === "hidden") {
       flushEngagement();
+      // They only passed by: it's as if they hadn't come back.
+      if (returning) returning = clearTimeout(returning) as unknown as number;
+      else hiddenAt = Date.now();
     } else {
       visibleSince = Date.now();
       if (__CONSENT__) checkConsent!();
+      if (hiddenAt && isOver(hiddenAt) && storedSession() !== pages[pages.length - 1][2]) returning = w.setTimeout(newVisit, 3000);
     }
   });
   if (__CONSENT__) ["pageshow", "focus"].forEach((type) => w.addEventListener(type, checkConsent!));
@@ -424,8 +474,9 @@ interface Payload {
   }
 
   function onClick(e: Event) {
+    newVisit();
     const target = e.target as Element | null;
-    if (!target || !target.closest) return;
+    if (!target || !target.closest || e.type === "scroll") return;
     const goalEl = target.closest("[data-openrev-goal],[data-fast-goal]");
     if (goalEl && e.type === "click") {
       const name = goalEl.getAttribute("data-openrev-goal") || goalEl.getAttribute("data-fast-goal");
@@ -446,10 +497,8 @@ interface Payload {
       }
     }
   }
-  d.addEventListener("mousedown", onClick, true);
-  d.addEventListener("touchstart", onClick, { capture: true, passive: true });
-  d.addEventListener("click", onClick, true);
-  d.addEventListener("auxclick", onClick, true);
+  // Scrolling only says that they're there.
+  ["mousedown", "touchstart", "click", "auxclick", "scroll"].forEach((type) => d.addEventListener(type, onClick, { capture: true, passive: true }));
 
   // ---------------------------------------------------------------------------
   // Scroll goals (data-openrev-scroll / data-fast-scroll)
@@ -507,7 +556,7 @@ interface Payload {
   // ---------------------------------------------------------------------------
   function detectPaymentReturn() {
     try {
-      const p = new URL(loc.href).searchParams;
+      const p = new URL(address()).searchParams;
       const stripe = p.get("session_id");
       if (stripe && /^cs_/.test(stripe)) send("payment", { provider: "stripe", ref: stripe });
       const checkout = p.get("checkout_id");
@@ -540,6 +589,8 @@ interface Payload {
   // ---------------------------------------------------------------------------
   // Consent mode (consent build only)
   // ---------------------------------------------------------------------------
+  /** Which forms the visitor saw (forms.ts). It needs consent, like the cookies. */
+  const forgetForms = __CONSENT__ ? () => localStorage.removeItem("openrev_forms") : null;
   /** The visit that had consent is over: nothing measured in it is sent any more, and its ids are gone from the page. */
   const endVisit = __CONSENT__
     ? () => {
@@ -560,6 +611,7 @@ interface Payload {
           }
         }
         try {
+          forgetForms!();
           sessionStorage.removeItem("openrev_cart");
         } catch {
           /* storage unavailable */
@@ -583,6 +635,9 @@ interface Payload {
           setCookie(CONSENT_COOKIE, "1", 31536000);
           flagged = getCookie(CONSENT_COOKIE) === "1";
           mem.s = sid;
+          // The visit's id becomes the visitor's, unless another tab gave them one: a test that shows its version by it goes
+          // on with the same one.
+          mem.v = getCookie(VISITOR_COOKIE) || sid;
           setCookie(SESSION_COOKIE, sid, SESSION_TTL);
           // The visit's id is the consented one's from now on: after a withdrawal in another tab, this one mustn't find it.
           try {
@@ -661,6 +716,10 @@ interface Payload {
     } else if (__CONSENT__ && cmd === "consent") {
       // openrev("consent", true | false | "granted" | "denied"), consent build only: elsewhere it's a goal named "consent".
       setConsent!((data as unknown) === true || (data as unknown) === "granted");
+    } else if (cmd === "showForm") {
+      // Kept too: the file that shows forms may not be there yet.
+      api$.forms!.push(data);
+      tell(cmd, data);
     } else {
       track(cmd, data);
     }
@@ -674,12 +733,17 @@ interface Payload {
     send?: typeof send;
     pages?: typeof pages;
     api?: string;
+    /** The page on which the visitor came back from paying, or the website said so: which one of the pages. */
+    paid?: number;
     /** How many of the pages were viewed before consent was withdrawn. */
     dropped?: number;
     /** The visitor said no, and not yes since. */
     denied?: boolean;
     /** Looks whether consent was withdrawn elsewhere. The optional files ask before they send. */
     check?: () => void;
+    site?: string;
+    /** The forms the page asked to show. */
+    forms?: unknown[];
   };
   api$.visitorId = api$.getVisitorId = visitorId;
   api$.sessionId = api$.getSessionId = sessionId;
@@ -687,6 +751,8 @@ interface Payload {
   api$.send = send;
   api$.pages = pages;
   api$.api = api;
+  api$.site = websiteId;
+  api$.forms = [];
   if (__CONSENT__) api$.check = checkConsent!;
 
   const queued: unknown[][] = [];

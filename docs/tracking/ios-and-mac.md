@@ -14,8 +14,8 @@ React Native and Expo apps have [their own SDK](mobile-apps.md).
 
 1. In OpenRev, open **Settings → Tracking code → Mobile apps** and add your app's bundle id, like `com.example.app`.
    OpenRev ignores events from other apps. Debug or beta builds with an id of their own need a line too.
-2. In Xcode, choose **File → Add Package Dependencies**, paste the address below, set **Dependency Rule** to **Branch**,
-   `main`, and add the **OpenRev** library to your app:
+2. In Xcode, choose **File → Add Package Dependencies**, paste the address below, set **Dependency Rule** to **Up to
+   Next Major Version** with `0.3.0`, and add the **OpenRev** library to your app:
 
    ```text
    https://github.com/CrowdLinker/OpenRev
@@ -24,7 +24,7 @@ React Native and Expo apps have [their own SDK](mobile-apps.md).
    Or in a `Package.swift`:
 
    ```swift
-   dependencies: [.package(url: "https://github.com/CrowdLinker/OpenRev", branch: "main")],
+   dependencies: [.package(url: "https://github.com/CrowdLinker/OpenRev", from: "0.3.0")],
    // and in your target
    dependencies: [.product(name: "OpenRev", package: "OpenRev")]
    ```
@@ -184,7 +184,9 @@ On iOS 16 and later, Apple also says when the person first got the app, which te
 The SDK doesn't record payments: they come from your payment provider or your backend, and are credited to the source
 that brought the visitor.
 
-**In-app purchases.** After a purchase, send the visitor id to your backend with the transaction:
+**With RevenueCat**, connect its webhook and add one line to your app: see [RevenueCat](../revenue/revenuecat.md) (beta).
+
+**In-app purchases without it.** After a purchase, send the visitor id to your backend with the transaction:
 
 ```swift
 let result = try await product.purchase()

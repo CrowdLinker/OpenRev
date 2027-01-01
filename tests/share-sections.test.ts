@@ -78,22 +78,28 @@ function endpoints(funnelId: string): [string, ShareSection[], { body?: unknown 
     ["/breakdown/source?period=today", ["dashboard", "revenue"]],
     ["/breakdown/goal?period=today", ["dashboard"]],
     ["/goals/signup/properties?period=today", ["dashboard"]],
+    ["/timing?period=today", ["dashboard"]],
     ["/live", ["dashboard"]],
+    ["/goal-names", ["dashboard", "visitors"]],
     ["/search-keywords?period=today", ["dashboard"]],
     ["/notes?period=today", ["dashboard"]],
     ["/realtime", ["realtime"]],
     ["/payments?period=today", ["revenue"]],
     ["/ltv?period=today", ["revenue"]],
+    ["/failed-payments?period=today", ["revenue"]],
     ["/mrr?period=today", ["mrr"]],
     ["/mrr/breakdown?period=today", ["mrr"]],
+    ["/retention?period=today", ["mrr"]],
     [`/funnels/${funnelId}?period=today`, ["funnels", "dashboard"]],
     ["/funnels/preview?period=today", ["funnels"], { body: { steps: [{ type: "page", value: "/pricing" }] } }],
     ["/social?period=today", ["social"]],
     ["/crawlers?period=today", ["crawlers"]],
+    ["/crawlers/pages?period=today", ["crawlers"]],
   ];
 }
 
-const PUBLIC_TABS = SHARE_SECTIONS.filter((s) => s !== "visitors");
+/** Without the ones only a demo instance has (tests/demo-tabs.test.ts). */
+const PUBLIC_TABS = SHARE_SECTIONS.filter((s) => !["visitors", "recordings", "heatmaps", "speed", "health"].includes(s));
 
 describe.each([
   ["sqlite", testDb],
@@ -174,6 +180,15 @@ describe.each([
     const withFunnels = (await share()(stats("/meta"))).json;
     expect(withFunnels.funnels.map((f: { id: string }) => f.id)).toEqual([funnelId]);
     expect(withFunnels.goals).toEqual([]);
+  });
+
+  it("reads the goal names only for pages that list them", async () => {
+    await setSettings({ shareSections: ["dashboard"] });
+    const viewer = share();
+    const all = (await viewer(stats("/meta"))).json;
+    expect(all.goals.length).toBeGreaterThan(0);
+    expect((await viewer(stats("/goal-names"))).json).toEqual({ goals: all.goals });
+    expect((await viewer(stats("/meta?goals=0"))).json).toEqual({ ...all, goals: [] });
   });
 
   it("leaves the #1 KPI goal out unless the link shows the Dashboard", async () => {

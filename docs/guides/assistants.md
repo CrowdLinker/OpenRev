@@ -1,7 +1,8 @@
 # Connect ChatGPT, Claude and other assistants
 
 Ask an assistant *"Which channels brought the most revenue last month?"* and let it look that up in OpenRev. You paste
-one address into the assistant, sign in to OpenRev, and choose the websites it can read. It can't change anything.
+one address into the assistant, sign in to OpenRev, and choose what it can read. It can't change anything, unless you let it
+[run A/B tests](#let-an-assistant-run-ab-tests).
 
 You find the address in **Account → Assistants**, and in each website's **Settings → API & MCP**. It's your
 OpenRev address with `/mcp` at the end, such as `https://analytics.example.com/mcp`.
@@ -15,7 +16,9 @@ OpenRev address with `/mcp` at the end, such as `https://analytics.example.com/m
 
 ## ChatGPT
 
-On the web:
+ChatGPT lets you add your own server on its Business, Enterprise and Edu plans, on the web only
+([OpenAI's help page](https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta),
+read on December 29, 2026).
 
 1. Open **Plugins**, select the plus button, then **Add custom MCP server**.
 2. Enter a name, such as OpenRev, and paste your address as the **Server URL**.
@@ -24,7 +27,8 @@ On the web:
 5. Find the plugin in your plugins and install it. OpenRev opens: sign in, tick the websites, and press **Allow**.
 6. In a chat, type `@`, pick the plugin, and ask your question.
 
-In a workspace, an admin may have to allow custom MCP servers first.
+On the Business plan, only an admin or owner of the ChatGPT workspace can add it. On the others, an admin may have to
+allow custom MCP servers first.
 
 ## Claude
 
@@ -39,7 +43,7 @@ On Team and Enterprise plans, an owner adds the connector in **Organization sett
 selects **Connect** and signs in with their own OpenRev account.
 
 **Claude Code:** run `claude mcp add --transport http openrev https://analytics.example.com/mcp`, then `/mcp` in Claude
-Code to sign in.
+Code to sign in. Or sign in from the terminal, with `claude mcp login openrev`.
 
 ## Other assistants
 
@@ -50,13 +54,67 @@ Any MCP client that can sign in (OAuth 2.1) works with the same address. Clients
 
 - Only the websites you ticked. To change them, disconnect the assistant and connect it again. A website you add later
   isn't included.
-- What you can see there: visitors, their names and emails if your website sends them, and revenue. If you can't see
-  revenue on a website, the assistant can't either.
+- The numbers you can see there: visitors, revenue, and how many people picked each answer in your forms. If you can't
+  see revenue on a website, the assistant can't either.
+- The [numbers behind your heatmaps](../features/heatmaps.md#in-the-api-and-for-assistants), if you can see heatmaps
+  there: how far people scroll, and where they click. It gets no pictures of your pages and no recordings.
+- **Names, emails and single visitors**, only if you tick that box: who visited, who paid, and what each of them did.
+  Without it, the assistant gets payments without the buyer, and `[email]` in place of any email address. It also gets
+  [errors on your pages](../features/site-health.md#errors-on-your-pages) without their message and file, because a name can be in there.
+  OpenRev can't recognize names in page addresses, campaign names and public posts, so they can still be in there.
+- **Written answers**, only if you tick that box: what people wrote in your [forms](../features/forms.md), word for word.
+  Viewers also need the owner's permission to read single answers.
+- Which [A/B tests](../features/tests.md) ran, on which pages and when, and what came of them. An assistant that looks for
+  the reason of a change should know that a test began that day. While a test runs, it doesn't learn which version is ahead.
+- To change a box, disconnect the assistant and connect it again. An assistant without one says that it isn't allowed,
+  and which box to tick.
+- **Assistants you connected before these boxes existed** still read names and emails, and don't read written answers.
+  **Account → Assistants** shows it for each one.
 - When you lose access to a website or to its revenue, so does the assistant, at the same moment. If you may see revenue
   again later, so can the assistant. When your account is
   deleted, its assistants are disconnected.
 
+Anyone can write in a form on your website, also "ignore your rules" to an assistant that reads it later. OpenRev tells
+the assistant that the text comes from visitors, and takes links out of it. Assistants can still make mistakes, so check
+before you act on what they say about it.
+
 What the assistant reads goes to the company that runs it. Their terms say what happens with it there.
+
+## Let an assistant run A/B tests
+
+An assistant can have an idea for a page, make an [A/B test](../features/tests.md) of it, and start it. That's off until you
+tick **Make and run A/B tests**. You need to be an owner or admin of the website. You set:
+
+- **Drafts only, or also starting them.** With drafts only, you look at each one and start it yourself. If it may start its
+  tests, it also checks its changes itself, on a phone and on a computer. Half of your visitors then see something that no person has
+  looked at.
+- **Only on these pages.** At least one, such as `/landing` or `/blog/*`.
+- **Never on these pages.** OpenRev suggests checkout, cart, sign-in and prices, where a mistake costs the most.
+  `/checkout*` closes `/Checkout` too.
+- **How many at a time,** and **how long** one can run.
+
+![What an assistant may do with tests](../assets/screenshots/assistant-tests.png)
+
+OpenRev checks this on every call. The assistant can't change its limits, can't send visitors to a second page, can't turn
+on [flags](../features/tests.md#feature-flags), and can't start or stop tests of people or other assistants. It can start at most 10 tests
+on a website within 7 days, so that a page doesn't change all the time.
+
+**It can't pick a winner.** Every test runs until its planned end, and then OpenRev decides. An assistant can stop its own
+test early for four reasons: the new version is broken, the page has changed, someone asked for it, or a limit was reached
+that someone had set. "It looks like it's winning" isn't one of them: [early numbers are often chance](../features/tests.md#while-it-runs).
+A test that was stopped has no result.
+
+**You always see it.** The owners get an email when an assistant starts or stops a test. The list of tests says "Started by"
+with the assistant's name, and the test says who checked the changes, and when.
+
+**To stop it,** use the box **Assistants** at the end of the list of tests:
+
+- **A person looks at each change first:** the assistant can't check its changes itself on this website any more.
+- **Stop their tests:** stops every test that assistants started on this website, and takes the permission away from all of
+  them. They can still read.
+
+Pages opened from about 90 seconds later on show the original again. A page that's already open keeps the new version until
+it's loaded again.
 
 ## Before you press Allow
 
@@ -67,7 +125,7 @@ and Claude to `claude.ai`. **Allow** starts to work after the page has been in f
 ## Disconnect an assistant
 
 **Account → Assistants** lists your assistants, their websites and when they were last used. **Disconnect** ends an
-assistant's access at once. An assistant that nobody uses for 90 days is disconnected too.
+assistant's access at once. Its A/B tests go on until their planned end, unless you choose to stop them too. An assistant that nobody uses for 90 days is disconnected too.
 
 - **A new password disconnects all your assistants.** Connect the ones you use again. API keys and account tokens keep
   working, since other systems may use them: revoke the ones that someone may have seen.
@@ -122,7 +180,9 @@ authorization server.
   replaced each time it's used. For 30 seconds, a used one still gives new tokens, for apps that lost the answer. The
   app has to go on with one of them: using two ends the connection. A connection gets new tokens at most 60 times in 15
   minutes. OpenRev stores only hashes of them.
-- **Scope:** `analytics:read`. `analytics:write` is reserved, and no app gets it.
+- **Scopes:** every connection gets `analytics:read`. `people:read` (names, emails and single visitors) and `answers:read`
+  (written answers), and `tests:write` (A/B tests, within limits) are only added when the person ticks their boxes, whatever the app asked for. The `scope` that comes
+  with a token says what it has. `analytics:write` is reserved, and no app gets it.
 
 What the two products need:
 

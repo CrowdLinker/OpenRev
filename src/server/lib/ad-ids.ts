@@ -38,7 +38,7 @@ export const clickPlatform = (params: URLSearchParams): AdPlatform | null => CLI
 /**
  * Reads the ids from a landing page's parameters. Google adds its campaign (`gad_campaignid`) by itself when
  * auto-tagging is on; the rest comes from tags in the ad's links: `campaign_id` (or `utm_id`), `ad_group_id`, `ad_id`.
- * The click ids themselves (gclid, fbclid) aren't stored: they point to one click of one person.
+ * The click ids themselves (gclid, fbclid, oppref) aren't stored: they point to one click of one person.
  */
 export function adIds(params: URLSearchParams | null | undefined): AdIds {
   if (!params) return NONE;

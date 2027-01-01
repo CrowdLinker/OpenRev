@@ -4,7 +4,7 @@
 
 | Variable | Default | Description |
 |---|---|---|
-| `PUBLIC_URL` | derived from requests | Public URL of the instance, used in alert links, emails, webhook URLs shown in the dashboard, and the redirect URI of Connect with Google (`PUBLIC_URL/api/google/callback`). It can include a path, such as `https://example.com/analytics`: see [Serve OpenRev under a path](sub-path.md). On Node and Docker, **Forgot password?** needs it: see [Password reset](#password-reset). |
+| `PUBLIC_URL` | derived from requests | Public URL of the instance, used in alert links, emails (also their link to [stop them](../features/alerts.md#stopping-the-emails)), webhook URLs shown in the dashboard, and the redirect URI of Connect with Google (`PUBLIC_URL/api/google/callback`). It can include a path, such as `https://example.com/analytics`: see [Serve OpenRev under a path](sub-path.md). On Node and Docker, **Forgot password?** needs it: see [Password reset](#password-reset). |
 | `OPENREV_SECRET` | generated & stored in the DB | Key used to encrypt payment-provider credentials and alert destinations (webhook URLs, Telegram bot tokens) with AES-GCM. Set it explicitly so a database dump alone can't reveal credentials, and keep it: if you set it later, keys saved with the generated secret are still read and re-encrypted, but keys saved with a previous `OPENREV_SECRET` can't be read and must be re-entered: payment providers in **Settings → Revenue**, alert destinations in **Settings → Alerts**. Instances that share a database need the same value: one with another value, or none, can't read what the others encrypt. That includes alert destinations, which a scheduled job encrypts again with the current key. |
 | `PORT` | `3000` | HTTP port. |
 | `HOST` | `0.0.0.0` | Interface to bind. |
@@ -20,10 +20,10 @@
 | `SMTP_SECURE` | `true` on port 465, else `false` | `true`: TLS from the first byte (SMTPS). `false`: plain connection, upgraded with STARTTLS whenever the server offers it (required before logging in). |
 | `OPENREV_EMAIL_FROM` | `OpenRev <onboarding@resend.dev>` with Resend; **required** with SMTP | Sender address, e.g. `OpenRev <analytics@example.com>`. With Resend, on a domain verified in Resend; with SMTP, an address your server lets `SMTP_USER` send as. |
 | `ALERT_EMAILS_MEMBERS_ONLY` | `false` | `true`: email alerts and digests only go to people who can see the website in OpenRev, and other addresses are refused when an alert is saved. See [Email](#email). |
-| `RETENTION_DAYS` | — (keep forever) | Delete raw events and sessions older than N days. Payments and app installs are kept. Rows go in small batches in the background, so the first run on a big database can take hours to catch up. With `RAW_MAX_GB`, once daily totals have begun, a day waits until its totals are two days old, so fewer than 5 days works like 5. A day that can't be added up for three days goes without. |
-| `RAW_MAX_GB` | — (off) | For busy websites: how many GB the database may grow to. Once it's half that big, OpenRev adds up every day that is over into daily totals, next to the visits themselves, and checks them against those visits. Reports over more than about three months then read the totals, which is much faster: visitors are an estimate there, everything else is exact. Once the database is bigger than `RAW_MAX_GB`, the visits of the oldest days are deleted, a day at a time: their daily totals are checked once more first, and the day is archived if you set up an archive (`ARCHIVE_DIR`, or an R2 bucket on Cloudflare). The last 35 days always stay, and so does everything of people who paid. Of visitors with a user ID, email or customer ID, the first visit and the latest ones stay, so a payment is credited to the right source even a year after they came. A day also waits until its totals are two days old, so a slow backup always has one or the other. If a day can't be deleted, or nothing more can, the Usage card in **Account** says so. Funnels, visitor profiles and filters then only cover the visits that are left, and the dashboard says from which date. This can't be undone. [How it works](busy-websites.md). On PostgreSQL the size is an estimate. |
+| `RETENTION_DAYS` | — (keep forever) | Delete raw events, sessions and failed payments older than N days. Sales and app installs are kept. Rows go in small batches in the background, so the first run on a big database can take hours to catch up. With `RAW_MAX_GB`, once daily totals have begun, a day waits until its totals are two days old, so fewer than 5 days works like 5. A day that can't be added up for three days goes without. |
+| `RAW_MAX_GB` | — (off) | For busy websites: how many GB the database may grow to. Once it's half that big, OpenRev adds up every day that is over into daily totals, next to the visits themselves, and checks them against those visits. Reports over more than about three months then read the totals, which is much faster: visitors are an estimate there, everything else is exact. On D1, totals begin at 1 GB, and shorter reports read them too if their range has more than about 300,000 pageviews. Once the database is bigger than `RAW_MAX_GB`, the visits of the oldest days are deleted, a day at a time: their daily totals are checked once more first, and the day is archived if you set up an archive (`ARCHIVE_DIR`, or an R2 bucket on Cloudflare). The last 35 days always stay, and so does everything of people who paid. Of visitors with a user ID, email or customer ID, the first visit and the latest ones stay, so a payment is credited to the right source even a year after they came. A day also waits until its totals are two days old, so a slow backup always has one or the other. If a day can't be deleted, or nothing more can, the Usage card in **Account** says so. Funnels, visitor profiles and filters then only cover the visits that are left, and the dashboard says from which date. This can't be undone. [How it works](busy-websites.md). On PostgreSQL the size is an estimate. |
 | `ARCHIVE_DIR` | — | Node and Docker only: a folder for copies of the visits and events that `RAW_MAX_GB` deletes, as gzipped lines of JSON, one folder per website and day. A day is only deleted after its copy was written and read back. On Cloudflare, bind an R2 bucket as `ARCHIVE` instead. |
-| `SITE_CHECKS` | on | `off`: this server never opens the websites themselves, and nobody can turn on the [daily look](../features/site-health.md#a-daily-look-at-your-website) of Site Health. |
+| `SITE_CHECKS` | on | `off`: this server never opens the websites themselves, and nobody can turn on the [daily look](../features/site-health.md#a-daily-look-at-your-website) or the [look every few minutes](../features/site-health.md#is-the-website-up) of Site Health. |
 | `REPLAY_DIR` | `$DATA_DIR/recordings` with SQLite, — with PostgreSQL | Folder for [session recordings](../features/session-replay.md#storage). It must survive a restart. |
 | `REPLAY_S3_ENDPOINT` | Amazon S3 in that region | Keeps session recordings in an S3-compatible bucket instead of a folder, for example `https://s3.eu-central-1.amazonaws.com`. See [Storage](../features/session-replay.md#storage). |
 | `REPLAY_S3_BUCKET` | — | The bucket's name. |
@@ -31,7 +31,7 @@
 | `REPLAY_S3_ACCESS_KEY_ID` / `REPLAY_S3_SECRET_ACCESS_KEY` | — | A key that can read, write and delete objects in that bucket, and nothing else. |
 | `REPLAY_PREFIX` | — | Comes before every recording's name in the bucket or folder, for a bucket that also holds other files. |
 | `REPLAY_MONTHLY_MAX` | — (no limit) | Session recordings a month (UTC) of all websites together, for an OpenRev for several people or teams. `0` records nothing. Each website's own limit still applies. See [Limits](../features/session-replay.md#limits). |
-| `DEMO_MODE` | `false` | Only for instances with made-up data, like the [live demo](https://openrev.si/demo): public share links also show the Visitors tab and visitor profiles. Never set it on an instance that tracks real people. |
+| `DEMO_MODE` | `false` | Only for instances with made-up data, like the [live demo](https://openrev.si/demo): public share links also show visitor profiles, recordings, heatmaps, page speed and Site Health ([details](../features/team-and-sharing.md#demo-instances)). Browsers can't send in recordings, page pictures or errors on pages while it's on. Never set it on an instance that tracks real people. |
 | `GOOGLE_CLIENT_ID` | — | Client ID of a Google OAuth client (web application). With `GOOGLE_CLIENT_SECRET`, adds **Connect with Google** for Google Analytics imports and Search Console; without them those features take a service account key. See [Connect with Google](google-oauth.md). |
 | `GOOGLE_CLIENT_SECRET` | — | That OAuth client's secret. Both are needed. |
 | `GOOGLE_ADS_CONNECT` | off | `1` offers **Connect with Google** for [Google Ads](../revenue/ad-accounts.md) too. Set it once the OAuth client's project has access to the Google Ads API. |
@@ -46,6 +46,8 @@
 | `TRUST_FORWARDED_PREFIX` | `false` | `true`: take that path from each request's `X-Forwarded-Prefix` header, which wins over `BASE_PATH`. Only for a proxy that sets the header and replaces the client's value. |
 | `TRACKER_URL` | the instance's address | Where websites load the tracking script from, when it isn't the dashboard's address. Used in the dashboard's snippets. |
 | `PROXY_AUTH_SECRET` | — | Turns on sign-in through a trusted proxy: the dashboard accepts only signed tokens from the proxy, and OpenRev's own sign-in is off. At least 32 characters, or it's ignored. See [Sign in through a proxy](proxy-sign-in.md), which also lists `PROXY_AUTH_HEADER`, `PROXY_AUTH_ISSUER`, `PROXY_AUTH_AUDIENCE`, `PROXY_LOGIN_URL`, `PROXY_LOGOUT_URL` and `PROXY_ACCOUNT_URL`. |
+| `DEMO_LINK`, `DEMO_LINK_2` | — | Only with `DEMO_MODE`: links in the bar at the top that says the data is made up. A text and an address, like `Our website \| https://example.com`. |
+| `DEMO_TITLE`, `DEMO_DESCRIPTION`, `DEMO_IMAGE` | "OpenRev demo", a sentence, OpenRev's own picture | Only with `DEMO_MODE`: the page title, and what a shared link to the demo shows. The picture is an `https://` address, best 1200 × 630 pixels. |
 | `PUBLIC_DIR` | `dist/public` | Location of the built dashboard (advanced). |
 
 ## Cloudflare Workers
@@ -74,6 +76,7 @@ Variables go in `wrangler.jsonc` → `vars`; secrets are set with `npx wrangler 
 | `GOOGLE_OAUTH_PROXY_URL`, `GOOGLE_OAUTH_PROXY_CLIENT_ID` | var |
 | `GOOGLE_OAUTH_PROXY_CLIENT_SECRET` | secret |
 | `DEMO_MODE` | var (see above: made-up data only) |
+| `DEMO_LINK`, `DEMO_LINK_2`, `DEMO_TITLE`, `DEMO_DESCRIPTION`, `DEMO_IMAGE` | var |
 | `CRON_SECRET` | secret, optional: only for Workers that can't have Cron Triggers (below) |
 | `PROVISIONING_SECRET` | secret, optional: see [First account from a script](#first-account-from-a-script); also lets an external service read instance usage |
 | `BASE_PATH`, `TRUST_FORWARDED_PREFIX`, `TRACKER_URL` | var, optional: see [Serve OpenRev under a path](sub-path.md) |
@@ -132,7 +135,7 @@ the request to. On Node and Docker that hostname is the `Host` header, so **Forg
 
 ## Vercel
 
-Set variables in the project's **Settings → Environment Variables**, then redeploy. The Node.js variables above apply, except `PORT`, `HOST`, `DATA_DIR`, `TRUST_PROXY`, `GEOIP_*` and `PUBLIC_DIR`, which Vercel makes unnecessary. Also:
+Set variables in the project's **Settings → Environment Variables**, then redeploy. The Node.js variables above apply, except `PORT`, `HOST`, `DATA_DIR`, `TRUST_PROXY`, `GEOIP_*` and `PUBLIC_DIR`, which Vercel makes unnecessary, and `ARCHIVE_DIR` and `REPLAY_DIR`, since a function has no lasting disk. Also:
 
 | Variable | Default | Description |
 |---|---|---|
@@ -162,7 +165,7 @@ goals, other events or engagement. The same numbers come from [`GET /api/usage`]
 
 ## Scheduled jobs
 
-Node runs them every minute in-process; Cloudflare uses the Cron Trigger in `wrangler.jsonc` (every 10 minutes): traffic-spike alerts and digests (hourly), exchange-rate refresh, cleanup of expired sessions and old raw data (`RETENTION_DAYS`).
+OpenRev runs jobs in the background: alerts and digests, exchange rates, the Search Console, social and ad cost syncs, Site Health, and cleanup of old data (`RETENTION_DAYS`). Node runs them every minute in-process. Cloudflare uses the Cron Trigger in `wrangler.jsonc`, every 10 minutes. On Vercel, requests and a daily Cron Job start them ([more](vercel.md#scheduled-jobs)).
 
 A Worker that can't have Cron Triggers, such as a user Worker in a Workers for Platforms dispatch namespace, can have its jobs run over HTTP instead: set the `CRON_SECRET` secret, and have something call `POST /api/cron` with `Authorization: Bearer <CRON_SECRET>` every 10 minutes (for example the dispatch Worker's own Cron Trigger). Each job records its last run, so extra calls repeat nothing. Without `CRON_SECRET` the route doesn't exist.
 

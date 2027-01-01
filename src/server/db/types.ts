@@ -34,6 +34,8 @@ export interface Database {
   readonly limitedQueries?: boolean;
   /** D1: several statements that only read, as one query. Returns each one's rows. */
   reads?(statements: Statement[]): Promise<Record<string, unknown>[][]>;
+  /** D1: how long the queries sent so far kept the database busy, in milliseconds. Waiting for their turn doesn't count. */
+  busyMs?(): number;
   /** How many bytes the data takes. Room left by deleted rows doesn't count: new rows go there first. PostgreSQL gives an estimate. */
   size?(): Promise<number>;
   close?(): Promise<void>;
@@ -52,9 +54,11 @@ export function unlimitedReads(db: Database): Database {
  * within 10 seconds). The API answers 503 with Retry-After, so clients try again shortly instead of failing.
  */
 export class DatabaseBusyError extends Error {
-  /** Seconds a client should wait before trying again. */
-  readonly retryAfter = 5;
-  constructor(cause?: unknown) {
+  constructor(
+    cause?: unknown,
+    /** Seconds a client should wait before trying again. */
+    readonly retryAfter = 5,
+  ) {
     super(`The database is busy: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
     this.name = "DatabaseBusyError";
   }

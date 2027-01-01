@@ -52,6 +52,8 @@ interface ProviderCheckout {
   plain?: string;
   /** Said below the code. */
   hint?: string;
+  /** Sold in an app, which has no cookies and no checkout page. */
+  app?: boolean;
   /** Whether Settings → Revenue can import the payment history. */
   imports?: boolean;
 }
@@ -109,6 +111,13 @@ export const CHECKOUTS: Record<string, ProviderCheckout> = {
     target: "",
     fields: null,
     plain: "Link to your product with its gumroad.com address on a page that runs the OpenRev script. On a custom domain, add the id to the link yourself.",
+  },
+  revenuecat: {
+    name: "RevenueCat",
+    target: "",
+    fields: null,
+    app: true,
+    plain: "Add one line to your app that gives RevenueCat the visitor's id, as in the RevenueCat guide. It comes after the lines that start OpenRev and RevenueCat.",
   },
   api: { name: "Payments API", target: "the payment you send to OpenRev", fields: [{ path: [] }], hint: "Read the id when the buyer checks out and keep it with the order: a webhook from your payment provider doesn't have the buyer's cookies." },
   custom: { name: "your payment provider", target: "the checkout you create", fields: METADATA },

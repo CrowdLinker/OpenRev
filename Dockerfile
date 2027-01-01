@@ -1,7 +1,8 @@
 # OpenRev — self-hosted, revenue-first web analytics
 # docker run -d -p 3000:3000 -v openrev-data:/data ghcr.io/crowdlinker/openrev
 
-FROM node:24-alpine AS build
+# dist/ is the same for every processor, so it's built once, on the machine's own. Emulating arm64, npm ci crashes and hangs.
+FROM --platform=$BUILDPLATFORM node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -17,6 +18,8 @@ ENV NODE_ENV=production \
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY --from=build /app/dist ./dist
+# Takes a person out of an archive of old visits: docs/tracking/privacy-and-cookies.md
+COPY scripts/forget-visitor.mjs ./scripts/
 RUN mkdir -p /data && chown -R node:node /data
 USER node
 VOLUME ["/data"]

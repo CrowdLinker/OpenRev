@@ -17,7 +17,7 @@ In the player, pages, goals, sales, errors, rage clicks and dead clicks are mark
 there. You can play up to 8 times as fast, and quiet moments are skipped unless you turn that off.
 
 - **Owners and admins can watch.** Viewers can if you allow it in the settings. Sales are shown only to those who may see
-  revenue. Share links and API keys never give access to recordings.
+  revenue. API keys never give access to recordings, and neither do share links (except on a [demo instance](team-and-sharing.md#demo-instances), which has made-up data only).
 - A recorded page is drawn in a closed frame: nothing in it runs, its links and forms do nothing, and scripts, frames
   and unknown parts are taken out before.
 - **Pictures, styles and fonts come from the recorded website**, as it is now. If it changed since, the recording can look
@@ -96,7 +96,7 @@ Two more things to know:
 
 ## What visitors notice
 
-The recorder is a file of its own, `script.replay.js`, 32 KB compressed. It loads after the page is done, and only for visits that are
+The recorder is a file of its own, `script.replay.js`, 34 KB compressed. It loads after the page is done, and only for visits that are
 recorded. Without it, nothing changes: the tracking code stays small.
 
 - On a page of 3,000 elements, a slow phone needs about 0.4 seconds once, to copy the page. The recorder waits for a
@@ -106,6 +106,9 @@ recorded. Without it, nothing changes: the tracking code stays small.
 - Pages under "Pages never to record" stay out. In a single-page app the old page can still be on the screen when the
   address is already the next one, so after such a page nothing more is recorded until a page loads anew. If your app
   shows such a page more than a second before the address changes, add `data-openrev-block` to it.
+- If your app's addresses look like `/#/account`, use [`script.hash.js`](../tracking/spa-and-hash-routing.md) before you
+  exclude one of them. With the ordinary script, the recorder can't know about such a page if the visitor left it before
+  the recorder loaded, and what it showed can get into the recording.
 - It works in single-page apps, and under a strict Content Security Policy that allows the tracking script. With Trusted
   Types, allow a policy named `openrev-replay` if you list the names.
 - If you [proxy](../tracking/proxy.md) the script, forward `script.replay.js` and `/api/replay` too.

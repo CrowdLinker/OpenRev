@@ -4,13 +4,75 @@
 
 | Deployment | Command |
 |---|---|
-| Any (installed with the wizard) | `npm run update` |
+| Installed with the wizard (Cloudflare, Docker or Node.js) | `npm run update`. On Node.js, restart the server afterwards |
 | Docker | `docker compose pull && docker compose up -d` |
 | Cloudflare | `git pull && npm install && npm run deploy` |
+| Vercel | Update your copy of the repository and push: [the steps](vercel.md#updating) |
+| Node.js | `git pull && npm install && npm run build`, then restart the server |
 
-Database migrations run automatically when the new version starts (or on the first request on Cloudflare). They are safe to run concurrently (on PostgreSQL, instances that start at the same moment take turns: each migration runs in a transaction under an advisory lock, and applies once), and almost all of them only add tables, columns or indexes; the upgrade notes below say when one removes data (as migration 10 does with invitations that have no email address).
+Database migrations run automatically when the new version starts (or on the first request on Cloudflare and Vercel). They are safe to run concurrently (on PostgreSQL, instances that start at the same moment take turns: each migration runs in a transaction under an advisory lock, and applies once), and almost all of them only add tables, columns or indexes; the upgrade notes below say when one removes data (as migration 10 does with invitations that have no email address).
 
 ## Upgrade notes
+
+### Upgrading to 0.5.0: numbers that change
+
+**Tabs that stay open:** someone who comes back to an open tab after more than 30 minutes in the background now begins a
+new visit. Before, the old visit went on, sometimes for days
+([how it works now](../tracking/script-reference.md#when-a-visit-ends)). From the day you update:
+
+- **Up:** visits, page views, returning visitors and **Direct**. The bounce rate can go up too: a short look at an old tab is
+  a visit with one page.
+- **Down:** pages and time per visit.
+- **Sales** stay with the ad or link that brought the customer, unless you chose **Last touch**: then a sale after such a
+  return goes to Direct. Goals after it count for Direct too.
+
+How much changes depends on how long your visitors keep your pages open. Older visits stay as they are.
+
+**"Paid back" in Profit** can come sooner than before: renewals that only name their subscription now count for the customer
+who started it. So do their refunds.
+
+### Upgrading to 0.5.0: what to set up
+
+- **Failed payments, connected by hand:** add the events for them to your webhook, five in
+  [Stripe](../revenue/stripe.md#failed-payments) and two in [Paddle](../revenue/paddle.md#failed-payments). Without them,
+  sales come in as before. With one key, OpenRev adds them when someone opens **Settings → Revenue**.
+- **The script through your own domain:** [errors on pages](../features/site-health.md#errors-on-your-pages) are off until
+  you turn them on, and need one more file ([which one](../tracking/proxy.md#files-and-addresses-for-optional-features)).
+- **Dashboards that are open while you update** can go blank once more. Reload them. From the next update on, they do that
+  themselves.
+
+### Upgrading to 0.5.0: what assistants can read
+
+- When you connect an assistant, names and emails now have a box of their own, and so does what people wrote in your forms.
+  Both are off until you tick them. Assistants you connected before still read names and emails, and don't read written
+  answers. To change that, disconnect the assistant and connect it again
+  ([more](../guides/assistants.md#what-an-assistant-can-read)).
+- API keys stay as they are. With the new [form addresses](../api/README.md#forms), a key also reads written answers if the
+  person who made it may.
+
+### Upgrading to 0.4.0: emails, forms and WooCommerce
+
+- **Alert emails:** each one now ends with a link that stops it for the reader. It needs `PUBLIC_URL`. With that set,
+  everyone on an alert gets an email of their own ([more](../features/alerts.md#stopping-the-emails)).
+- **Weekly digests** start with why the week was better or worse. You don't have to change anything.
+- **WooCommerce without PHP:** the script in the guide never reported the order. If you pasted it into your shop, replace
+  it with [the new one](../revenue/woocommerce.md#alternative-without-php).
+- **The script through your own domain:** forms need one more file and address ([which ones](../tracking/proxy.md)).
+- **Payment providers** that are connected stay as they are. Stripe, Polar, Paddle and Dodo Payments can also be
+  connected [with one key](../revenue/README.md) now.
+
+### Upgrading to 0.4.0: ChatGPT ads
+
+Clicks on ads in ChatGPT now count as paid: source ChatGPT, channel **Paid Other** ([how](../tracking/channels.md#chatgpt-ads)).
+Without campaign tags they were in **AI** or **Direct** before. If you buy these ads, expect those to go down and
+Paid Other to go up from the day you update. Older visits stay as they are. If you saved costs for ChatGPT without a
+channel, [choose one](../revenue/costs.md#chatgpt-ads).
+
+### Upgrading to 0.3.2: busy websites on Cloudflare
+
+With `RAW_MAX_GB`, daily totals now begin at 1 GB instead of half the limit, and more reports read them
+([which ones](busy-websites.md#what-happens)). A database between those sizes adds up its past days in the background,
+up to eight every 10 minutes, with rests so that visits still get through. Nothing is deleted sooner than before.
 
 ### Upgrading to 0.3.0: payments
 
@@ -122,7 +184,7 @@ except posts that link to your website or that visits were credited to, and does
 | Database | Backup |
 |---|---|
 | SQLite | Copy `data/openrev.db` (use `sqlite3 data/openrev.db ".backup backup.db"` while running), or snapshot the Docker volume. |
-| PostgreSQL | `pg_dump "$DATABASE_URL" > openrev.sql` |
+| PostgreSQL, also Neon on Vercel | `pg_dump "$DATABASE_URL" > openrev.sql` |
 | Cloudflare D1 | `npx wrangler d1 export openrev --remote --output openrev.sql` (and D1 Time Travel). |
 
 [Session recordings](../features/session-replay.md#storage) aren't in the database: back up their folder or bucket separately if you want to keep them.
@@ -133,8 +195,26 @@ Keep `OPENREV_SECRET` with your backups — it's needed to decrypt stored paymen
 
 ## Exporting data
 
-Every website can export raw sessions, events, payments and visitors as CSV from **Settings → Data**, or programmatically with the [API](../api/README.md). Text cells that start with `=`, `+`, `-` or `@` are prefixed with an apostrophe (`'`) so spreadsheet apps don't run them as formulas. With [`RAW_MAX_GB`](busy-websites.md), an export only has the visits that are left; the archive has the rest.
+Owners and admins can download the raw sessions, events, payments, failed payments, costs and visitors of a website from **Settings → Data**, as CSV or JSON. Payments, failed payments and costs are only there for people who can see revenue. [Errors on your pages](../features/site-health.md#errors-on-your-pages) aren't in these downloads. The [API](../api/README.md) has visitors, payments and costs too, a page at a time.
+
+- **There's no limit on rows.** Pick the first and the last day, or leave them empty to get everything. Days are in the website's timezone. For visitors, it's everyone who was first seen before the end of the period and last seen after its start. For costs, it's every cost with a day in the period. For failed payments, it's the day they first failed.
+- **You get the whole file or none.** The page shows how many rows there are and how many it has. It saves the file once it has all of them. If the connection breaks, **Continue** goes on where it stopped. If someone adds, removes or moves a form's questions during a CSV download, it has to start again. Keep the page open until then.
+- **It doesn't slow down counting visits.** Rows are read a few thousand at a time. On Cloudflare D1, it rests in between, so a big table takes some minutes.
+- **Excel** shows 1,048,576 rows of a file at most. Pick a shorter period, or open the file with another program.
+
+You can also open the address of a download yourself, signed in: `/api/sites/{id}/export/events?from=2026-01-01&to=2026-01-31&format=json`. It comes as one file, with the number of rows in its name (`…-76805-rows.json`). If it breaks off, your browser or `curl` reports an error, and the rows are fewer than the name says. On Vercel, use the page for big tables: a single request may only run for some minutes there.
+
+On Cloudflare, one request can only do so much, so big files come in parts. The page does that by itself. If you open the address yourself, add `part=1`, then `after=` with the `X-Next` header of each answer, until one has `X-Last: 1` instead. An answer with neither isn't complete: a proxy took the headers away. The parts one after another are the file.
+
+| Cloudflare plan | Rows in one part | Rows in one file, without parts |
+|---|---|---|
+| Free | 500 (50 answers of a form) | The same as one part |
+| Workers Paid, with [`D1_QUERIES_PER_RUN`](cloudflare.md#background-jobs) set to `1000` | 2,000 (500 answers of a form) | 1,000,000 |
+
+A bigger file without parts is refused with an error that says so. You never get half a file that looks complete.
+
+In a CSV file, text cells that start with `=`, `+`, `-` or `@` are prefixed with an apostrophe (`'`) so spreadsheet apps don't run them as formulas. JSON has them as they are. With [`RAW_MAX_GB`](busy-websites.md), an export only has the visits that are left, and the page says from which day; the archive has the rest.
 
 ## Moving between databases
 
-Export CSVs from the old instance or use the database's own tools; the schema (`src/server/db/migrations.ts`) is identical on D1, SQLite and PostgreSQL.
+Export the data from the old instance, or use the database's own tools; the schema (`src/server/db/migrations.ts`) is identical on D1, SQLite and PostgreSQL.

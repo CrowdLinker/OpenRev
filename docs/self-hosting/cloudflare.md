@@ -1,6 +1,6 @@
 # Deploy OpenRev on Cloudflare (Workers + D1)
 
-Cloudflare is the recommended way to run OpenRev: it is serverless, global, needs no maintenance and fits comfortably in the **free tier** for most sites (100,000 Worker requests per day, D1 databases up to 500 MB). Each pageview or event is one request.
+Cloudflare is the recommended way to run OpenRev: it is serverless, global, needs no maintenance and fits comfortably in the **free tier** for small sites (100,000 Worker requests per day, D1 databases up to 500 MB). Each pageview or event is one request.
 
 What gets deployed to **your** Cloudflare account:
 
@@ -129,7 +129,7 @@ waits its usual time, and the Worker's log names it.
 
 **On Workers Paid, set `D1_QUERIES_PER_RUN` to `1000`**, also when you upgrade from a version that didn't have it.
 OpenRev can't see which plan you have, and otherwise keeps to the Free plan's limit. With `RAW_MAX_GB`, which needs the
-Paid plan, that's the default. Don't set more than your plan allows: Cloudflare refuses the queries above its limit, and
+Paid plan, that's the default. It also lets [exports](upgrading.md#exporting-data) read more rows at once. Don't set more than your plan allows: Cloudflare refuses the queries above its limit, and
 the jobs that need them fail.
 
 ### Busy database
@@ -138,17 +138,32 @@ D1 runs one query at a time per database and stops a database that uses too much
 error `D1 DB is overloaded`. A dashboard page sends about ten reports at once, so on a site with a lot of traffic a page
 load can reach that limit. OpenRev handles it like this:
 
-- Reads that fail with that error are tried again twice, after 0.3–0.6 and 1–2 seconds. Writes are not repeated.
+- Reads that fail with that error within a second are tried again twice, after 0.3–0.6 and 1–2 seconds. Most writes are
+  not repeated.
+- Visits, goals and everything else the tracking script sends are tried again for up to 50 seconds (30 after the
+  visitor has left). They're stored once, with the time they came in.
 - If the database is still busy, the request answers `503` with `Retry-After: 5` instead of `500`, and the dashboard
-  waits and tries again (twice).
-- The dashboard runs at most four reports at a time.
+  waits and tries again (twice). The page's other reports wait with it.
+- The dashboard asks for the main numbers and the chart first, and for the lists after them.
+- When nobody has opened a dashboard for a while, D1 has to read everything from its disk again, which can be a lot of
+  work for a smaller website too. Then the reports go one at a time, with rests in between, so the lists can take half a
+  minute. The next visit is fast again.
+- The dashboard runs at most four reports at a time. With `RAW_MAX_GB`, a busy website's reports read [daily
+  totals](busy-websites.md). Those that need the visits themselves, such as reports with a filter, go one at a time
+  once they're a lot of work, with rests in between. So a long range can take a minute to load.
+- On a busy website, reports through the [REST API and the MCP server](../api/README.md#busy-websites) rest too, and
+  share what D1 allows. A request whose reports can't begin within 20 seconds is refused: with the `503` by the REST API,
+  and with a tool error (a `200` with `isError: true`) that says when to try again by the MCP server. Cloudflare can run
+  several instances of the Worker, and they don't know of each other's reports, so scripts should send at most two at a
+  time.
+- Adding up daily totals and deleting old visits rest after each query too.
 - Public dashboard links (`/share/<token>`) are cached for `SHARE_CACHE_SECONDS` (default 60 seconds) through the
   [Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/), so many visitors opening the same link
   query D1 once a minute. The cache is per Cloudflare data center and only works on a custom domain, not on
   `*.workers.dev`. Changing the link's settings or disabling it takes effect at once.
 
 If you still see `503`s, look in the Worker's logs for which requests were busy, and consider
-[`RAW_MAX_GB`](busy-websites.md) (long ranges read daily totals), `RETENTION_DAYS` or
+[`RAW_MAX_GB`](busy-websites.md) (ranges with many visits read daily totals), `RETENTION_DAYS` or
 [PostgreSQL on Node/Docker](docker.md) for very large sites.
 
 ## Backups

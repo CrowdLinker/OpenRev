@@ -1,5 +1,6 @@
 import type { Runtime } from "../context";
 import { unlimitedReads, type Database } from "../db/types";
+import { inBackground } from "../db/while-busy";
 import { archiveDay, archivedDay } from "./archive";
 import { getInstanceValue, setInstanceValue } from "./instance";
 import { BACKUP_GAP, takeBatch, type DeleteBudget } from "./retention";
@@ -36,7 +37,7 @@ const VISITORS = 300;
 const EVENT_BYTES = 450;
 const SESSION_BYTES = 700;
 
-export const roomBudget = (): DeleteBudget => ({ batches: 40, until: Date.now() + 20_000 });
+export const roomBudget = (ms = 20_000): DeleteBudget => ({ batches: 40, until: Date.now() + ms });
 
 /** Whether the visitor `id` of `o` ever paid. */
 const paid = (id: string) =>
@@ -127,12 +128,18 @@ async function oldestDays(db: Database, now: number): Promise<Day[]> {
   );
 }
 
+/** Whether a website has visits that are old enough to go, but no totals yet: on a big database, adding up all days takes hours. */
+async function stillAddingUp(db: Database, now: number): Promise<boolean> {
+  const old = "SELECT 1 FROM sessions o WHERE o.site_id = s.id AND o.started_at >= COALESCE(s.rolled_until, 0) AND o.started_at < ?";
+  return !!(await db.first(`SELECT 1 AS yes FROM sites s WHERE EXISTS (${old}) LIMIT 1`, [now - MIN_WINDOW - DAY]));
+}
+
 /** Deletes the raw rows of the oldest days while the database is bigger than RAW_MAX_GB. Returns the days it began and finished. */
 export async function makeRoom(rt: Runtime, now = Date.now(), budget: DeleteBudget = roomBudget()): Promise<{ marked: number; cleared: number }> {
   const done = { marked: 0, cleared: 0 };
   const max = (rt.config.rawMaxGb ?? 0) * GB;
   if (!max) return done;
-  const db = unlimitedReads(rt.db);
+  const db = inBackground(unlimitedReads(rt.db));
 
   // The day RETENTION_DAYS is in the middle of waits until it's over: that job deletes to the minute.
   const cutoff = rt.config.retentionDays ? now - rt.config.retentionDays * DAY : 0;
@@ -179,6 +186,13 @@ export async function makeRoom(rt: Runtime, now = Date.now(), budget: DeleteBudg
     for (let looked = 0; freeing < size - max && looked < MAX_DAYS && Date.now() < budget.until; looked++) {
       const days = await oldestDays(db, now);
       if (!days.length) {
+        if (await stillAddingUp(db, now)) {
+          if (state.full) {
+            delete state.full;
+            await save();
+          }
+          break;
+        }
         if (!done.marked && now - (state.full?.said ?? 0) >= DAY) {
           console.error(`[openrev] RAW_MAX_GB: the database is ${(size / GB).toFixed(2)} GB, and there are no more old visits to delete. Raw rows of the last ${MIN_WINDOW / DAY} days always stay.`);
           state.full = { since: state.full?.since ?? now, size, max, said: now };

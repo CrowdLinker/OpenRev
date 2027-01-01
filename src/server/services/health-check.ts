@@ -7,6 +7,7 @@ import { sendWaitingHealthAlerts, type HealthNews } from "./alerts";
 import { CHECK_KINDS, knownProblems, pageRevenue, problemChanges, sendNews, tellNews, weeksAgo, type Found, type HealthKind } from "./health";
 import { normalizePath } from "./ingest";
 import { parseSite, type Site } from "./sites";
+import { tellsUptime, type UptimeState } from "./uptime-state";
 
 /**
  * Site Health's daily look: it opens a few pages of a website whose owner turned it on, and reads their status, headers
@@ -84,7 +85,7 @@ function isToken(part: string): boolean {
   });
 }
 
-function isRisky(pathname: string): boolean {
+export function isRisky(pathname: string): boolean {
   let path: string;
   try {
     path = decodeURIComponent(pathname);
@@ -179,7 +180,7 @@ export interface CheckResult {
 }
 
 /** `limit`: OpenRev's own doing (out of time or requests, no network), which says nothing about the website. */
-type Failure = "unreachable" | "certificate" | "elsewhere" | "circles" | "unsure" | "limit";
+export type Failure = "unreachable" | "certificate" | "elsewhere" | "circles" | "unsure" | "limit";
 type Outcome = { response: PublicResponse; url: URL } | { failed: Failure; url: URL };
 
 /** What browsers refuse too. An incomplete chain isn't in here: many browsers complete it. */
@@ -205,7 +206,7 @@ export function isOwnHost(site: Site, host: string): boolean {
 }
 
 /** `spent`: the requests of the last 24 hours, which go up. */
-type LookOptions = { deadline: number; pauseMs?: number; spent?: { n: number } };
+type LookOptions = { deadline: number; pauseMs?: number; spent?: { n: number }; maxBytes?: number; /** One more host that counts as the website's own. The caller makes sure that it is. */ host?: string };
 
 /** A client for one look at one website, which holds its limits. */
 export function checker(rt: Pick<Runtime, "openPage" | "platform">, site: Site, opts: LookOptions) {
@@ -222,7 +223,7 @@ export function checker(rt: Pick<Runtime, "openPage" | "platform">, site: Site, 
   };
   const get = async (url: URL): Promise<Outcome> => {
     const safe = publicUrl(url.href);
-    if (!safe || safe.port || !isOwnHost(site, safe.hostname)) return { failed: "elsewhere", url };
+    if (!safe || safe.port || !(isOwnHost(site, safe.hostname) || (opts.host && [opts.host, `www.${opts.host}`].includes(safe.hostname.toLowerCase())))) return { failed: "elsewhere", url };
     const send = rt.openPage ?? (rt.platform === "cloudflare" ? fetchPublic : null);
     if (!send || !allowed(safe)) return { failed: "unsure", url };
     const left = opts.deadline - Date.now();
@@ -231,7 +232,7 @@ export function checker(rt: Pick<Runtime, "openPage" | "platform">, site: Site, 
     if (begun) await new Promise((r) => setTimeout(r, opts.pauseMs ?? PAUSE_MS));
     begun = true;
     const headers = { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml,application/xml,text/plain;q=0.9,*/*;q=0.5" };
-    const limits = { timeoutMs: Math.min(TIMEOUT_MS, left), maxBytes: MAX_BYTES };
+    const limits = { timeoutMs: Math.min(TIMEOUT_MS, left), maxBytes: opts.maxBytes ?? MAX_BYTES };
     let timer: ReturnType<typeof setTimeout> | undefined;
     // Whatever a server does, the look goes on.
     const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("No answer in time")), limits.timeoutMs + 500)));
@@ -315,11 +316,11 @@ function parseUrl(raw: string, base?: URL): URL | null {
   }
 }
 
-const readable = (r: PublicResponse) => (r.headers["content-encoding"] ?? "identity") === "identity";
+export const readable = (r: PublicResponse) => (r.headers["content-encoding"] ?? "identity") === "identity";
 /** A page that a firewall shows instead of the website's. Normal pages behind one load its scripts too, so those say nothing. */
-const isChallenge = (r: PublicResponse) =>
+export const isChallenge = (r: PublicResponse) =>
   !!r.headers["cf-mitigated"] || /_cf_chl_opt|<title>Just a moment/.test(r.body.slice(0, 20_000)) || (r.body.length < 3_000 && r.body.includes("_Incapsula_Resource"));
-const TURNED_AWAY = [401, 403, 429];
+export const TURNED_AWAY = [401, 403, 429];
 
 interface Candidate {
   /** As OpenRev names it, and its address when a sitemap has it otherwise. */
@@ -879,8 +880,10 @@ export async function checkWebsite(rt: Runtime, site: Site, now: number, opts: {
   }
   await pageRevenue(db, site, found.filter((f) => opened.has(f.target)), now);
   // Turned off, deleted, or given another domain while it was looking.
-  const fresh = await db.first<{ settings: string; domain: string }>("SELECT settings, domain FROM sites WHERE id = ?", [site.id]);
+  const fresh = await db.first<{ settings: string; domain: string; uptime: string | null }>("SELECT settings, domain, (SELECT result FROM health_runs WHERE site_id = sites.id AND kind = 'uptime') AS uptime FROM sites WHERE id = ?", [site.id]);
   if (!fresh || fresh.domain !== site.domain || !(JSON.parse(fresh.settings) as Site["settings"]).siteCheck) return { full: false };
+  // The look every few minutes knows better, and has told it.
+  if ((JSON.parse(fresh.settings) as Site["settings"]).uptime && tellsUptime(JSON.parse(fresh.uptime ?? "{}") as UptimeState, now)) found = found.filter((f) => f.kind !== "site_down");
   const { statements, news } = problemChanges(site.id, found, known, CHECK_KINDS, now);
   // Visitors' browsers may have told it already.
   const told = (f: Found) => f.kind === "broken_page" && (open.has(`not_found ${f.target}`) || open.has(`page_error ${f.target}`));

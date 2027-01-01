@@ -1,19 +1,27 @@
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../context";
 import { withoutRevenue } from "../lib/revenue";
+import { retentionGroup, retentionReport } from "../services/customer-retention";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { tracedRevenue } from "../services/traced";
+import { noteEffect } from "../services/before-after";
+import { aiPages } from "../services/ai-pages";
 import { crawlerReport } from "../services/crawlers";
 import { hasInstalls, installGroup, installReport } from "../services/installs";
 import { searchKeywords } from "../services/search-console";
 import { sharedSections, SHARE_SECTIONS, type ShareSection } from "../services/sites";
 import { hasCosts } from "../services/costs";
+import { failedGroup, failedReport } from "../services/failed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
+import { forReports, isBusy } from "../services/rollup-reports";
 import { hasSocialPosts, socialReport } from "../services/social";
+import { errorAccess, sharedErrorAccess } from "../services/error-health";
+import { timingReport } from "../services/timing";
 import { healthReport } from "../services/health";
+import { replaySettings } from "../services/replay";
 import { speedReport } from "../services/speed-report";
 import * as stats from "../services/stats";
-import { fail, rangeInfo, readJson, requireRevenue, statsQuery } from "./helpers";
+import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, statsQuery, testSizeAnswer } from "./helpers";
 
 // Hidden on public share links: personal data, plus identifiers that would let a viewer follow one
 // visitor or customer across responses (row ids stay, they're random and only used as list keys).
@@ -83,6 +91,18 @@ function send(c: Context<AppEnv>, data: Record<string, unknown>, opts: { purchas
 export function statsRoutes() {
   const app = new Hono<AppEnv>();
 
+  // On D1, a busy website's reports send one query at a time, with rests once they're a lot of work. The dashboard hears
+  // how much it was, and rests too (its lib/requests.ts): together, a page's reports would use up what D1 allows, and
+  // then it refuses visits. That can happen to a smaller website as well, when nobody has asked for a while.
+  app.use("*", async (c, next) => {
+    const rt = c.get("rt");
+    if (!rt.db.limitedQueries) return next();
+    const busy = isBusy(c.get("site"));
+    if (busy) c.set("rt", { ...rt, db: forReports(rt.db, c.get("site")) });
+    await next();
+    c.header("Server-Timing", `db;dur=${Math.round(rt.db.busyMs?.() ?? 0)}${busy ? ", busy" : ""}`);
+  });
+
   // The Revenue tab shows the overview's revenue cards and the revenue breakdowns too.
   app.get("/overview", async (c) => {
     shared(c, "dashboard", "revenue");
@@ -114,6 +134,13 @@ export function statsRoutes() {
     return send(c, { range: rangeInfo(q), currency: q.site.currency, dimension: dim, rows }, { purchaseConversion: dim !== "goal" });
   });
 
+  /** New against returning visitors, and visitors and purchases by weekday and hour. */
+  app.get("/timing", async (c) => {
+    shared(c, "dashboard");
+    const q = await statsQuery(c, c.get("site"));
+    return send(c, { range: rangeInfo(q), currency: q.site.currency, ...(await timingReport(c.get("rt").db, q)) }, { purchaseConversion: true });
+  });
+
   app.get("/goals/:goal/properties", async (c) => {
     shared(c, "dashboard");
     const q = await statsQuery(c, c.get("site"));
@@ -138,8 +165,9 @@ export function statsRoutes() {
     if (c.get("isPublic")) {
       data.sessions = data.sessions.map((s) => scrub({ ...s, id: null }));
       // Event names are goal/outbound labels the public feed shows, so only drop the identifiers.
-      data.events = data.events.map((e) => ({ ...e, visitor_id: null, session_id: null }));
-      data.payments = data.payments.map((p) => scrub(p));
+      data.events = data.events.map(({ channel: _channel, ...e }) => ({ ...e, visitor_id: null, session_id: null }));
+      // Which of them came from ads is for members.
+      data.payments = data.payments.map(({ channel: _channel, ...p }) => scrub(p));
     }
     return send(c, { currency: c.get("site").currency, ...data });
   });
@@ -219,6 +247,19 @@ export function statsRoutes() {
     return send(c, { range: rangeInfo({ ...q, filters: [] }), currency: q.site.currency, ...report });
   });
 
+  // Apart from the report, so sorting the table doesn't read all of it again.
+  app.get("/crawlers/pages", async (c) => {
+    shared(c, "crawlers");
+    const q = await statsQuery(c, c.get("site"));
+    const report = await aiPages(c.get("rt").db, q, {
+      timezone: c.get("site").timezone,
+      sort: c.req.query("page_sort"),
+      unvisited: c.req.query("unvisited") === "1",
+      limit: Number(c.req.query("limit")) || undefined,
+    });
+    return send(c, { currency: q.site.currency, ...report });
+  });
+
   app.get("/social", async (c) => {
     shared(c, "social");
     const q = await statsQuery(c, c.get("site"));
@@ -226,18 +267,18 @@ export function statsRoutes() {
     return send(c, { range: rangeInfo(q, "visits"), currency: q.site.currency, ...report });
   });
 
-  // For members only: how slow a website is isn't something a share link was made to show.
+  // How slow a website is isn't something a share link was made to show: only a demo instance's has this one and the next.
   app.get("/speed", async (c) => {
-    if (c.get("isPublic")) fail(403, "This public dashboard doesn't share this.");
+    shared(c, "speed");
     const q = await statsQuery(c, c.get("site"));
     const report = await speedReport(c.get("rt").db, q, { timezone: c.get("site").timezone, device: c.req.query("device"), limit: Number(c.req.query("limit")) || undefined });
     return send(c, { range: rangeInfo(q), currency: q.site.currency, ...report });
   });
 
   app.get("/health", async (c) => {
-    if (c.get("isPublic")) fail(403, "This public dashboard doesn't share this.");
+    shared(c, "health");
     const site = c.get("site");
-    return c.json({ currency: site.currency, ...(await healthReport(c.get("rt").db, site, { revenue: c.get("canSeeRevenue"), checksOff: c.get("rt").config.siteChecksOff })) });
+    return c.json({ currency: site.currency, ...(await healthReport(c.get("rt").db, site, { revenue: c.get("canSeeRevenue"), errors: c.get("isPublic") ? sharedErrorAccess(!!c.get("rt").config.demoMode) : errorAccess(c.get("role"), site, !!c.get("apiKey")), checksOff: c.get("rt").config.siteChecksOff, jobsWait: c.get("rt").config.jobsWait, shared: c.get("isPublic") })) });
   });
 
   app.get("/search-keywords", async (c) => {
@@ -260,12 +301,29 @@ export function statsRoutes() {
     return c.json({ range: rangeInfo(q, profitNotes(report.group)), currency: q.site.currency, ...report });
   });
 
+  app.get("/failed-payments", async (c) => {
+    shared(c, "revenue");
+    requireRevenue(c);
+    const q = await statsQuery(c, c.get("site"));
+    const report = await failedReport(c.get("rt").db, q, failedGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined });
+    return c.json({ range: rangeInfo(q, "payments"), currency: q.site.currency, ...report });
+  });
+
   app.get("/mrr/breakdown", async (c) => {
     shared(c, "mrr");
     requireRevenue(c);
     const q = await statsQuery(c, c.get("site"));
     const group = mrrGroup(c.req.query("group"));
     return c.json({ range: rangeInfo(q, "payments"), currency: q.site.currency, group, rows: await mrrBreakdown(c.get("rt").db, q, group) });
+  });
+
+  /** How many customers of each channel still pay after some months. On share links it's a part of the MRR tab. */
+  app.get("/retention", async (c) => {
+    shared(c, "mrr");
+    requireRevenue(c);
+    const q = await buildStatsQuery(c.get("rt").db, c.get("site"), { period: "all", ...c.req.query() }, { revenue: true });
+    const report = await retentionReport(c.get("rt").db, q, retentionGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined, costs: showsCosts(c) });
+    return c.json({ range: rangeInfo(q, "payments"), currency: q.site.currency, ...report });
   });
 
   // The Dashboard shows a funnel too.
@@ -291,10 +349,32 @@ export function statsRoutes() {
     return send(c, { range: rangeInfo(q, "visits"), results: await stats.funnelResults(c.get("rt").db, q, Array.isArray(body.steps) ? body.steps : []) });
   });
 
+  /** Whether an A/B test would give an answer, and after how long. `goal`: without it, a purchase. */
+  app.get("/test-size", async (c) => {
+    shared(c, "funnels");
+    const ask = { goal: c.req.query("goal"), page: c.req.query("page"), improvement: c.req.query("improvement") };
+    return c.json(await testSizeAnswer(c.get("rt").db, c.get("site"), ask, { revenue: c.get("canSeeRevenue"), isPublic: c.get("isPublic") }));
+  });
+
   app.get("/notes", async (c) => {
     shared(c, "dashboard");
     const q = await statsQuery(c, c.get("site"));
     return c.json({ notes: await stats.notesInRange(c.get("rt").db, q) });
+  });
+
+  /** Read when someone opens a note, so that the dashboard itself doesn't wait for it. */
+  app.get("/notes/:noteId/effect", async (c) => {
+    shared(c, "dashboard");
+    const site = c.get("site");
+    const effect = await noteEffect(c.get("rt").db, site, c.req.param("noteId"), { revenue: c.get("canSeeRevenue") });
+    if (!effect) fail(404, "Note not found");
+    return send(c, { currency: site.currency, ...effect });
+  });
+
+  /** The goals of the last year, to pick from: in the visitor filter, funnels, alerts and the #1 KPI. */
+  app.get("/goal-names", async (c) => {
+    shared(c, "dashboard", "visitors");
+    return c.json({ goals: await stats.goalNames(c.get("rt").db, c.get("site")) });
   });
 
   app.get("/meta", async (c) => {
@@ -302,9 +382,11 @@ export function statsRoutes() {
     const db = c.get("rt").db;
     const tabs = sections(c);
     const has = (...t: ShareSection[]) => t.some((x) => tabs.includes(x));
+    const replay = replaySettings(site.settings);
     const [funnels, goals, imports, searchConsole, crawlers, social, installs, costs] = await Promise.all([
       db.all<{ id: string; name: string; steps: string }>("SELECT id, name, steps FROM funnels WHERE site_id = ? ORDER BY created_at ASC", [site.id]),
-      stats.goalNames(db, site),
+      // The dashboard asks for them where it lists them (below): on a cold D1, reading a year of goals would hold up every page.
+      c.req.query("goals") === "0" ? [] : stats.goalNames(db, site),
       db.all<{ source: string; date_from: string; date_to: string }>(
         "SELECT source, date_from, date_to FROM imports WHERE site_id = ? AND status = 'done' ORDER BY date_from",
         [site.id],
@@ -345,6 +427,8 @@ export function statsRoutes() {
       showCosts: costs,
       /** Whether this dashboard has the Visitors tab: always for members, on share links only on a demo instance. */
       visitors: showsVisitors(c) && has("visitors"),
+      // Share links of a demo instance only: shared dashboards show these pages when the website uses them.
+      ...(c.get("isPublic") && c.get("rt").config.demoMode ? { recordings: has("recordings") && replay.enabled, heatmaps: has("heatmaps") && replay.heatmaps, speed: has("speed") && !!site.settings.speed } : {}),
       /** The tabs this viewer has: all for members; on a share link, the ones its website shares. */
       sections: tabs,
     });

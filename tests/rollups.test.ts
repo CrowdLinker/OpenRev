@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ROW_BYTES } from "../src/server/db/postgres";
 import type { Database } from "../src/server/db/types";
 import { deleteSiteStatements } from "../src/server/routes/sites";
@@ -183,6 +183,37 @@ describe.each([
     // Once begun, it goes on.
     db.size = async () => 1;
     expect(await rollUp(rt, NOW, { days: 100, until: Infinity })).toBeGreaterThanOrEqual(3);
+  });
+
+  it("begins sooner on D1, and says from how many days on reports read the totals", async () => {
+    db = await makeDb();
+    if (db.dialect === "postgres") return;
+    await fillSite(db, { end: END, days: 6 });
+    const d1 = { ...db, dialect: db.dialect, limitedQueries: true } as Database;
+    const rt = await testRuntime(d1);
+    rt.config.rawMaxGb = 8;
+    d1.size = async () => 900_000_000;
+    expect(await rollUp(rt, NOW)).toBe(0);
+    d1.size = async () => 1_000_000_000;
+    expect(await rollUp(rt, NOW, { days: 100, until: Infinity })).toBeGreaterThanOrEqual(5);
+    // A quiet website: far more days than anyone asks for.
+    expect((await getSite(db, SITE))?.raw_days).toBeGreaterThan(92);
+
+    // The same website with 33,000 pageviews a day.
+    await db.run("UPDATE rollup_days SET pageviews = 33000");
+    await db.run("DELETE FROM rollup_days WHERE ts = (SELECT MAX(ts) FROM rollup_days)");
+    await db.run("UPDATE sites SET rolled_until = (SELECT MAX(ts_end) FROM rollup_days)");
+    expect(await rollUp(rt, NOW, { days: 100, until: Infinity })).toBe(1);
+    const days = (await getSite(db, SITE))!.raw_days!;
+    expect(days).toBeGreaterThanOrEqual(9);
+    expect(days).toBeLessThan(14);
+
+    // With visits on the first and the last day only, the days in between count as well.
+    await db.run("DELETE FROM rollup_days WHERE ts = (SELECT MAX(ts) FROM rollup_days)");
+    await db.run("UPDATE sites SET rolled_until = (SELECT MAX(ts_end) FROM rollup_days)");
+    await db.run("DELETE FROM rollup_days WHERE ts > (SELECT MIN(ts) FROM rollup_days)");
+    expect(await rollUp(rt, NOW, { days: 100, until: Infinity })).toBe(1);
+    expect((await getSite(db, SITE))!.raw_days).toBeGreaterThan(30);
   });
 
   it("leaves days alone that ended less than two days ago, and skips empty ones", async () => {
@@ -601,8 +632,13 @@ describe.each([
     expect((await getSite(db, SITE))?.rolled_until).toBeUndefined();
   });
 
+  // PostgreSQL's counts of the rows come late, so this one needs a database that no other test used.
+  let unused: Database;
+  beforeAll(async () => {
+    unused = await makeDb();
+  });
   it("says how big the database is", async () => {
-    db = await makeDb();
+    db = unused;
     const before = await db.size!();
     await fillSite(db, { end: END, days: 20 });
     // PostgreSQL reports its row counts with a delay, or at once after ANALYZE. Only of these tables: without names it

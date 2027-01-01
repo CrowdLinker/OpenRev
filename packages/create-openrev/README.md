@@ -12,4 +12,6 @@ The wizard asks where to run it:
 - **Docker** — writes a `.env` and starts `docker compose`.
 - **Node.js** — builds and starts the server with SQLite or PostgreSQL.
 
+For Vercel, Render, Railway or Fly.io, use their [button or steps](https://github.com/CrowdLinker/OpenRev/blob/main/docs/self-hosting/platforms.md).
+
 Non-interactive: `npm create openrev@latest my-analytics -- --target cloudflare --name my-analytics --yes`

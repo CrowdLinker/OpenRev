@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { api, useApi } from "../lib/api";
 import { dateTime, timeAgo } from "../lib/format";
-import { Button, CopyButton, ErrorBox, Section } from "./ui";
+import { limitsText, type TestLimits } from "../lib/test-limits";
+import { Button, CopyButton, ErrorBox, Modal, Section } from "./ui";
 
 /** Assistants (ChatGPT, Claude...) the person connected by signing in: src/server/routes/assistants.ts. */
 interface ConnectedAssistant {
@@ -14,7 +15,13 @@ interface ConnectedAssistant {
   ended_at: number | null;
   /** The app itself, or OpenRev because the connection's sign-in was used twice. */
   ended_by: "app" | "openrev" | null;
-  sites: { id: string; name: string; revenue: boolean }[];
+  sites: { id: string; name: string; revenue: boolean; tests: TestLimits | null }[];
+  /** Its tests that run now. */
+  running: number;
+  /** Names, emails and single visitors. */
+  people: boolean;
+  /** What visitors wrote in forms. */
+  answers: boolean;
 }
 
 interface Access {
@@ -32,13 +39,19 @@ const useAccess = () => useApi<Access>("/api/assistants");
 function AssistantRow({ assistant, onChange }: { assistant: ConnectedAssistant; onChange: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const { name, host, sites, ended_at, ended_by } = assistant;
-  const remove = async () => {
-    if (!ended_at && !confirm(`Disconnect ${name}? It stops working at once.`)) return;
+  const [asking, setAsking] = useState(false);
+  const { name, host, sites, ended_at, ended_by, running } = assistant;
+  const tests = running === 1 ? "test" : `${running} tests`;
+  const remove = async (stop?: boolean) => {
+    // Its tests don't end with it, so that's a question of its own.
+    if (running && stop === undefined) return setAsking(true);
+    if (!running && !ended_at && !confirm(`Disconnect ${name}? It stops working at once.`)) return;
     setBusy(true);
     setError(null);
+    setAsking(false);
     try {
-      await api(`/api/assistants/${assistant.id}`, { method: "DELETE" });
+      const { still } = await api<{ still?: string }>(`/api/assistants/${assistant.id}${stop ? "?tests=stop" : ""}`, { method: "DELETE" });
+      if (still) alert(still);
       onChange();
     } catch (err) {
       setError(err);
@@ -63,15 +76,34 @@ function AssistantRow({ assistant, onChange }: { assistant: ConnectedAssistant; 
               {sites.length ? sites.map((site) => (site.revenue ? site.name : `${site.name} (without revenue)`)).join(", ") : "No websites: you no longer have access to the ones you picked"}
             </div>
             <div className="mt-0.5 text-xs text-zinc-500">
+              {assistant.people ? "Reads names and emails" : "Doesn't read names and emails"} · {assistant.answers ? "Reads written answers" : "Doesn't read written answers"}
+            </div>
+            <div className="mt-0.5 text-xs text-zinc-500">
+              {sites.some((site) => site.tests) ? sites.filter((site) => site.tests).map((site) => <span key={site.id} className="block break-words">{site.name}: {limitsText(site.tests!)}</span>) : "Doesn't change anything"}
+            </div>
+            <div className="mt-0.5 text-xs text-zinc-500">
               Connected {timeAgo(assistant.connected_at)} · {assistant.last_used_at ? `last used ${timeAgo(assistant.last_used_at)}` : "never used"}
             </div>
           </>
         )}
         <ErrorBox error={error} />
       </div>
-      <Button size="sm" loading={busy} onClick={remove}>
+      <Button size="sm" loading={busy} onClick={() => remove()}>
         {ended_at ? "Got it" : "Disconnect"}
       </Button>
+      <Modal open={asking} onClose={() => setAsking(false)} title={`Disconnect ${name}`}>
+        <div className="space-y-4">
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+            {ended_at ? "It's disconnected already." : "It stops working at once."} It started {running === 1 ? "a test that still runs" : `${running} tests that still run`}, and OpenRev decides {running === 1 ? "it" : "them"} at the planned end, also without the assistant. If you stop {running === 1 ? "it" : "them"} now, everyone gets the original again, and there's no result.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button onClick={() => remove(true)}>Disconnect and stop its {tests}</Button>
+            <Button variant="primary" onClick={() => remove(false)}>
+              Disconnect, let {running === 1 ? "it" : "them"} run
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
@@ -82,7 +114,7 @@ export function AssistantsSection() {
   return (
     <Section
       title="Assistants"
-      description="Ask ChatGPT, Claude and other assistants about your traffic and revenue. You sign in to connect one, and choose the websites it can read. It can't change anything."
+      description="Ask ChatGPT, Claude and other assistants about your traffic and revenue. You sign in to connect one, and choose what it can read. It can't change anything, unless you let it run A/B tests."
     >
       <ErrorBox error={error} />
       {data &&

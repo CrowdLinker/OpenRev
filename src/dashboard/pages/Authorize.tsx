@@ -2,7 +2,9 @@ import { ShieldAlert } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { Button, cx, ErrorBox, Loading } from "../components/ui";
+import { TestPermission } from "../components/TestPermission";
 import { api, ApiError } from "../lib/api";
+import { SUGGESTED } from "../lib/test-limits";
 import { AuthCard } from "./Auth";
 
 /**
@@ -23,7 +25,9 @@ interface Consent {
     local: boolean;
   };
   user: { id: string; email: string };
-  sites: { id: string; name: string; domain: string; revenue: boolean }[];
+  sites: { id: string; name: string; domain: string; revenue: boolean; admin: boolean }[];
+  /** What the two boxes are called. An assistant without one is told this name too. */
+  names: { people: string; answers: string; tests: string };
   cancel: string;
 }
 
@@ -71,6 +75,11 @@ export function AuthorizePage() {
   const [consent, setConsent] = useState<Consent | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [picked, setPicked] = useState<string[]>([]);
+  const [extras, setExtras] = useState({ people: false, answers: false });
+  const [testing, setTesting] = useState(false);
+  const [limits, setLimits] = useState(SUGGESTED);
+  /** Websites taken out again, of the ones where it could start tests. */
+  const [without, setWithout] = useState<string[]>([]);
   const [failed, setFailed] = useState<unknown>(null);
   const [leaving, setLeaving] = useState<"allow" | "cancel" | null>(null);
 
@@ -110,13 +119,16 @@ export function AuthorizePage() {
   }
   if (!consent) return <Loading className="min-h-screen" />;
 
-  const { app, user, sites } = consent;
+  const { app, user, sites, names } = consent;
   const all = picked.length === sites.length;
+  const mine = sites.filter((site) => site.admin && picked.includes(site.id));
+  const tests = testing && mine.length > 0;
+  const testSites = mine.filter((site) => !without.includes(site.id)).map((site) => site.id);
   const allow = async () => {
     setLeaving("allow");
     setFailed(null);
     try {
-      const { url } = await api<{ url: string }>("/api/assistants/allow", { body: { query, sites: picked, user: user.id } });
+      const { url } = await api<{ url: string }>("/api/assistants/allow", { body: { query, sites: picked, user: user.id, ...extras, ...(tests ? { tests: { ...limits, sites: testSites } } : {}) } });
       leave(url);
     } catch (err) {
       setFailed(err);
@@ -148,16 +160,41 @@ export function AuthorizePage() {
         <div>
           <h2 className="text-sm font-medium">It can read</h2>
           <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm text-zinc-600 dark:text-zinc-400">
-            <li>visitors, where they come from and what they do</li>
+            <li>how many people visit, where they come from and what they do</li>
             {sites.some((site) => site.revenue) && (
               <li>
-                <b className="font-medium text-zinc-900 dark:text-zinc-100">revenue</b>, payments and customers
+                <b className="font-medium text-zinc-900 dark:text-zinc-100">revenue</b>, payments and how many customers you have
               </li>
             )}
-            <li>names and emails of visitors, where your website sends them</li>
+            <li>how many people picked each answer in your forms</li>
           </ul>
-          <p className="mt-1.5 text-sm text-zinc-600 dark:text-zinc-400">It can't change anything.</p>
+          <p className="mt-1.5 text-sm text-zinc-600 dark:text-zinc-400">{tests ? "It can't change anything but tests." : "It can't change anything."}</p>
         </div>
+
+        <fieldset>
+          <legend className="text-sm font-medium">Also let it read</legend>
+          <div className="mt-2 divide-y divide-zinc-100 rounded-lg border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+            {(
+              [
+                ["people", "Who visited and who paid, and what each of them did."],
+                ["answers", "What people wrote in your forms, word for word."],
+              ] as const
+            ).map(([key, help]) => (
+              <label key={key} className="flex cursor-pointer items-start gap-3 px-3 py-2.5 text-sm hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-brand-600"
+                  checked={extras[key]}
+                  onChange={(e) => setExtras({ ...extras, [key]: e.target.checked })}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">{names[key]}</span>
+                  <span className="block text-xs text-zinc-500">{help}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
 
         <fieldset>
           <div className="flex items-baseline justify-between gap-3">
@@ -191,6 +228,22 @@ export function AuthorizePage() {
           )}
           {sites.some((site) => !site.revenue) && <p className="mt-1.5 text-xs text-zinc-500">Without revenue: you can't see it there, so the app can't either.</p>}
         </fieldset>
+
+        {sites.some((site) => site.admin) && (
+          <fieldset>
+            <legend className="text-sm font-medium">Also let it change</legend>
+            <div className="mt-2 rounded-lg border border-zinc-200 dark:border-zinc-800">
+              <label className={cx("flex items-start gap-3 px-3 py-2.5 text-sm", mine.length ? "cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/50" : "opacity-60")}>
+                <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-brand-600" disabled={!mine.length} checked={tests} onChange={(e) => setTesting(e.target.checked)} />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">{names.tests}</span>
+                  <span className="block text-xs text-zinc-500">{mine.length ? "You set what it may do, on which pages, and how many tests at a time." : "First pick a website above where you're an owner or admin."}</span>
+                </span>
+              </label>
+              {tests && <TestPermission sites={mine} picked={testSites} onPick={(ids) => setWithout(mine.filter((site) => !ids.includes(site.id)).map((site) => site.id))} limits={limits} onChange={setLimits} />}
+            </div>
+          </fieldset>
+        )}
 
         <ErrorBox error={failed} />
         <div className="flex flex-col-reverse gap-2 sm:flex-row">

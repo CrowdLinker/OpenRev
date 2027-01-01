@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { Redirect, Route, Switch, useLocation } from "wouter";
+import { Boundary } from "./components/Boundary";
 import { Shell } from "./components/Shell";
 import { Loading } from "./components/ui";
 import { api, useApi } from "./lib/api";
@@ -73,17 +74,19 @@ function Main() {
 
   const pages = (
     <Shell>
-      <Switch>
-        <Route path="/" component={SitesPage} />
-        <Route path="/sites/new" component={NewSitePage} />
-        <Route path="/account" component={AccountPage} />
-        <Route path="/sites/:siteId" nest>
-          {(p) => <SiteLayout siteId={p.siteId} />}
-        </Route>
-        <Route>
-          <div className="py-20 text-center text-zinc-500">Page not found</div>
-        </Route>
-      </Switch>
+      <Boundary at={location}>
+        <Switch>
+          <Route path="/" component={SitesPage} />
+          <Route path="/sites/new" component={NewSitePage} />
+          <Route path="/account" component={AccountPage} />
+          <Route path="/sites/:siteId" nest>
+            {(p) => <SiteLayout siteId={p.siteId} />}
+          </Route>
+          <Route>
+            <div className="py-20 text-center text-zinc-500">Page not found</div>
+          </Route>
+        </Switch>
+      </Boundary>
     </Shell>
   );
 

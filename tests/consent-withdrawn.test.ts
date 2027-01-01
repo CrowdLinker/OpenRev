@@ -45,7 +45,7 @@ async function newVisitor(browser: Browser, files: Record<string, string>) {
       const json = (value: unknown, status = 200) => void res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
       if (path.startsWith("/api/")) v.got.push(`${path} ${text}`);
       if (hold && path.startsWith(hold)) await held;
-      if (path === "/api/events") return json({ ok: true, load: NAMES });
+      if (path === "/api/events") return json({ ok: true, load: NAMES, ...(v.picture ? { picture: true } : {}) });
       // The server's own rules are tested elsewhere. This one allows everything.
       if (path === "/api/replay" && v.unknown-- > 0) return json({ ok: false, reason: "no_visit" });
       if (path === "/api/replay") return json(v.picture ? { ok: false, reason: "off", picture: PICTURE, ...RULES } : { ok: true, id: OLD.test(text) ? "rec-old" : "rec-new", ...RULES });
@@ -126,6 +126,31 @@ describe.skipIf(!CHROME && !process.env.CI)("after consent was withdrawn", { tim
   }, 60_000);
   afterAll(() => browser?.close());
 
+  // A test shows its version by the visit's id before the yes, and by the visitor's after it (shared/tests.ts).
+  test.concurrent("goes on with the visit's id as the visitor's when they consent", async ({ v }) => {
+    await v.open("/", "", false);
+    v.release();
+    await vi.waitFor(() => expect(v.at("/api/events").length).toBeGreaterThan(0));
+    const before = /"sessionId":"([^"]+)"/.exec(v.at("/api/events")[0])![1];
+    const other = await v.page.context().newPage();
+    await other.goto(v.base);
+    await v.consent(true);
+    const id = async () => (await v.page.context().cookies()).find((c) => c.name === "openrev_visitor_id")?.value;
+    await vi.waitFor(async () => expect(await id()).toBe(before));
+    expect(v.got.some((g) => g.includes('"type":"consent"') && g.includes(`"visitorId":"${before}"`))).toBe(true);
+    // A second tab, with a visit of its own, goes on with the first one's.
+    await other.evaluate(() => (window as unknown as { openrev: (...a: unknown[]) => void }).openrev("consent", true));
+    await other.waitForTimeout(300);
+    expect(await id()).toBe(before);
+    await other.close();
+    // After a no, a new yes doesn't lead back to who they were.
+    await v.consent(false);
+    expect(await id()).toBeUndefined();
+    await v.consent(true);
+    await vi.waitFor(async () => expect(await id()).toMatch(/^[0-9a-f-]{36}$/));
+    expect(await id()).not.toBe(before);
+  });
+
   test.concurrent("begins nothing when it was withdrawn before a file was asked for", async ({ v }) => {
     await v.open("/", "/api/events");
     await v.withdraw();
@@ -154,6 +179,22 @@ describe.skipIf(!CHROME && !process.env.CI)("after consent was withdrawn", { tim
     await v.page.waitForTimeout(wait);
     await v.withdraw();
     v.nothing();
+  });
+
+  // Before the server is asked, and once more before the picture goes out. Without a withdrawal, it does.
+  test.concurrent.for([0, 300, 1500])("takes no picture of a page an app opened when it was withdrawn in another tab meanwhile: after %i ms", async (wait, { v }) => {
+    await v.open();
+    await v.running();
+    v.got = [];
+    v.picture = true;
+    await v.page.evaluate(`history.pushState(null, "", "/next")`);
+    if (wait) {
+      if (wait > 1000) await vi.waitFor(() => expect(v.at("/api/replay")).toHaveLength(1), { timeout: 5000, interval: 20 });
+      else await v.page.waitForTimeout(wait);
+      await v.page.context().clearCookies();
+    }
+    await v.page.waitForTimeout(4000);
+    expect(v.count(`/api/heat/${PICTURE}`)).toBe(wait ? 0 : 1);
   });
 
   test.concurrent("sends nothing measured before, not the last of it, nor a part again that didn't get through", async ({ v }) => {

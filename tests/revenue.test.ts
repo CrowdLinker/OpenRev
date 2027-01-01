@@ -5,6 +5,7 @@ import { migrate, migrations } from "../src/server/db/migrations";
 import { nodeSqliteDatabase } from "../src/server/db/sqlite-node";
 import type { Database } from "../src/server/db/types";
 import { REVENUE_FIELDS } from "../src/server/lib/revenue";
+import { createForm } from "../src/server/services/forms";
 import { notifyGoal, notifyPayment } from "../src/server/services/alerts";
 import { createUser } from "../src/server/services/auth";
 import { recordCrawls } from "../src/server/services/crawlers";
@@ -12,6 +13,7 @@ import { ingestEvent } from "../src/server/services/ingest";
 import { recordPayment } from "../src/server/services/payments";
 import { getSite } from "../src/server/services/sites";
 import { ALL_DIMENSIONS } from "../src/server/services/stats";
+import { createTest, startTest, stopTest } from "../src/server/services/tests";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
 
@@ -102,20 +104,23 @@ function statsEndpoints(funnelId: string): [string, { method?: string; body?: un
     ...ALL_DIMENSIONS.map((d): [string] => [`/breakdown/${d}?period=today&sort=revenue&limit=50`]),
     ["/breakdown/channel?period=today&sort=conversion_rate"],
     ["/goals/signup/properties?period=today"],
+    ["/timing?period=today"],
     ["/live"],
     ["/realtime"],
     ["/crawlers?period=today"],
+    ["/crawlers/pages?period=today"],
     ["/social?period=today"],
     ["/search-keywords?period=today&sort=revenue"],
     [`/funnels/${funnelId}?period=today`],
     ["/funnels/preview?period=today", { body: { steps: [{ type: "page", value: "/pricing" }, { type: "payment" }, { type: "goal", value: "signup" }] } }],
     ["/notes?period=today"],
     ["/meta"],
+    ["/goal-names"],
     ["/overview?period=all"],
   ];
 }
 /** Reports that are revenue as a whole: refused when revenue is hidden. */
-const REVENUE_REPORTS = ["/payments?period=today", "/ltv?period=today", "/mrr?period=today", "/mrr/breakdown?period=today", "/traced?period=today"];
+const REVENUE_REPORTS = ["/payments?period=today", "/ltv?period=today", "/mrr?period=today", "/mrr/breakdown?period=today", "/retention?period=today", "/traced?period=today"];
 
 describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
   let rt: Runtime;
@@ -244,12 +249,12 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
 
     // Dashboard session
     const base = `/api/sites/${siteId}/stats`;
-    for (const [path, init] of [...statsEndpoints(funnelId), ["/speed?period=today"], ["/health"], ["/visitors?period=today"], ["/visitors/visitor-rev-0001"]] as [string, { body?: unknown }?][]) {
+    for (const [path, init] of [...statsEndpoints(funnelId), ["/speed?period=today"], ["/health"], ["/test-size?goal=signup"], ["/visitors?period=today"], ["/visitors/visitor-rev-0001"]] as [string, { body?: unknown }?][]) {
       const r = await call(base + path, init);
       expect(r.status, path).toBe(200);
       expectNoRevenue(path, r.json);
     }
-    for (const path of [...REVENUE_REPORTS, "/visitors?period=today&customers=1"]) {
+    for (const path of [...REVENUE_REPORTS, "/test-size", "/visitors?period=today&customers=1"]) {
       expect((await call(base + path)).status, path).toBe(403);
     }
     const profile = (await call(`${base}/visitors/visitor-rev-0001`)).json;
@@ -274,12 +279,16 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
     for (const path of [
       `/api/v1/analytics/overview?${q}`,
       `/api/v1/analytics/timeseries?${q}`,
+      `/api/v1/analytics/timing?${q}`,
       `/api/v1/analytics/realtime?${q}`,
       ...ALL_DIMENSIONS.map((d) => `/api/v1/analytics/${d}?${q}&sort=revenue`),
       `/api/v1/analytics/search-keywords?${q}&sort=revenue`,
       `/api/v1/analytics/crawlers?${q}`,
       `/api/v1/analytics/social?${q}`,
       `/api/v1/analytics/speed?${q}`,
+      `/api/v1/analytics/test-size?${q}&goal=signup`,
+      `/api/v1/heatmaps?${q}`,
+      `/api/v1/heatmaps?${q}&path=/pricing`,
       `/api/v1/visitors?${q}`,
       `/api/v1/visitors/visitor-rev-0001?${q}`,
       `/api/v1/goals?${q}`,
@@ -291,7 +300,7 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
       expect(r.status, path).toBe(200);
       expectNoRevenue(path, r.json);
     }
-    for (const path of ["/api/v1/analytics/mrr", "/api/v1/analytics/mrr/breakdown", "/api/v1/analytics/traced", "/api/v1/analytics/profit", "/api/v1/payments", "/api/v1/costs", "/api/v1/ltv", "/api/v1/visitors?customers=1&x=1"]) {
+    for (const path of ["/api/v1/analytics/mrr", "/api/v1/analytics/mrr/breakdown", "/api/v1/analytics/retention", "/api/v1/analytics/traced", "/api/v1/analytics/profit", "/api/v1/analytics/failed-payments", "/api/v1/analytics/test-size", "/api/v1/payments", "/api/v1/costs", "/api/v1/ltv", "/api/v1/visitors?customers=1&x=1"]) {
       const r = await call(`${path}${path.includes("?") ? "&" : "?"}${q}`, { headers: auth });
       expect(r.status, path).toBe(403);
       expect(r.json.error.message).toContain("Can see revenue");
@@ -305,19 +314,28 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
     const rpc = async (name: string, args: Record<string, unknown> = {}) =>
       (await call("/mcp", { headers: auth, body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { websiteId: siteId, period: "today", ...args } } } })).json.result;
     const tools = (await call("/mcp", { headers: auth, body: { jsonrpc: "2.0", id: 1, method: "tools/list" } })).json.result.tools as { name: string }[];
+    const form = await createForm(rt.db, siteId, { name: "Form", config: { questions: [{ id: "q", type: "short", title: "Why?" }] } });
+    await rt.db.run("INSERT INTO notes (id, site_id, ts, text, created_at) VALUES ('note-rev', ?, ?, 'Launch', 0)", [siteId, Date.now()]);
+    // A test on purchases that stopped itself: why would say how sales went.
+    const test = await createTest(rt.db, siteId, { name: "Prices", pages: ["/pricing"] }, { revenue: true });
+    await startTest(rt.db, siteId, test.id, { revenue: true });
+    await stopTest(rt.db, siteId, test.id, Date.now(), "harm");
     for (const { name } of tools) {
       if (name === "add_note") continue;
-      const args = name === "get_breakdown" ? { dimension: "channel", sort: "revenue" } : name === "get_visitor" ? { visitor_id: "visitor-rev-0001" } : name === "get_funnel" ? { funnel_id: funnelId } : {};
+      const args = name === "get_breakdown" ? { dimension: "channel", sort: "revenue" } : name === "get_visitor" ? { visitor_id: "visitor-rev-0001" } : name === "get_funnel" ? { funnel_id: funnelId } : name === "get_test_size" ? { goal: "signup" } : name === "get_note_effect" ? { note_id: "note-rev" } : name === "get_test" ? { test: "prices" } : name.startsWith("get_form") ? { form_id: form.id } : {};
       const result = await rpc(name, args);
-      if (["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_profit", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"].includes(name)) {
+      if (["list_payments", "get_ltv", "get_mrr", "get_mrr_breakdown", "get_retention", "get_profit", "get_failed_payments", "get_revenue_traced", "list_costs", "add_costs", "delete_costs"].includes(name)) {
         expect(result.isError, name).toBe(true);
         expect(result.content[0].text).toContain("Can see revenue");
       } else {
         expect(result.isError, `${name}: ${result.content[0].text}`).toBeFalsy();
         expectNoRevenue(name, JSON.parse(result.content[0].text));
+        if (name === "get_test" || name === "list_tests") expect(result.content[0].text).not.toMatch(/harm|precaution|much worse/i);
       }
     }
     expect((await rpc("list_visitors", { customers_only: true })).isError).toBe(true);
+    // Without a goal it's about purchases.
+    expect((await rpc("get_test_size")).isError).toBe(true);
     for (const dimension of ALL_DIMENSIONS) expectNoRevenue(dimension, JSON.parse((await rpc("get_breakdown", { dimension })).content[0].text));
   });
 

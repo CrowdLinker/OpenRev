@@ -3,9 +3,8 @@ import { DatabaseBusyError, normalizeParams, splitSql, type Database, type SqlVa
 /** The subset of the Cloudflare D1 binding API that OpenRev uses. */
 export interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
-  all<T = unknown>(): Promise<{ results: T[]; meta?: { size_after?: number } }>;
-  first<T = unknown>(): Promise<T | null>;
-  run(): Promise<{ meta: { changes?: number } }>;
+  all<T = unknown>(): Promise<{ results: T[]; meta?: { size_after?: number; duration?: number } }>;
+  run(): Promise<{ meta: { changes?: number; duration?: number } }>;
 }
 
 export interface D1DatabaseBinding {
@@ -25,6 +24,8 @@ export interface D1Options {
 }
 
 const DEFAULT_RETRY_DELAYS = [300, 1000];
+/** A read that was refused only after this long is a big one, or waited behind some. Sending it again would keep D1 busy. */
+const SLOW = 1000;
 
 /**
  * D1 refuses queries while a database is overloaded: too many queued, queued for too long, or too much CPU and memory
@@ -51,6 +52,7 @@ export function d1Database(d1: D1DatabaseBinding, opts: D1Options = {}): Databas
   const delays = opts.retryDelays ?? DEFAULT_RETRY_DELAYS;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const random = opts.random ?? Math.random;
+  let busy = 0;
 
   /**
    * Runs a D1 call. When D1 refuses it as overloaded, a statement that is safe to repeat is tried again after a short,
@@ -59,11 +61,14 @@ export function d1Database(d1: D1DatabaseBinding, opts: D1Options = {}): Databas
    */
   async function call<T>(retry: boolean, fn: () => Promise<T>): Promise<T> {
     for (let attempt = 0; ; attempt++) {
+      const started = Date.now();
       try {
-        return await fn();
+        const res = await fn();
+        for (const { meta } of [res].flat() as { meta?: { duration?: number } }[]) busy += meta?.duration ?? 0;
+        return res;
       } catch (err) {
         if (!isD1Overloaded(err)) throw err;
-        if (!retry || attempt >= delays.length) throw new DatabaseBusyError(err);
+        if (!retry || attempt >= delays.length || Date.now() - started > SLOW) throw new DatabaseBusyError(err);
         await sleep(Math.round(delays[attempt] * (1 + random())));
       }
     }
@@ -78,7 +83,8 @@ export function d1Database(d1: D1DatabaseBinding, opts: D1Options = {}): Databas
       return res.results ?? [];
     },
     async first<T>(sql: string, params?: SqlValue[]) {
-      return (await call(readOnly(sql), () => prep(sql, params).first<T>())) ?? null;
+      // D1's own first() reads all rows too, but doesn't say how long it took.
+      return (await call(readOnly(sql), () => prep(sql, params).all<T>())).results?.[0] ?? null;
     },
     async run(sql: string, params?: SqlValue[]) {
       const res = await call(false, () => prep(sql, params).run());
@@ -93,6 +99,7 @@ export function d1Database(d1: D1DatabaseBinding, opts: D1Options = {}): Databas
       const results = await call(statements.every((s) => readOnly(s.sql)), () => d1.batch(statements.map((s) => prep(s.sql, s.params))));
       return (results as { results?: Record<string, unknown>[] }[]).map((r) => r.results ?? []);
     },
+    busyMs: () => busy,
     async size() {
       // D1 refuses SQLite's own size PRAGMAs, but says the database's size after every query.
       return (await call(true, () => d1.prepare("SELECT 1").all())).meta?.size_after ?? 0;

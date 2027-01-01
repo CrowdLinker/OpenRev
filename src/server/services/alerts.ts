@@ -4,21 +4,27 @@ import { queriesLeft, UNFINISHED } from "../db/query-budget";
 import { configBasePath, configuredPublicUrl } from "../lib/base-path";
 import { decryptString, encryptString } from "../lib/crypto";
 import { fromMinor } from "../lib/currency";
+import { digestHtml, digestText, footerHtml, footerText, type DigestView } from "../lib/digest-email";
 import { publicHttpsUrl } from "../lib/net";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { uuid } from "../lib/ids";
+import { nameText, oneLine, unlinked } from "../lib/plain";
 import { withoutRevenue } from "../lib/revenue";
 import { formatLocalDate, localParts, resolveRange, zonedTime } from "../lib/time";
-import { emailEnabled, escapeHtml, sendEmail } from "./email";
+import { emailEnabled, escapeHtml, sendEmail, sendEmails, type Email } from "./email";
 import type { PaymentRow } from "./payments";
 import { getInstanceValue, getSecret, setInstanceValue } from "./instance";
+import { stopLinks } from "./stop-emails";
 import { getSite, seesRevenue, type Site } from "./sites";
 import * as stats from "./stats";
+import { lastWeek, weekLabel, weekly, type Look } from "./weekly";
 
-export const ALERT_TYPES = ["payment", "goal", "traffic_spike", "digest", "health"] as const;
+export const ALERT_TYPES = ["payment", "failed_payment", "goal", "traffic_spike", "digest", "health", "answer"] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
+/** Alerts about one payment. Their log has the amount, and members without revenue get none of them. */
+export const PAYMENT_ALERT_TYPES: readonly string[] = ["payment", "failed_payment"];
 /** Alerts that send revenue: payment alerts carry the amount, digests the revenue figures. */
-export const REVENUE_ALERT_TYPES: readonly string[] = ["payment", "digest"];
+export const REVENUE_ALERT_TYPES: readonly string[] = [...PAYMENT_ALERT_TYPES, "digest"];
 export const ALERT_CHANNELS = ["slack", "discord", "telegram", "webhook", "email"] as const;
 export type AlertChannel = (typeof ALERT_CHANNELS)[number];
 
@@ -41,6 +47,15 @@ export interface AlertConfig {
   /** digest */
   frequency?: "daily" | "weekly";
   hour?: number;
+  /** answers: of one form or all, all of them, only low scores, or only one option */
+  form?: string;
+  only?: "low" | "option";
+  question?: string;
+  option?: string;
+  /** What the visitor wrote goes along. */
+  includeText?: boolean;
+  /** Set up by someone who can see revenue: also answers to forms that only buyers see. */
+  buyers?: boolean;
 }
 
 export interface AlertRow {
@@ -58,6 +73,13 @@ export interface Message {
   title: string;
   lines: string[];
   url?: string;
+  /** Said before `lines`: what the numbers in them mean, and what to look at, each with its own link. */
+  why?: string[];
+  look?: Look[];
+  /** An email's subject, instead of the title. It isn't logged: the log is there for people who don't see revenue too. */
+  subject?: string;
+  /** How a digest looks as an email. */
+  digest?: DigestView;
   /** structured payload for generic webhooks */
   event: string;
   data: Record<string, unknown>;
@@ -91,11 +113,29 @@ function countryName(code: string | null | undefined): string {
 
 // Alert lines carry visitor-supplied text (names, sources, pages), so escape it for each chat format:
 // otherwise a visitor could ping the channel (<!channel>, @everyone) or post disguised links.
-const slackEscape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+// Slack has no way to escape its formatting, so its marks become signs that look like them. "_" only does something
+// at the edge of a word.
+const SLACK_MARKS: Record<string, string> = { "*": "∗", "~": "∼", "`": "ˋ", _: "ˍ" };
+const slackEscape = (s: string) =>
+  s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/[*~`]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, (c) => SLACK_MARKS[c]);
 const discordEscape = (s: string) => s.replace(/[\\*_~`|[\]<>#]/g, "\\$&");
 
+/** A message under its title, as lines. Our own links aren't escaped. */
+function body(msg: Message, escape: (s: string) => string, url = (u: string) => u): string[] {
+  return [
+    ...(msg.why ?? []).map(escape),
+    ...(msg.look ?? []).flatMap((l) => [`👉 ${escape(l.text)}`, ...(l.url ? [url(l.url)] : [])]),
+    ...msg.lines.map(escape),
+    ...(msg.url ? [url(msg.url)] : []),
+  ];
+}
+
 function markdown(msg: Message, bold: (s: string) => string, escape: (s: string) => string): string {
-  return [bold(escape(msg.title)), ...msg.lines.map(escape), msg.url ? msg.url : ""].filter(Boolean).join("\n");
+  return [bold(escape(msg.title)), ...body(msg, escape)].filter(Boolean).join("\n");
 }
 
 export const TELEGRAM_TOKEN = /^\d{3,15}:[A-Za-z0-9_-]{20,64}$/;
@@ -338,7 +378,30 @@ async function fetchPost(url: URL, body: string, headers: Record<string, string>
   return { status: res.status, body: res.ok ? "" : await res.text() };
 }
 
-export async function deliver(rt: Runtime, channel: AlertChannel, config: AlertConfig, msg: Message, site: Site) {
+/** An alert as an email. `stop` is the reader's own link, `note` something to add at the end. */
+function emailOf(msg: Message, site: Site, stop?: string, note = ""): Omit<Email, "to"> {
+  const add = note && ` ${note}`;
+  if (msg.digest) {
+    const footer = { text: `Sent by OpenRev for ${site.domain}. Change it in OpenRev under Settings → Alerts.${add}`, stop };
+    return { subject: msg.subject ?? `[${site.domain}] ${msg.title}`, html: digestHtml(msg.digest, msg.url, footer), text: digestText(msg.digest, msg.url, footer) };
+  }
+  const footer = { text: `Sent by OpenRev for ${site.domain}${add}`, stop };
+  const html = `<div style="font-family:system-ui,sans-serif;font-size:14px;line-height:1.6;color:#111">
+        <h2 style="margin:0 0 12px">${escapeHtml(msg.title)}</h2>
+        ${msg.lines.map((l) => `<div>${escapeHtml(l)}</div>`).join("")}
+        ${msg.url ? `<p><a href="${escapeHtml(msg.url)}">Open in OpenRev →</a></p>` : ""}
+        <p style="color:#888;font-size:12px;margin-top:24px">${footerHtml(footer, ' style="color:#888"')}</p></div>`;
+  return { subject: `[${site.domain}] ${msg.title}`, html, text: [msg.title, ...msg.lines, msg.url ?? "", ...(stop ? ["", footerText(footer)] : [])].join("\n") };
+}
+
+/** A digest as its reader would see it. The link in it leads nowhere. */
+export function digestPreview(msg: Message, site: Site): { subject: string; html: string } {
+  const { subject, html } = emailOf(msg, site, "#");
+  return { subject, html };
+}
+
+/** `opts.alertId`: the alert it's for, which an email then has a link to stop. */
+export async function deliver(rt: Runtime, channel: AlertChannel, config: AlertConfig, msg: Message, site: Site, opts: { alertId?: string; note?: string } = {}) {
   switch (channel) {
     case "slack":
       if (!config.url) throw new Error("Missing Slack webhook URL");
@@ -353,7 +416,7 @@ export async function deliver(rt: Runtime, channel: AlertChannel, config: AlertC
     case "telegram": {
       if (!config.botToken || !config.chatId) throw new Error("Missing Telegram bot token or chat id");
       if (!TELEGRAM_TOKEN.test(config.botToken)) throw new Error("Invalid Telegram bot token");
-      const html = [`<b>${escapeHtml(msg.title)}</b>`, ...msg.lines.map(escapeHtml), msg.url ? escapeHtml(msg.url) : ""].filter(Boolean).join("\n");
+      const html = [`<b>${escapeHtml(msg.title)}</b>`, ...body(msg, escapeHtml, escapeHtml)].join("\n");
       return post(rt, `https://api.telegram.org/bot${config.botToken}/sendMessage`, {
         chat_id: config.chatId,
         text: html,
@@ -363,17 +426,23 @@ export async function deliver(rt: Runtime, channel: AlertChannel, config: AlertC
     }
     case "webhook":
       if (!config.url) throw new Error("Missing webhook URL");
-      return post(rt, config.url, { event: msg.event, website: { id: site.id, domain: site.domain, name: site.name }, title: msg.title, text: msg.lines.join("\n"), url: msg.url ?? null, data: msg.data });
+      return post(rt, config.url, { event: msg.event, website: { id: site.id, domain: site.domain, name: site.name }, title: msg.title, text: body({ ...msg, url: undefined }, (l) => l).join("\n"), url: msg.url ?? null, data: msg.data });
     case "email": {
       if (!emailEnabled(rt)) throw new Error("Email is not configured on this instance (set RESEND_API_KEY, or SMTP_HOST and OPENREV_EMAIL_FROM)");
       const to = (config.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
       if (!to.length) throw new Error("Missing recipient email");
-      const html = `<div style="font-family:system-ui,sans-serif;font-size:14px;line-height:1.6;color:#111">
-        <h2 style="margin:0 0 12px">${escapeHtml(msg.title)}</h2>
-        ${msg.lines.map((l) => `<div>${escapeHtml(l)}</div>`).join("")}
-        ${msg.url ? `<p><a href="${escapeHtml(msg.url)}">Open in OpenRev →</a></p>` : ""}
-        <p style="color:#888;font-size:12px;margin-top:24px">Sent by OpenRev for ${escapeHtml(site.domain)}</p></div>`;
-      return sendEmail(rt, { to, subject: `[${site.domain}] ${msg.title}`, html, text: [msg.title, ...msg.lines, msg.url ?? ""].join("\n") });
+      const links = opts.alertId ? await stopLinks(rt, opts.alertId, to) : null;
+      if (!links) return sendEmail(rt, { to, ...emailOf(msg, site, undefined, opts.note) });
+      // An email of their own for everyone, since the link in it is about one address.
+      return sendEmails(
+        rt,
+        to.map((address) => {
+          const stop = links.get(address)!;
+          // Mail apps show their own unsubscribe button for these. They only use the second one over https.
+          const headers = { "List-Unsubscribe": `<${stop}>`, ...(stop.startsWith("https://") ? { "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } : {}) };
+          return { to: address, ...emailOf(msg, site, stop, opts.note), headers };
+        }),
+      );
     }
   }
 }
@@ -382,15 +451,18 @@ export async function deliver(rt: Runtime, channel: AlertChannel, config: AlertC
 const REMOVED = "removed";
 
 /**
- * Splits an email alert's recipients by "Can see revenue": members of the website who can't see it are `restricted`.
+ * Splits an email alert's recipients by "Can see revenue", or by what else an alert depends on (`sees`): members of the
+ * website who can't see it are `restricted`, or get nothing.
  * Everyone else, including addresses that aren't members, is treated like the other destinations admins set up. People
  * the sign-in proxy removed get nothing, and neither does anyone who isn't a member with `membersOnly`.
  */
 type Member = { email: string | null; role: string | null; can_see_revenue: number | null };
-function emailRecipients(config: AlertConfig, members: Member[], membersOnly: boolean): { full: string[]; restricted: string[]; everyone: string[] } {
+type Sees = (m: Member) => "full" | "restricted" | "none";
+const byRevenue: Sees = (m) => (seesRevenue(m.role ?? "", m.can_see_revenue) ? "full" : "restricted");
+function emailRecipients(config: AlertConfig, members: Member[], membersOnly: boolean, sees: Sees): { full: string[]; restricted: string[]; everyone: string[] } {
   const known = new Map<string, "full" | "restricted" | "none">();
   for (const m of members) {
-    if (m.email && m.role) known.set(m.email.toLowerCase(), m.role === REMOVED ? "none" : seesRevenue(m.role, m.can_see_revenue) ? "full" : "restricted");
+    if (m.email && m.role) known.set(m.email.toLowerCase(), m.role === REMOVED ? "none" : sees(m));
   }
   const to = (config.email ?? "").split(",").map((e) => e.trim()).filter(Boolean);
   const kind = (e: string) => known.get(e.toLowerCase()) ?? (membersOnly ? "none" : "full");
@@ -421,7 +493,7 @@ export async function notMembers(rt: Runtime, siteId: string, emails: string[]):
  * to send to.
  * `historyId` is a log row reserved before the send (goal alerts); it's filled in instead of adding one.
  */
-async function trigger(
+export async function trigger(
   rt: Runtime,
   alert: AlertRow,
   site: Site,
@@ -430,6 +502,7 @@ async function trigger(
   historyId?: string,
   /** What the alert is sent about, if that's earlier. */
   at = Date.now(),
+  sees = byRevenue,
 ): Promise<boolean> {
   // An email alert's recipients and the members they're matched against are read now, not from the cache, and in one
   // statement: when a member's address changes (with their alerts, in one transaction), a send sees both before or both
@@ -460,14 +533,14 @@ async function trigger(
   try {
     const config = await openAlertConfig(rt, stored, alert.channel);
     if (alert.channel === "email") {
-      const split = emailRecipients(config, audience, rt.config.alertEmailsMembersOnly === true);
+      const split = emailRecipients(config, audience, rt.config.alertEmailsMembersOnly === true, sees);
       // Without revenue in it, everyone gets the same email.
       const to = restricted === undefined ? { full: split.everyone, restricted: [] } : split;
       // Built before any send starts, so a failure here can't leave a send running unobserved.
       const restrictedMsg = to.restricted.length && restricted ? await restricted() : null;
       const sends: Promise<unknown>[] = [];
-      if (to.full.length) sends.push(deliver(rt, "email", { ...config, email: to.full.join(",") }, msg, site));
-      if (restrictedMsg) sends.push(deliver(rt, "email", { ...config, email: to.restricted.join(",") }, restrictedMsg, site));
+      if (to.full.length) sends.push(deliver(rt, "email", { ...config, email: to.full.join(",") }, msg, site, { alertId: alert.id }));
+      if (restrictedMsg) sends.push(deliver(rt, "email", { ...config, email: to.restricted.join(",") }, restrictedMsg, site, { alertId: alert.id }));
       if (!sends.length) {
         if (historyId) await rt.db.run("DELETE FROM alert_history WHERE id = ?", [historyId]);
         return false;
@@ -497,7 +570,7 @@ async function trigger(
 const alertCache = new Map<string, { rows: AlertRow[]; at: number }>();
 // Bumped by invalidateAlerts, so a read that started before a change doesn't put the old rows back in the cache.
 const alertGeneration = new Map<string, number>();
-async function siteAlerts(rt: Runtime, siteId: string): Promise<AlertRow[]> {
+export async function siteAlerts(rt: Runtime, siteId: string): Promise<AlertRow[]> {
   const hit = alertCache.get(siteId);
   if (hit && Date.now() - hit.at < 60_000) return hit.rows;
   const generation = alertGeneration.get(siteId) ?? 0;
@@ -510,7 +583,7 @@ export function invalidateAlerts(siteId: string) {
   alertCache.delete(siteId);
 }
 
-function dashboardUrl(rt: Runtime, site: Site, path = "") {
+export function dashboardUrl(rt: Runtime, site: Site, path = "") {
   // No request here: PUBLIC_URL, with BASE_PATH when PUBLIC_URL has no path of its own.
   const base = configuredPublicUrl(rt.config.publicUrl, configBasePath(rt.config));
   return base ? `${base}/sites/${site.id}${path}` : undefined;
@@ -594,32 +667,49 @@ export async function notifyPayment(rt: Runtime, site: Site, p: PaymentRow): Pro
 // ---------------------------------------------------------------------------
 
 /**
- * Goal alerts sent per alert per hour. Goals come from the public tracker, so anyone can send them: without a cap a
- * script could make the instance send unlimited emails (through the operator's account) or chat posts.
+ * Alerts about goals and answers sent per alert per hour. Those come from the public tracker, so anyone can send them:
+ * without a cap a script could make the instance send unlimited emails (through the operator's account) or chat posts.
  */
-export const GOAL_ALERTS_PER_HOUR = 30;
+export const ALERTS_PER_HOUR = 30;
 
 /**
  * Takes one of the alert's `limit` sends in the `windowMs` before `now` by adding its log row, as pending, before
  * anything is sent, or returns null when they're used up. `last` marks the final one. The count and the insert are one
  * statement, run after locking the alert's row, so sends asked for together can't all see a free slot (Postgres runs
  * them one after another on that lock; SQLite and D1 write one statement at a time anyway). Sending sets the row's
- * outcome, or removes it when there was no one to send to.
+ * outcome, or removes it when there was no one to send to. With an `id` of what it's about, it's taken once for that.
  */
-async function reserveSend(rt: Runtime, alert: AlertRow, now: number, title: string, windowMs: number, limit: number): Promise<{ id: string; last: boolean } | null> {
-  const id = uuid();
-  await rt.db.batch([
+export async function reserveSend(rt: Runtime, alert: Pick<AlertRow, "id" | "site_id">, now: number, title: string, windowMs: number, limit: number, id = uuid()): Promise<{ id: string; last: boolean } | null> {
+  const [, { changes }] = await rt.db.batch([
     { sql: "UPDATE alerts SET last_triggered_at = last_triggered_at WHERE id = ?", params: [alert.id] },
     {
       sql: `INSERT INTO alert_history (id, alert_id, site_id, ts, status, message)
             SELECT ?, ?, ?, CAST(? AS BIGINT), CASE WHEN c.n = ? THEN 'pending_last' ELSE 'pending' END, ?
             FROM (SELECT COUNT(*) AS n FROM alert_history WHERE site_id = ? AND ts > ? AND alert_id = ?) c
-            WHERE c.n < ?`,
+            WHERE c.n < ? ON CONFLICT (id) DO NOTHING`,
       params: [id, alert.id, alert.site_id, now, limit - 1, title, alert.site_id, now - windowMs, alert.id, limit],
     },
   ]);
+  if (!changes) return null;
   const row = await rt.db.first<{ status: string }>("SELECT status FROM alert_history WHERE id = ?", [id]);
   return row ? { id, last: row.status === "pending_last" } : null;
+}
+
+/**
+ * Sends something that isn't an alert's, logged like one under `id`, unless `limit` went out in the last `windowMs`: false
+ * then. `send` returns what the log says about it.
+ */
+export async function sendLogged(rt: Runtime, id: Pick<AlertRow, "id" | "site_id">, limit: number, windowMs: number, send: () => Promise<string>): Promise<boolean> {
+  const slot = await reserveSend(rt, id, Date.now(), "Weekly digest", windowMs, limit);
+  if (!slot) return false;
+  const done = (status: string, message: string) => rt.db.run("UPDATE alert_history SET status = ?, message = ? WHERE id = ?", [status, message.slice(0, 500), slot.id]);
+  try {
+    await done("sent", await send());
+  } catch (err) {
+    await done("failed", `Weekly digest — ${err instanceof Error ? err.message : String(err)}`);
+    throw err;
+  }
+  return true;
 }
 
 export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorId: string, sessionId: string) {
@@ -632,7 +722,7 @@ export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorI
   let v: { name: string | null; email: string | null } | null;
   try {
     for (const a of matching) {
-      const slot = await reserveSend(rt, a, now, title, 3_600_000, GOAL_ALERTS_PER_HOUR);
+      const slot = await reserveSend(rt, a, now, title, 3_600_000, ALERTS_PER_HOUR);
       if (slot) reserved.set(a.id, slot);
     }
     if (!reserved.size) return;
@@ -657,7 +747,7 @@ export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorI
     event: "goal.completed",
     data: { goal, visitor_id: visitorId, source: s?.source ?? null, channel: s?.channel ?? null, country: s?.country ?? null },
   };
-  const last = `⏸ ${GOAL_ALERTS_PER_HOUR} alerts for this goal in the last hour: more are paused until the hour is up. The dashboard still counts every completion.`;
+  const last = `⏸ ${ALERTS_PER_HOUR} alerts for this goal in the last hour: more are paused until the hour is up. The dashboard still counts every completion.`;
   await Promise.allSettled(
     alerts.map((a) => {
       const slot = reserved.get(a.id)!;
@@ -677,7 +767,7 @@ const HEALTH_ALERT_QUERIES = 9;
  * Who still has to hear of new problems. It's written together with the problems, which aren't new to the next run any
  * more: a run can be stopped at any moment, or have no queries left. One for each job that finds problems.
  */
-export const HEALTH_WAITING = { data: "health-alerts-waiting", check: "health-alerts-waiting-look" };
+export const HEALTH_WAITING = { data: "health-alerts-waiting", check: "health-alerts-waiting-look", uptime: "health-alerts-waiting-uptime" };
 type Waiting = { siteId: string; ids: string[]; msg: Message; at: number };
 
 /** Sends what's written under `key`, each taken off before it's sent, so that nobody gets it twice. False when some are left. */
@@ -704,7 +794,7 @@ const HEALTH_LATE_MS = 86_400_000;
 
 /** Sends what an earlier run couldn't. False when this run then has no queries for anything new. */
 export async function sendWaitingHealthAlerts(rt: Runtime, now = Date.now()): Promise<boolean> {
-  const rows = await rt.db.all<{ key: string; value: string }>("SELECT key, value FROM instance WHERE key IN (?, ?) AND value <> ''", Object.values(HEALTH_WAITING));
+  const rows = await rt.db.all<{ key: string; value: string }>("SELECT key, value FROM instance WHERE key IN (?, ?, ?) AND value <> ''", Object.values(HEALTH_WAITING));
   for (const { key, value } of rows) {
     const { siteId, ids, at } = JSON.parse(value) as Waiting;
     const site = at > now - HEALTH_LATE_MS ? await getSite(rt.db, siteId) : null;
@@ -723,9 +813,8 @@ export async function healthAlerts(rt: Runtime, site: Site, key: string, problem
   const alerts = (await siteAlerts(rt, site.id)).filter((a) => a.type === "health");
   if (!alerts.length) return null;
   // Chat and mail apps make links of addresses, also of bare names: the ones in here can come from anyone's browser.
-  const plain = (s: string) => s.replace(/:\/\//g, ":\u200b//").replace(/\.(?=[^\s.])/g, ".\u200b");
   const listed = problems.slice(0, MAX_HEALTH_LINES);
-  const shown = listed.map((p) => ({ ...p, title: plain(p.title), text: plain(p.text) }));
+  const shown = listed.map((p) => ({ ...p, title: unlinked(p.title), text: unlinked(p.text) }));
   const more = problems.length - shown.length;
   const msg: Message = {
     title: problems.length === 1 ? `🩺 New problem: ${shown[0].title}`.slice(0, 300) : `🩺 ${problems.length} new problems on ${site.domain}`,
@@ -734,6 +823,23 @@ export async function healthAlerts(rt: Runtime, site: Site, key: string, problem
     event: "health.problems",
     data: { problems: listed.map(({ kind, target, level, visits, title, text, fix }) => ({ kind, target, level, visits, title, text, fix })), total: problems.length },
   };
+  return healthMessage(rt, site, key, alerts, msg);
+}
+
+/** A website that was down works again. */
+export async function backAlert(rt: Runtime, site: Site, key: string, outage: { began: number; at: number; lasted: string }): Promise<HealthNews | null> {
+  const alerts = (await siteAlerts(rt, site.id)).filter((a) => a.type === "health");
+  if (!alerts.length) return null;
+  return healthMessage(rt, site, key, alerts, {
+    title: "✅ Your website is up again",
+    lines: [`It was down for about ${outage.lasted}.`, "OpenRev looks every few minutes, so this can be off by that much."],
+    url: dashboardUrl(rt, site, "/health"),
+    event: "health.recovered",
+    data: { kind: "offline", started_at: outage.began, ended_at: outage.at },
+  });
+}
+
+function healthMessage(rt: Runtime, site: Site, key: string, alerts: AlertRow[], msg: Message): HealthNews {
   const written = JSON.stringify({ siteId: site.id, ids: alerts.map((a) => a.id), msg, at: Date.now() } satisfies Waiting);
   return {
     statement: { sql: "INSERT INTO instance (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", params: [key, written] },
@@ -791,36 +897,58 @@ async function findTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: n
 /** The daily or weekly summary. With `revenue: false` (for members who can't see it) it has visitors and sources only. */
 export async function digestMessage(rt: Runtime, site: Site, frequency: "daily" | "weekly", now: number, opts: { revenue?: boolean } = {}): Promise<Message> {
   const revenue = opts.revenue !== false;
-  const lp = localParts(site.timezone, now);
-  const day = (offset: number) => new Date(Date.UTC(lp.year, lp.month - 1, lp.day + offset)).toISOString().slice(0, 10);
-  const range =
-    frequency === "daily"
-      ? resolveRange(site.timezone, { period: "yesterday" }, now)
-      : resolveRange(site.timezone, { from: day(-7), to: day(-1) }, now);
+  const range = frequency === "daily" ? resolveRange(site.timezone, { period: "yesterday" }, now) : lastWeek(site.timezone, now);
   const q = { site, range, filters: [], revenue };
   const { current, previous } = await stats.overview(rt.db, q);
-  const sources = await stats.breakdown(rt.db, q, "source", { limit: 5, sort: revenue ? "revenue" : "visitors" });
-  const pct = (a: number, b: number) => (b ? `${a >= b ? "▲" : "▼"} ${Math.abs(Math.round(((a - b) / b) * 100))}%` : "");
-  const label = frequency === "daily" ? `Yesterday (${formatLocalDate(site.timezone, range.from)})` : `Last 7 days`;
-  const sourceName = (s: stats.BreakdownRow) => (s.value === stats.UNATTRIBUTED ? "Unattributed" : s.value || "Direct");
-  const lines = revenue
-    ? [
-        `👀 Visitors: ${current.visitors} ${pct(current.visitors, previous?.visitors ?? 0)}`,
-        `💰 Revenue: ${money(current.revenue, site.currency)} ${pct(current.revenue, previous?.revenue ?? 0)} · ${current.payments} payments`,
-        `📈 Conversion rate: ${(current.conversion_rate * 100).toFixed(2)}% · Revenue/visitor: ${money(Math.round(current.revenue_per_visitor), site.currency)}`,
-        "Top sources:",
-        ...sources.filter((s) => s.visitors || s.revenue).map((s) => `  • ${sourceName(s)}: ${s.visitors} visitors, ${money(s.revenue, site.currency)}`),
-      ]
-    : [
-        `👀 Visitors: ${current.visitors} ${pct(current.visitors, previous?.visitors ?? 0)}`,
-        "Top sources:",
-        ...sources.filter((s) => s.visitors).map((s) => `  • ${sourceName(s)}: ${s.visitors} visitors`),
-      ];
-  const data = { frequency, from: range.from, to: range.to, ...current, top_sources: sources };
+  const all = await stats.breakdown(rt.db, q, "source", { limit: 1000, sort: revenue ? "revenue" : "visitors" });
+  const why = frequency === "weekly" ? await weekly(rt, q, { current, previous, sources: all }, (path) => dashboardUrl(rt, site, path)) : null;
+  const sources = all.slice(0, 5);
+  const pct = (a: number, b: number, known = true) => (b > 0 && known ? `${a >= b ? "▲" : "▼"} ${Math.abs(Math.round(((a - b) / b) * 100))}%` : "");
+  const sourceName = (s: stats.BreakdownRow) => (s.value === stats.UNATTRIBUTED ? "Unattributed" : nameText(s.value) || "Direct");
+  const visitors = (n: number) => `${n} ${n === 1 ? "visitor" : "visitors"}`;
+  const change = pct(current.visitors, previous?.visitors ?? 0, why?.compare.visitors);
+  const payments = `${current.payments} ${current.payments === 1 ? "payment" : "payments"}`;
+  const earned = { value: money(current.revenue, site.currency), change: pct(current.revenue, previous?.revenue ?? 0, why?.compare.revenue) };
+  const rates = { conversion: `${(current.conversion_rate * 100).toFixed(2)}%`, visitor: money(Math.round(current.revenue_per_visitor), site.currency) };
+  const top = sources
+    .filter((s) => s.visitors || (revenue && s.revenue))
+    .map((s) => ({ name: sourceName(s), detail: revenue ? `${visitors(s.visitors)}, ${money(s.revenue, site.currency)}` : visitors(s.visitors) }));
+  const lines = [
+    `👀 Visitors: ${current.visitors} ${change}`,
+    ...(revenue
+      ? [`💰 Revenue: ${earned.value} ${earned.change} · ${payments}`, `📈 Conversion rate: ${rates.conversion} · Revenue/visitor: ${rates.visitor}`]
+      : []),
+    "Top sources:",
+    ...top.map((s) => `  • ${s.name}: ${s.detail}`),
+  ];
+  const period = why ? `Last week, ${weekLabel(range)}` : `Yesterday, ${range.fromDate}`;
+  // The website in its own dashboard, on the days the message is about.
+  const url = dashboardUrl(rt, site, why ? `?from=${range.fromDate}&to=${range.toDate}` : "");
+  const data = { frequency, from: range.from, to: range.to, ...current, top_sources: sources, ...(why ? { explanation: why.sentences, look_at: why.look } : {}) };
+  const name = oneLine(site.name, 100);
   return {
-    title: `📊 ${site.name} — ${label}`,
+    title: why ? `📊 ${name} — Last week (${weekLabel(range)})` : `📊 ${site.name} — Yesterday (${formatLocalDate(site.timezone, range.from)})`,
+    ...(why ? { why: why.sentences, look: why.look, subject: `${name}: ${why.fact}${/last week|your week/.test(why.fact) ? "" : " last week"}` } : {}),
     lines,
-    url: dashboardUrl(rt, site),
+    url,
+    digest: {
+      website: name,
+      period,
+      why: why?.sentences ?? [],
+      look: why?.look ?? [],
+      stats: [
+        { label: "Visitors", value: current.visitors.toLocaleString("en-US"), change },
+        ...(revenue
+          ? [
+              { label: "Revenue", ...earned },
+              { label: "Payments", value: current.payments.toLocaleString("en-US"), change: "" },
+              { label: "Conversion rate", value: rates.conversion, change: "" },
+              { label: "Revenue per visitor", value: rates.visitor, change: "" },
+            ]
+          : []),
+      ],
+      sources: top,
+    },
     event: "digest",
     data: revenue ? data : withoutRevenue(data, { purchaseConversion: true }),
   };
@@ -1005,17 +1133,17 @@ export async function sendTestAlert(rt: Runtime, alert: AlertRow, site: Site, li
   } else {
     const msg: Message = {
       title,
-      lines: [`Your ${alert.type.replace("_", " ")} alert for ${site.domain} is set up correctly.`],
+      lines: [`Your ${alert.type === "answer" ? "new answer" : alert.type.replace("_", " ")} alert for ${site.domain} is set up correctly.`],
       url: dashboardUrl(rt, site),
       event: "test",
       data: { alert_id: alert.id, type: alert.type },
     };
     // Like the real thing, a payment alert's test skips members who can't see revenue.
-    sent = await trigger(rt, alert, site, msg, alert.type === "payment" ? null : undefined, slot.id);
+    sent = await trigger(rt, alert, site, msg, PAYMENT_ALERT_TYPES.includes(alert.type) ? null : undefined, slot.id);
   }
   if (!sent) {
     throw new Error(
-      alert.type === "payment"
+      PAYMENT_ALERT_TYPES.includes(alert.type)
         ? "None of these recipients can see revenue on this website, so they don't get payment alerts"
         : "None of these recipients can see this website, so they don't get its alerts",
     );

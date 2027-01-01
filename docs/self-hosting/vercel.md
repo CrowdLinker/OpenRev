@@ -71,12 +71,12 @@ See [configuration.md](configuration.md) for details.
 
 ## Scheduled jobs
 
-Alerts (traffic spikes and drops, digests), currency rates, the Search Console and social syncs, and cleanup run on a schedule. On Vercel they start in two ways:
+Alerts (traffic spikes, Site Health, digests), currency rates, the Search Console and social syncs, and cleanup run on a schedule. On Vercel they start in two ways:
 
 - **From requests.** When a function instance handles a request (a tracked pageview, the dashboard), it starts a run in the background, at most once a minute.
 - **From Vercel Cron**, which calls `/api/cron` once a day, so the jobs also run when no requests arrive.
 
-Every job records its last run in the database, so runs that overlap don't repeat work. While your sites get traffic the jobs run on time. If traffic stops entirely, the hourly checks (including the traffic-drop alert) wait for the next cron run. On a Pro plan, set `CRON_SCHEDULE` to `*/10 * * * *` and redeploy to run them every 10 minutes regardless. On Hobby, a schedule that runs more than once a day fails the deployment.
+Every job records its last run in the database, so runs that overlap don't repeat work. While your sites get traffic the jobs run on time. If traffic stops entirely, the hourly checks (such as Site Health alerts) wait for the next cron run. On a Pro plan, set `CRON_SCHEDULE` to `*/10 * * * *` and redeploy to run them every 10 minutes regardless. On Hobby, a schedule that runs more than once a day fails the deployment.
 
 ## Proxied tracking
 

@@ -1,19 +1,22 @@
 import { ArrowLeft, DollarSign, Download, ExternalLink, Eye, Play, Search, Target } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
+import { AdMark } from "../components/AdMark";
 import { ErasePerson } from "../components/ErasePerson";
+import { VisitorAnswers } from "../components/Said";
 import { recordingLink, useReplay } from "../components/RecordingsLink";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { RangeNote } from "../components/RangeNote";
 import { Avatar, Badge, Card, DeviceIcon, Empty, ErrorBox, Favicon, Flag, Loading, Spinner, Toggle } from "../components/ui";
 import { useApi } from "../lib/api";
-import { useSite } from "../lib/context";
+import { useGoalNames, useSite } from "../lib/context";
 import { countryName, dateTime, duration, money, num, timeAgo, visitorName } from "../lib/format";
 import { toSearch, useDashQuery } from "../lib/query";
 import type { RangeInfo, Row } from "../lib/types";
 
 export function VisitorsPage() {
   const { statsBase, meta, canSeeRevenue } = useSite();
+  const goals = useGoalNames();
   const [q] = useDashQuery();
   const [search, setSearch] = useState("");
   const [onlyCustomers, setCustomers] = useState(false);
@@ -45,10 +48,10 @@ export function VisitorsPage() {
               }}
             />
           </div>
-          {meta && meta.goals.length > 0 && (
+          {goals.length > 0 && (
             <select className="input !w-auto" value={goal} onChange={(e) => setGoal(e.target.value)}>
               <option value="">Any goal</option>
-              {meta.goals.map((g) => (
+              {goals.map((g) => (
                 <option key={g}>{g}</option>
               ))}
             </select>
@@ -62,7 +65,7 @@ export function VisitorsPage() {
           <Empty title="No visitors match">Try a longer date range or remove filters.</Empty>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full text-sm [&_td+td]:pl-3 [&_th+th]:pl-3">
               <thead className="text-left text-xs text-zinc-500">
                 <tr>
                   <th className="pb-2 font-medium">Visitor</th>
@@ -89,7 +92,11 @@ export function VisitorsPage() {
                       </td>
                       <td className="py-2.5">
                         <span className="flex items-center gap-1.5">
-                          <Favicon domain={v.referrer_domain} /> {v.source || "Direct"}
+                          <Favicon domain={v.referrer_domain} />
+                          <span>
+                            {v.source || "Direct"}
+                            <AdMark channel={v.channel} />
+                          </span>
                         </span>
                       </td>
                       <td className="py-2.5">
@@ -110,14 +117,16 @@ export function VisitorsPage() {
             </table>
           </div>
         )}
-        <div className="mt-4 flex justify-between">
-          <button disabled={page === 0} onClick={() => setPage(page - 1)} className="text-sm text-zinc-500 hover:text-zinc-900 disabled:opacity-30">
-            ← Newer
-          </button>
-          <button disabled={(data?.visitors.length ?? 0) < 50} onClick={() => setPage(page + 1)} className="text-sm text-zinc-500 hover:text-zinc-900 disabled:opacity-30">
-            Older →
-          </button>
-        </div>
+        {data && (
+          <div className="mt-4 flex justify-between">
+            <button disabled={page === 0} onClick={() => setPage(page - 1)} className="text-sm text-zinc-500 hover:text-zinc-900 disabled:opacity-30">
+              ← Newer
+            </button>
+            <button disabled={(data?.visitors.length ?? 0) < 50} onClick={() => setPage(page + 1)} className="text-sm text-zinc-500 hover:text-zinc-900 disabled:opacity-30">
+              Older →
+            </button>
+          </div>
+        )}
       </Card>
     </div>
   );
@@ -136,13 +145,12 @@ interface Profile {
 }
 
 export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
-  const { statsBase, meta } = useSite();
+  const { statsBase, apiBase, pageBase, meta } = useSite();
   const [, navigate] = useLocation();
   const { data, loading, error } = useApi<Profile>(`${statsBase}/visitors/${visitorId}`);
-  const { site } = useSite();
   const { on, watch } = useReplay();
   // As many as the journey has visits.
-  const recorded = useApi<{ recordings: Row[] }>(site && on && watch ? `/api/sites/${site.id}/replay/recordings?limit=200&visitor=${encodeURIComponent(visitorId)}` : null);
+  const recorded = useApi<{ recordings: Row[] }>(on && watch ? `${apiBase}/replay/recordings?limit=200&visitor=${encodeURIComponent(visitorId)}` : null);
   if (loading && !data) return <Loading />;
   if (error) return <ErrorBox error={error} />;
   if (!data) return null;
@@ -218,6 +226,7 @@ export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
               </div>
             </Card>
           )}
+          <VisitorAnswers visitorId={String(v.id)} className="card p-5 text-sm" />
           {v.props && Object.keys(v.props).length > 0 && (
             <Card className="p-5 text-sm">
               <h3 className="mb-3 font-semibold">Properties</h3>
@@ -254,8 +263,8 @@ export function VisitorProfilePage({ visitorId }: { visitorId: string }) {
                     <span className="text-xs text-zinc-400">
                       <Flag country={s.country} /> {s.city || countryName(s.country)} · {s.browser} · {duration(Number(s.duration) / 1000)}
                     </span>
-                    {site && recording && (
-                      <a href={recordingLink(site.id, String(recording.id))} className="inline-flex items-center gap-1 text-xs text-brand-600 hover:underline dark:text-brand-400">
+                    {recording && (
+                      <a href={recordingLink(pageBase, String(recording.id))} className="inline-flex items-center gap-1 text-xs text-brand-600 hover:underline dark:text-brand-400">
                         <Play className="h-3 w-3" /> Watch
                       </a>
                     )}

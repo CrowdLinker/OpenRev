@@ -147,4 +147,5 @@ way. The snippets in **Settings → Tracking code** already include the path.
   path for their own requests. It can only be a path on the same host, so it can't send anyone to another site, but
   keep the port private anyway.
 - **Changing the path later.** Webhook URLs, API examples and share links include the path. Payment providers don't
-  follow redirects, so update the webhook URL in each provider when the path changes.
+  follow redirects, so update the webhook URL in each provider when the path changes. For webhooks that
+  OpenRev made with a key, open **Settings → Revenue** at the new address and press **Move the webhook here**.

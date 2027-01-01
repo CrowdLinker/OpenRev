@@ -5,6 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import { publicUrl, VERSION, type AppEnv, type Runtime } from "./context";
 import { ensureMigrated } from "./db/migrations";
 import { DatabaseBusyError } from "./db/types";
+import { whileBusy } from "./db/while-busy";
 import { prefixLocation, requestBasePath } from "./lib/base-path";
 import {
   isProxyOffRoute,
@@ -22,13 +23,18 @@ import { setupStepRoutes } from "./routes/setup-steps";
 import { googleRoutes } from "./routes/google";
 import { isReportPath, REPORT_HEADERS } from "./lib/seller-report";
 import { mcpRoutes } from "./routes/mcp";
+import { formAnswerRoutes } from "./routes/forms";
+import { liveTestRoutes } from "./routes/tests";
 import { publicRoutes } from "./routes/public";
 import { heatmapUploadRoutes } from "./routes/heatmaps";
 import { replayUploadRoutes } from "./routes/replay";
 import { setupRoutes } from "./routes/setup";
 import { siteRoutes } from "./routes/sites";
+import { stopEmailRoutes } from "./routes/stop-emails";
 import { usageRoutes } from "./routes/usage";
 import { isV1Path, v1BusyResponse, v1Routes } from "./routes/v1";
+import { weeklyEmailRoutes } from "./routes/weekly-email";
+import { STOP_PATH } from "./services/stop-emails";
 import { SESSION_COOKIE, userFromSession } from "./services/auth";
 import { userFromProxyIdentity } from "./services/proxy-users";
 
@@ -60,7 +66,7 @@ export interface CreateAppOptions {
   staticHandler?: MiddlewareHandler<AppEnv>;
 }
 
-const UNAUTHENTICATED_PREFIXES = ["/api/events", "/api/event", "/api/webhooks/", "/api/share/", "/api/favicon/", "/api/v1", "/api/health", "/api/setup/", "/api/oauth/"];
+const UNAUTHENTICATED_PREFIXES = ["/api/events", "/api/event", "/api/webhooks/", "/api/share/", "/api/favicon/", "/api/v1", "/api/health", "/api/setup/", "/api/oauth/", STOP_PATH];
 
 /** Largest request body accepted anywhere (webhooks, API, dashboard). */
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -106,7 +112,14 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
     if (rt.config.proxyAuth) reportProxyAuthProblems(rt.config);
     const path = c.req.path;
     if (path.startsWith("/api") || path.startsWith("/mcp")) {
-      await ensureMigrated(rt.db, rt.dbKey ?? rt.db);
+      const check = () => ensureMigrated(rt.db, rt.dbKey ?? rt.db);
+      if (path === "/api/events" || path === "/api/event") {
+        // Nobody sends an event again (routes/public.ts), so it waits for a busy database here too.
+        c.set("arrivedAt", Date.now());
+        const ready = whileBusy(check);
+        rt.waitUntil(ready.catch(() => {}));
+        await ready;
+      } else await check();
     }
     await next();
   });
@@ -129,11 +142,14 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
 
   app.route("/", publicRoutes());
   app.route("/", replayUploadRoutes());
+  app.route("/", formAnswerRoutes());
+  app.route("/", liveTestRoutes());
   app.route("/", heatmapUploadRoutes());
   app.route("/api/v1", v1Routes());
   app.route("/mcp", mcpRoutes());
   app.route("/api/oauth", oauthRoutes());
   app.route("/.well-known", discoveryRoutes());
+  app.route(STOP_PATH, stopEmailRoutes());
 
   // Dashboard session auth + CSRF protection for cookie-authenticated requests.
   app.use("/api/*", async (c, next) => {
@@ -178,6 +194,7 @@ export function createApp(resolveRuntime: (c: Context) => Runtime | Promise<Runt
   app.route("/api", googleRoutes());
   app.route("/api", byHandRoutes());
   app.route("/api", setupStepRoutes());
+  app.route("/api", weeklyEmailRoutes());
   app.route("/api", usageRoutes());
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 

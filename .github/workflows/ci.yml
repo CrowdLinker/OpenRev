@@ -9,8 +9,47 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Typecheck, test & build
+  tests:
+    name: Tests (${{ matrix.part }} of ${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    strategy:
+      # Every part says what fails in it.
+      fail-fast: false
+      matrix:
+        # To have more or fewer parts, change this list only: each test file runs in exactly one of them. Each takes
+        # about as long, by the times in tests/seconds.ts.
+        part: [1, 2, 3, 4, 5, 6]
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: openrev
+          POSTGRES_PASSWORD: openrev
+          POSTGRES_DB: openrev_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U openrev"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: PostgreSQL doesn't wait for the disk
+        run: |
+          psql "$TEST_DATABASE_URL" -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET synchronous_commit = off" -c "ALTER SYSTEM SET full_page_writes = off" -c "SELECT pg_reload_conf()"
+        env:
+          TEST_DATABASE_URL: postgres://openrev:openrev@localhost:5432/openrev_test
+      - run: npm test -- --shard=${{ matrix.part }}/${{ strategy.job-total }}
+        env:
+          TEST_DATABASE_URL: postgres://openrev:openrev@localhost:5432/openrev_test
+
+  build:
+    name: Typecheck & build
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -33,9 +72,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
-        env:
-          TEST_DATABASE_URL: postgres://openrev:openrev@localhost:5432/openrev_test
       - run: npm run build
       - name: Smoke test the Node server
         run: |
@@ -52,16 +88,58 @@ jobs:
           for i in $(seq 1 30); do curl -sf http://localhost:3001/api/health && break; sleep 1; done
           curl -sf http://localhost:3001/api/health | grep -q '"platform":"vercel"'
 
+  # The file that changes a page before it shows, where most phones and the rest of the browsers would run it.
+  browsers:
+    name: Tests on a page (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [webkit, firefox]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright-core install --with-deps ${{ matrix.browser }}
+      - run: npx vitest run tests/tests-head.test.ts tests/tests-frameworks.test.ts
+        env:
+          BROWSER: ${{ matrix.browser }}
+
+  # The check that pull requests need, by this name. It has to run whatever happens to the others: GitHub skips a job
+  # when one that it needs fails, and a skipped check counts as passed.
+  test:
+    name: Typecheck, test & build
+    if: always()
+    needs: [tests, build, browsers]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every part has passed
+        env:
+          TESTS: ${{ needs.tests.result }}
+          BUILD: ${{ needs.build.result }}
+          BROWSERS: ${{ needs.browsers.result }}
+        run: |
+          echo "Tests: $TESTS. Typecheck and build: $BUILD. Tests on a page: $BROWSERS."
+          [ "$TESTS" = success ] && [ "$BUILD" = success ] && [ "$BROWSERS" = success ]
+
   docker:
     name: Docker build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with:
           context: .
           push: false
+          # Both, as in docker-publish.yml: arm64 can fail on its own.
+          platforms: linux/amd64,linux/arm64
           tags: openrev:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max

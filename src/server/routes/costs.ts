@@ -150,8 +150,8 @@ const conflictField = {
 };
 
 /** The API description of /costs, for routes/openapi.ts. */
-export function costPaths(rangeParams: object[], ok: (description: string) => object) {
-  const id = [{ name: "id", in: "path", required: true, schema: { type: "string" } }];
+export function costPaths(rangeParams: object[], websiteId: object, ok: (description: string) => object) {
+  const id = [{ name: "id", in: "path", required: true, schema: { type: "string" } }, websiteId];
   const conflict = { 409: { description: "There's already a cost for this on these days; `data.conflict` is the first one, with their number and total in `conflict_count` and `conflict_total`" }, 422: { description: "The cost can't be read" } };
   const body = (properties: object, required?: string[]) => ({ required: true, content: { "application/json": { schema: { type: "object", ...(required ? { required } : {}), properties } } } });
   return {
@@ -163,6 +163,7 @@ export function costPaths(rangeParams: object[], ok: (description: string) => ob
       },
       post: {
         summary: "Add a cost, or up to 500 as `costs`. A cost sent again replaces the first one, and never counts twice.",
+        parameters: [websiteId],
         requestBody: body({
           ...costFields,
           id: idField,
