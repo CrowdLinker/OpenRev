@@ -153,7 +153,7 @@ describe("text from outside in messages", () => {
       await deliver(rt, "email", { email: "a@team.example" }, message, site);
       expect(emails.pop()!.text).toContain(`👤 Ann · ${email}\n`);
       await deliver(rt, "slack", { url: HOOK }, message, site);
-      expect(hooks.pop()!.text).toContain(`Ann · ${email.replace("&", "&amp;")}\n`);
+      expect(hooks.pop()!.text).toContain(`Ann · ${email.replaceAll("&", "&amp;")}\n`);
     }
     expect(lines).toContain("💳 stripe · renewal");
     expect(lines.map((l) => l.replaceAll("\u200b", ""))).toContain('📣 Source: news.example (Referral) · campaign "news.example"');
