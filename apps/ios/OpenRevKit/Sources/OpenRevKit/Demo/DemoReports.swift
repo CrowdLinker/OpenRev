@@ -534,7 +534,7 @@ struct DemoReports {
 
     // MARK: People
 
-    private func visitorID(_ visitor: Int32) -> String { DemoWorld.id("visitor", catalog.id, Int(visitor)) }
+    func visitorID(_ visitor: Int32) -> String { DemoWorld.id("visitor", catalog.id, Int(visitor)) }
     private func visitID(_ index: Int) -> String { DemoWorld.id("visit", catalog.id, index) }
 
     private func known(_ visitor: Int32) -> DemoWorld.Person? {

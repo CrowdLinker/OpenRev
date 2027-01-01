@@ -13,9 +13,13 @@ public struct Report<Value: Decodable & Sendable>: Decodable, Sendable {
     public let next: String?
     /// Whether this key may stop tests and turn flags on and off. Only the answers about tests say so.
     public let canChange: Bool
+    /// Whether the website records its visits now. Nil where that isn't the question.
+    public let isOn: Bool?
+    /// Whether a list goes on. Nil when the server doesn't say.
+    public let hasMore: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case data, currency, range, previous, next
+        case data, currency, range, previous, next, on, more
         case previousRange = "previous_range"
         case canChange = "can_change"
     }
@@ -34,6 +38,8 @@ public struct Report<Value: Decodable & Sendable>: Decodable, Sendable {
         previous = try? c.decodeIfPresent(Metrics.self, forKey: .previous)
         next = c.text(.next)
         canChange = c.flag(.canChange)
+        isOn = c.number(.on).map { $0 != 0 }
+        hasMore = c.number(.more).map { $0 != 0 }
         if let bounds = try? c.decodeIfPresent(Bounds.self, forKey: .previousRange), bounds.to >= bounds.from {
             previousRange = DateInterval(
                 start: Date(timeIntervalSince1970: bounds.from / 1000), end: Date(timeIntervalSince1970: bounds.to / 1000))

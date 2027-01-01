@@ -36,17 +36,24 @@ public struct Client: Sendable {
 
     /// The last answer to this read, however old.
     public func saved<Value>(_ endpoint: Endpoint<Value>) async -> Loaded<Value>? {
-        guard let entry = await cache?.read(key(endpoint)), let report = try? Self.decode(Report<Value>.self, entry.data) else { return nil }
+        guard endpoint.isKept, let entry = await cache?.read(key(endpoint)), let report = try? Self.decode(Report<Value>.self, entry.data) else { return nil }
         return Loaded(report: report, date: entry.date)
     }
 
     public func load<Value>(_ endpoint: Endpoint<Value>) async throws -> Loaded<Value> {
+        let (data, asked) = try await answer(to: endpoint)
+        guard let report = try? Self.decode(Report<Value>.self, data) else { throw LoadProblem.unreadable }
+        if endpoint.isKept { await cache?.write(data, for: key(endpoint), date: asked) }
+        return Loaded(report: report, date: asked)
+    }
+
+    /// The server's answer as it came, and when it was asked for.
+    func answer<Value>(to endpoint: Endpoint<Value>) async throws -> (data: Data, asked: Date) {
         // What this answer says can't be newer than the question: that decides which day it belongs to, and whether it was
         // asked before something was forgotten.
         let asked = Date.now
-        let data: Data
         do {
-            data = try await send("GET", "api/v1/" + endpoint.path, query: endpoint.query)
+            return (try await send("GET", "api/v1/" + endpoint.path, query: endpoint.query), asked)
         } catch let problem as LoadProblem {
             // What someone may no longer see must not come back from the cache, now or offline.
             switch problem {
@@ -57,9 +64,11 @@ public struct Client: Sendable {
             }
             throw problem
         }
-        guard let report = try? Self.decode(Report<Value>.self, data) else { throw LoadProblem.unreadable }
-        await cache?.write(data, for: key(endpoint), date: asked)
-        return Loaded(report: report, date: asked)
+    }
+
+    /// A picture or a part of a recording. Never kept on the device.
+    func file(_ path: String, websiteID: String?) async throws -> Data {
+        try await send("GET", "api/v1/" + path, query: websiteID.map { [URLQueryItem(name: "websiteId", value: $0)] } ?? [], accept: "*/*")
     }
 
     /// Deletes this client's token on the server. Only for tokens the app got by pairing, which nothing else uses.
@@ -69,10 +78,21 @@ public struct Client: Sendable {
 
     /// Changes something, and answers how it is now. What was saved about tests is forgotten, so an old state can't come back.
     public func make(_ change: Change, forgetting endpoints: [Endpoint<Rows<SiteTest>>] = []) async throws -> SiteTest {
-        let data = try await send(change.method, "api/v1/" + change.path, query: change.query, body: change.body.map { try JSONEncoder().encode($0) })
+        let data = try await send(change)
         for endpoint in endpoints { await cache?.remove(key(endpoint)) }
         guard let report = try? Self.decode(Report<SiteTest>.self, data) else { throw LoadProblem.unreadable }
         return report.data
+    }
+
+    /// Presses a button on a page that the server brings along, and answers what it says to that.
+    public func press(_ action: SectionAction, filledIn: [String: String] = [:], websiteID: String?) async throws -> String? {
+        struct Said: Decodable, Sendable { let message: String? }
+        let data = try await send(.press(action, filledIn: filledIn, websiteID: websiteID))
+        return (try? Self.decode(Report<Said>.self, data))?.data.message
+    }
+
+    private func send(_ change: Change) async throws -> Data {
+        try await send(change.method, "api/v1/" + change.path, query: change.query, body: change.body.map { try JSONEncoder().encode($0) })
     }
 
     private func key<Value>(_ endpoint: Endpoint<Value>) -> ResponseCache.Key {
@@ -86,11 +106,11 @@ public struct Client: Sendable {
         let error: Detail?
     }
 
-    private func send(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
+    private func send(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil, accept: String = "application/json") async throws -> Data {
         var request = URLRequest(url: address.appending(path, query: query))
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(accept, forHTTPHeaderField: "Accept")
         if let body {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")

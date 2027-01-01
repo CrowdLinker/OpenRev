@@ -15,6 +15,8 @@ public actor DemoTransport: Transport {
     private var worlds: [String: DemoWorld] = [:]
     /// Tests that were stopped and flags that were turned on or off, by website.
     private var changes: [String: DemoChanges] = [:]
+    /// Recordings and heatmaps, by website. They stay with the visits they were given first.
+    private var watching: [String: DemoWatching] = [:]
     private let clock: @Sendable () -> Date
     /// The day the visits lead up to, when it isn't the current one.
     private let writtenAt: Date?
@@ -36,7 +38,11 @@ public actor DemoTransport: Transport {
         let url = request.url ?? Self.address.url
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let query = Dictionary(items.compactMap { item in item.value.map { (item.name, $0) } }) { a, _ in a }
-        let (status, body) = answer(url.path().split(separator: "/").map(String.init), query, request.httpMethod ?? "GET", request.httpBody)
+        let path = url.path().split(separator: "/").map(String.init)
+        if let file = DemoWatching.file(Array(path.dropFirst(2)), website: query["websiteId"]) {
+            return (file, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/octet-stream"])!)
+        }
+        let (status, body) = answer(path, query, request.httpMethod ?? "GET", request.httpBody)
         let data = try JSONSerialization.data(withJSONObject: body)
         return (data, HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!)
     }
@@ -86,7 +92,8 @@ public actor DemoTransport: Transport {
                 if test["status"] as? String == "live" { changes[catalog.id, default: DemoChanges()].stopped[name] = now }
             case ("PATCH", nil):
                 guard test["kind"] as? String == "flag" else { return problem(409, "Only a flag can be turned on and off") }
-                guard let isOn = (body.flatMap { try? JSONDecoder().decode([String: Bool].self, from: $0) })?["on"] else { return problem(400, "Nothing to change") }
+                struct Turn: Decodable { let on: Bool }
+                guard let isOn = body.flatMap({ try? JSONDecoder().decode(Turn.self, from: $0) })?.on else { return problem(400, "Nothing to change") }
                 changes[catalog.id, default: DemoChanges()].flags[name] = isOn
             default: return problem(404, "Not found")
             }
@@ -94,6 +101,13 @@ public actor DemoTransport: Transport {
         }
         // Everything else can only be read.
         guard method == "GET" else { return problem(404, "Not found") }
+
+        if path.first == "recordings" || path.first == "heatmaps" {
+            let watching = self.watching[catalog.id] ?? DemoWatching(reports)
+            self.watching[catalog.id] = watching
+            guard let answer = watching.answer(Array(path), query, in: range) else { return problem(404, "Not found") }
+            return ok(answer.data, answer.extra)
+        }
 
         switch (path.first ?? "", path.dropFirst().first, path.count) {
         case ("analytics", "overview", 2):

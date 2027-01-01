@@ -4,10 +4,13 @@ import Foundation
 public struct Endpoint<Value: Decodable & Sendable>: Sendable, Hashable {
     public let path: String
     public let query: [URLQueryItem]
+    /// Whether the answer is kept on the device. Nothing of recordings, heatmaps and sections of the server's own is.
+    public let isKept: Bool
 
-    init(_ path: String, _ query: [URLQueryItem] = []) {
+    init(_ path: String, _ query: [URLQueryItem] = [], isKept: Bool = true) {
         self.path = path
         self.query = query
+        self.isKept = isKept
     }
 }
 
@@ -194,26 +197,78 @@ extension Endpoint {
 
     public static func test(_ key: String, websiteID: String?) -> Endpoint where Value == TestDetail { .init("tests/\(segment(key))", item("websiteId", websiteID)) }
 
+    /// The sections this server brings along, for this person. Most have none.
+    public static func sections(websiteID: String?) -> Endpoint where Value == Rows<ServerSection> { .init("sections", item("websiteId", websiteID), isKept: false) }
+
+    public static func sectionPage(_ path: SectionPath, websiteID: String?) -> Endpoint where Value == SectionPage {
+        .init(path.apiPath, item("websiteId", websiteID), isKept: false)
+    }
+
+    /// Recorded visits, the newest first. One visitor's are all of theirs, whenever they were.
+    public static func recordings(_ scope: Scope, show: RecordingShow = .all, device: VisitDevice? = nil, visitor: String? = nil, limit: Int = 50, offset: Int = 0) -> Endpoint
+    where Value == Rows<Recording> {
+        .init(
+            "recordings",
+            scope.unfiltered.parameters + item("show", show == .all ? nil : show.rawValue) + item("device", device?.rawValue) + item("visitor", visitor)
+                + item("limit", String(limit)) + item("offset", offset == 0 ? nil : String(offset)), isKept: false)
+    }
+
+    /// The pages whose clicks and scrolling were measured, with the page views of all devices.
+    public static func heatmapPages(_ scope: Scope) -> Endpoint where Value == HeatmapPages {
+        .init("heatmaps", scope.unfiltered.parameters, isKept: false)
+    }
+
+    /// What the player needs. It's given on as the server sent it.
+    static func recording(_ id: String, websiteID: String?) -> Endpoint where Value == WatchedRecording {
+        .init("recordings/\(segment(id))", item("websiteId", websiteID), isKept: false)
+    }
+
+    static func heatmap(_ path: String, device: VisitDevice?, _ scope: Scope) -> Endpoint where Value == WatchedHeatmap {
+        .init("heatmaps/page", scope.unfiltered.parameters + item("path", path) + item("device", device?.rawValue), isKept: false)
+    }
+
     /// A name as one part of a path.
-    fileprivate static func segment(_ name: String) -> String {
+    static func segment(_ name: String) -> String {
         name.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_."))) ?? name
     }
 }
 
-/// Something the app changes on the server. There are only these three, and each is asked about first.
+/// Something the app changes on the server. Each is asked about first: that a test stops, that a flag goes on or off, and
+/// the buttons on pages that a server brings along, if it says so.
 public struct Change: Sendable, Hashable {
+    enum Value: Encodable, Sendable, Hashable {
+        case flag(Bool), number(Int64), text(String)
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            switch self {
+            case .flag(let value): try container.encode(value)
+            case .number(let value): try container.encode(value)
+            case .text(let value): try container.encode(value)
+            }
+        }
+    }
+
     let method: String
     let path: String
     let query: [URLQueryItem]
-    /// Names and values that fit into JSON as they are.
-    let body: [String: Bool]?
+    let body: [String: Value]?
 
     /// Ends a running test for good, without a result. A test that's over stays as it is.
     public static func stop(_ test: SiteTest, websiteID: String?) -> Change {
         Change(method: "POST", path: "tests/\(Endpoint<SiteTest>.segment(test.key))/stop", query: item("websiteId", websiteID), body: nil)
     }
 
+    /// The server refuses when somebody changed the flag since it was read here.
     public static func turn(_ flag: SiteTest, on: Bool, websiteID: String?) -> Change {
-        Change(method: "PATCH", path: "tests/\(Endpoint<SiteTest>.segment(flag.key))", query: item("websiteId", websiteID), body: ["on": on])
+        var body: [String: Value] = ["on": .flag(on)]
+        if let version = flag.version { body["updated_at"] = .number(version) }
+        return Change(method: "PATCH", path: "tests/\(Endpoint<SiteTest>.segment(flag.key))", query: item("websiteId", websiteID), body: body)
+    }
+
+    /// A button on a page that the server brings along, with what somebody filled in.
+    public static func press(_ action: SectionAction, filledIn: [String: String], websiteID: String?) -> Change {
+        Change(
+            method: "POST", path: action.to.apiPath, query: item("websiteId", websiteID),
+            body: action.send.merging(filledIn) { _, filled in filled }.mapValues { .text($0) })
     }
 }

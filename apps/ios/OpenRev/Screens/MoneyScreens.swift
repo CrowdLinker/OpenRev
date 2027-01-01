@@ -54,7 +54,6 @@ struct ProfitCard: View {
         } accessory: {
             if reading.value?.hasCosts == true { NavigationLink("See all", value: Route.profit).font(.subheadline).accessibilityIdentifier("all-profit") }
         }
-        .accessibilityIdentifier("profit-card")
     }
 }
 
@@ -232,7 +231,6 @@ struct RetentionCard: View {
         } accessory: {
             if reading.value.map({ $0.total.subscribers > 0 }) == true { NavigationLink("See all", value: Route.retention).font(.subheadline).accessibilityIdentifier("all-retention") }
         }
-        .accessibilityIdentifier("retention-card")
     }
 }
 
@@ -322,7 +320,6 @@ struct FailedPaymentsCard: View {
         } accessory: {
             if reading.value?.isEmpty == false { NavigationLink("See all", value: Route.failedPayments).font(.subheadline).accessibilityIdentifier("all-failed-payments") }
         }
-        .accessibilityIdentifier("failed-payments-card")
     }
 }
 
@@ -480,7 +477,6 @@ struct TracedCard: View {
                 NavigationLink("Why not all", value: Route.traced).font(.subheadline).accessibilityIdentifier("all-traced")
             }
         }
-        .accessibilityIdentifier("traced-card")
     }
 }
 

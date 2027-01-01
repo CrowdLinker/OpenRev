@@ -442,10 +442,12 @@ public struct TracedReport: Decodable, Sendable {
         public let label: String?
         public let why: String?
         public let fix: String?
+        /// A page that says how, on the web.
+        public let guide: URL?
         public var id: String { "\(code) \(provider)" }
 
         enum CodingKeys: String, CodingKey {
-            case provider, label, why, fix
+            case provider, label, why, fix, guide
             case code = "reason"
         }
 
@@ -457,6 +459,7 @@ public struct TracedReport: Decodable, Sendable {
             label = c.text(.label)
             why = c.text(.why)
             fix = c.text(.fix)
+            guide = c.link(.guide)
         }
     }
 

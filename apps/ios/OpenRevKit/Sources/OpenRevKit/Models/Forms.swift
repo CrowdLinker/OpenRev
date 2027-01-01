@@ -185,9 +185,12 @@ public struct FormResults: Decodable, Sendable {
     /// Too few people to compare the answers.
     public let isEarly: Bool
     public let isHidden: Bool
+    /// Whether this person may read what single visitors answered. Nil from servers that don't say.
+    public let canReadAnswers: Bool?
 
     enum CodingKeys: String, CodingKey {
         case form, questions, totals
+        case canReadAnswers = "can_read_answers"
         case isEarly = "early"
         case isHidden = "hidden"
     }
@@ -199,6 +202,7 @@ public struct FormResults: Decodable, Sendable {
         totals = c.part(.totals)
         isEarly = c.flag(.isEarly)
         isHidden = c.flag(.isHidden)
+        canReadAnswers = c.number(.canReadAnswers).map { $0 != 0 }
     }
 }
 

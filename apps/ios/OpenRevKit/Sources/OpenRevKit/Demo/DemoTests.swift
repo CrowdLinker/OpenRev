@@ -96,7 +96,7 @@ struct DemoTests {
             "versions": [
                 ["name": isFlag ? "off" : "original", "share_percent": 100 - test.share], ["name": isFlag ? "on" : "new", "share_percent": test.share],
             ], "started_at": started ?? NSNull(), "ends_at": started.flatMap { start in test.weeks.map { start + Int64($0) * 7 * DemoWorld.dayLength } } ?? NSNull(),
-            "ended_at": ended ?? NSNull(), "kept_at": NSNull(), "outcome": outcome?.text ?? NSNull(), "outcome_code": outcome?.code ?? NSNull(),
+            "ended_at": ended ?? NSNull(), "kept_at": NSNull(), "updated_at": ended ?? started ?? now, "outcome": outcome?.text ?? NSNull(), "outcome_code": outcome?.code ?? NSNull(),
         ]
     }
 
@@ -104,9 +104,22 @@ struct DemoTests {
 
     func detail(_ key: String) -> JSON? {
         guard let test = catalog.tests.first(where: { $0.key == key || json($0)["id"] as? String == key }) else { return nil }
-        var answer: JSON = ["test": json(test)]
+        var answer: JSON = ["test": json(test), "ask": ask(test)]
         if test.kind == "test" { answer["report"] = report(test) }
         return answer
+    }
+
+    private func ask(_ test: DemoTest) -> JSON {
+        func question(_ title: String, _ text: String, _ button: String) -> JSON { ["title": title, "text": text, "button": button] }
+        switch (test.kind, status(test)) {
+        case ("flag", "live"):
+            return ["off": question("Turn the flag off", "Within about 90 seconds, nobody has it any more. A page that's open keeps it until it's loaded again.", "Turn off")]
+        case ("flag", _): return ["on": question("Turn the flag on", "\(test.share)% of your visitors get it within about 90 seconds.", "Turn on")]
+        case (_, "live"):
+            let text = "It ends without a result, and can't go on later. If the numbers just look good or bad so far, let it run: that often changes, and a test that does clear harm stops by itself."
+            return ["stop": question("Stop the test", text, "Stop it")]
+        default: return [:]
+        }
     }
 
     private func report(_ test: DemoTest) -> JSON {
@@ -131,7 +144,7 @@ struct DemoTests {
             case (_, "new"):
                 (
                     "The new version won",
-                    "More visitors \(did): \(rates). Build the change into your website. Until then, you can show the new version to everyone from here."
+                    "More visitors \(did): \(rates). Build the change into your website. Until then, you can show the new version to everyone in OpenRev's dashboard."
                 )
             default:
                 (
@@ -141,7 +154,7 @@ struct DemoTests {
             }
         var json: JSON = [
             "state": state, "verdict": (state == "decided" ? test.verdict : nil) ?? NSNull(), "answer": words.0, "advice": words.1, "goal": test.goal ?? NSNull(),
-            "early": final.map { now < $0 } ?? false, "decides_at": decides ?? NSNull(), "final_at": final ?? NSNull(), "counts": "visitors", "problem": NSNull(), "late": 0, "late_many": false,
+            "early": final.map { now < $0 } ?? false, "decides_at": decides ?? NSNull(), "final_at": final ?? NSNull(), "counts": "visitors", "warnings": [String](),
         ]
         let sides = [("original", a), ("new", b)]
         guard state != "running" else {

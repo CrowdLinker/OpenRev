@@ -149,6 +149,11 @@ struct NewReportTests {
         #expect(news.map(\.key) == ["yearly-first"])
         let report = try #require(try await client.load(.test("yearly-first", websiteID: "demo-lumen")).value.report)
         #expect(report.verdict == .new && report.isEarly && report.versions.count == 2 && report.moneyDifference != nil)
+        func step(_ key: String) async throws -> TestDetail { try await client.load(.test(key, websiteID: "demo-lumen")).value }
+        #expect(try await step("shorter-signup").step == .stop)
+        #expect(try await step("new-editor").step == .off)
+        #expect(try await step("winter-banner").question?.button == "Turn on")
+        #expect(try await step("yearly-first").step == nil)
     }
 
     /// Whoever looks at a running test must not see who's ahead, whatever a server sends.
@@ -181,11 +186,12 @@ struct NewReportTests {
 
     /// What goes over the wire, and that an old list isn't shown after a change.
     @Test func changeRequests() async throws {
+        struct Turn: Decodable, Equatable { let on: Bool, updated_at: Int64 }
         final class Recorder: Transport, @unchecked Sendable {
             var requests: [URLRequest] = []
             func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
                 requests.append(request)
-                let test = #"{"id":"t1","key":"a b","kind":"flag","name":"A","status":"live","versions":[]}"#
+                let test = #"{"id":"t1","key":"a b","kind":"flag","name":"A","status":"live","updated_at":1790000000123,"versions":[]}"#
                 let list = request.httpMethod == "GET" || request.httpMethod == nil
                 return (
                     Data(#"{"status":"success","data":\#(list ? "[\(test)]" : test)}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
@@ -201,8 +207,24 @@ struct NewReportTests {
         _ = try await client.make(.stop(test, websiteID: nil))
         let (turn, stop) = (recorder.requests[1], recorder.requests[2])
         #expect(turn.httpMethod == "PATCH" && turn.url?.absoluteString.hasSuffix("/api/v1/tests/a%20b?websiteId=s1") == true)
-        #expect(turn.httpBody.map { String(decoding: $0, as: UTF8.self) } == #"{"on":false}"# && turn.value(forHTTPHeaderField: "Content-Type") == "application/json")
+        #expect(try JSONDecoder().decode(Turn.self, from: turn.httpBody ?? Data()) == Turn(on: false, updated_at: 1_790_000_000_123))
+        #expect(turn.value(forHTTPHeaderField: "Content-Type") == "application/json")
         #expect(stop.httpMethod == "POST" && stop.url?.absoluteString.hasSuffix("/api/v1/tests/a%20b/stop") == true && stop.httpBody == nil)
+    }
+
+    /// A test that shows its winner to everyone can show the original again, and a newer server's steps are left out.
+    @Test func questions() throws {
+        let asked = #"{"title":"Show the original again","text":"…","button":"Show it"}"#
+        func detail(_ kind: String, _ status: String, _ ask: String) throws -> TestDetail {
+            try decode(TestDetail.self, #"{"test":{"id":"t","key":"t","kind":"\#(kind)","name":"T","status":"\#(status)","versions":[]},"ask":\#(ask)}"#).data
+        }
+        let kept = try detail("test", "kept", #"{"stop":\#(asked)}"#)
+        #expect(kept.step == .stop && kept.question?.title == "Show the original again")
+        #expect(try detail("test", "ended", #"{"again":\#(asked)}"#).step == nil)
+        #expect(try detail("test", "live", "{}").step == nil)
+        #expect(try detail("flag", "draft", #"{"on":{"title":"Only half a question"}}"#).step == nil)
+        let report = try decode(TestReport.self, #"{"state":"decided","answer":"A","advice":"","versions":[],"warnings":["One","Two"]}"#).data
+        #expect(report.warnings == ["One", "Two"])
     }
 
     /// Servers will know outcomes and kinds of things that this version doesn't.

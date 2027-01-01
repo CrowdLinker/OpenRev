@@ -59,6 +59,8 @@ public struct SiteTest: Decodable, Sendable, Hashable, Identifiable {
     /// A sentence to show.
     public let outcome: String?
     public let outcomeCode: Outcome?
+    /// When it was last changed, in the server's own numbers.
+    let version: Int64?
 
     enum CodingKeys: String, CodingKey {
         case id, key, kind, name, about, status, pages, goal, weeks, versions, outcome
@@ -66,6 +68,7 @@ public struct SiteTest: Decodable, Sendable, Hashable, Identifiable {
         case ends = "ends_at"
         case ended = "ended_at"
         case outcomeCode = "outcome_code"
+        case version = "updated_at"
     }
 
     public init(from decoder: Decoder) throws {
@@ -88,6 +91,7 @@ public struct SiteTest: Decodable, Sendable, Hashable, Identifiable {
         ended = c.date(.ended)
         outcome = c.text(.outcome)
         outcomeCode = c.text(.outcomeCode).map { Outcome(rawValue: $0) ?? .other }
+        version = c.number(.version).flatMap { Int64(exactly: $0) }
     }
 
     public var isOn: Bool { status == .live }
@@ -144,7 +148,7 @@ public struct TestReport: Decodable, Sendable, Hashable {
     }
 
     public struct Difference: Decodable, Sendable, Hashable {
-        /// 0.67 is 67% more.
+        /// 0.67 is 67% more. Of money it's an amount per visitor, in minor units.
         public let change: Double?
         public let low: Double?
         public let high: Double?
@@ -174,17 +178,13 @@ public struct TestReport: Decodable, Sendable, Hashable {
     public let conversions: Int?
     public let difference: Difference?
     public let moneyDifference: Difference?
-    /// The numbers can't be trusted.
-    public let hasProblem: Bool
-    /// Amounts aren't there yet: older payments are still being converted.
-    public let isConverting: Bool
-    /// A page that OpenRev can't look at.
-    public let unwatched: String?
+    /// What to know about the numbers, in sentences to show.
+    public let warnings: [String]
     /// Purchases decide, and this person can't see revenue.
     public let isHidden: Bool
 
     enum CodingKeys: String, CodingKey {
-        case state, verdict, answer, advice, versions, conversions, difference, counts, problem, converting, unwatched, hidden
+        case state, verdict, answer, advice, versions, conversions, difference, counts, warnings, hidden
         case isEarly = "early"
         case decides = "decides_at"
         case final = "final_at"
@@ -210,9 +210,7 @@ public struct TestReport: Decodable, Sendable, Hashable {
         conversions = c.count(.conversions)
         difference = isOver ? c.part(.difference) : nil
         moneyDifference = isOver ? c.part(.moneyDifference) : nil
-        hasProblem = c.text(.problem) != nil
-        isConverting = c.flag(.converting)
-        unwatched = c.text(.unwatched)
+        warnings = c.list(.warnings)
         isHidden = c.flag(.hidden)
     }
 
@@ -220,15 +218,37 @@ public struct TestReport: Decodable, Sendable, Hashable {
 }
 
 public struct TestDetail: Decodable, Sendable, Hashable {
+    /// What somebody can do with it now.
+    public enum Step: String, Sendable, Hashable, CaseIterable { case stop, on, off }
+
+    /// What to ask before it happens, in the server's words.
+    public struct Question: Decodable, Sendable, Hashable {
+        public let title: String
+        public let text: String
+        public let button: String
+    }
+
+    private struct Questions: Decodable {
+        let stop: Question?
+        let on: Question?
+        let off: Question?
+    }
+
     public let test: SiteTest
     /// Nil for flags and drafts.
     public let report: TestReport?
+    /// Nil when nothing can be done, or not by this person.
+    public let step: Step?
+    public let question: Question?
 
-    enum CodingKeys: String, CodingKey { case test, report }
+    enum CodingKeys: String, CodingKey { case test, report, ask }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         test = try c.decode(SiteTest.self, forKey: .test)
         report = c.part(.report)
+        let asks: Questions? = c.part(.ask)
+        let isFlag = test.kind == .flag
+        if isFlag, let on = asks?.on { (step, question) = (.on, on) } else if isFlag, let off = asks?.off { (step, question) = (.off, off) } else if !isFlag, let stop = asks?.stop { (step, question) = (.stop, stop) } else { (step, question) = (nil, nil) }
     }
 }

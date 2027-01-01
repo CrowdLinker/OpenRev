@@ -11,7 +11,8 @@ let package = Package(
         .executable(name: "openrev-demo-data", targets: ["openrev-demo-data"]),
     ],
     targets: [
-        .target(name: "OpenRevKit"),
+        // The demo's recordings and heatmaps are files: scripts/update-player.sh takes them from OpenRev.
+        .target(name: "OpenRevKit", resources: [.copy("Demo/Watch")]),
         // Writes the demo's visits and payments as rows for a real OpenRev database (scripts/test-server.mjs loads them).
         .executableTarget(name: "openrev-demo-data", dependencies: ["OpenRevKit"]),
         .testTarget(name: "OpenRevKitTests", dependencies: ["OpenRevKit"]),

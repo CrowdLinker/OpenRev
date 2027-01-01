@@ -1,0 +1,82 @@
+{
+  "status": "success",
+  "data": {
+    "recording": {
+      "id": "demo-recording-1",
+      "started_at": -7200000,
+      "ended_at": -7059000,
+      "entry_page": "/",
+      "parts": 4,
+      "bytes": 22749,
+      "pages": 4,
+      "clicks": 13,
+      "errors": 0,
+      "rage_clicks": 0,
+      "dead_clicks": 0,
+      "goals": 3,
+      "checkout": true,
+      "paid": true,
+      "visitor_id": "demo-visitor-1",
+      "source": "Google",
+      "channel": "Organic Search",
+      "country": "DE",
+      "city": "Berlin",
+      "device": "mobile",
+      "browser": "Safari",
+      "os": "iOS"
+    },
+    "events": [
+      {
+        "ts": -7200000,
+        "type": "pageview",
+        "name": null,
+        "path": "/"
+      },
+      {
+        "ts": -7168000,
+        "type": "pageview",
+        "name": null,
+        "path": "/pricing"
+      },
+      {
+        "ts": -7148000,
+        "type": "goal",
+        "name": "pricing_toggle_annual",
+        "path": "/pricing"
+      },
+      {
+        "ts": -7120000,
+        "type": "pageview",
+        "name": null,
+        "path": "/signup"
+      },
+      {
+        "ts": -7098000,
+        "type": "goal",
+        "name": "signup",
+        "path": "/signup"
+      },
+      {
+        "ts": -7076000,
+        "type": "goal",
+        "name": "checkout_started",
+        "path": "/signup"
+      },
+      {
+        "ts": -7068000,
+        "type": "pageview",
+        "name": null,
+        "path": "/checkout/success"
+      }
+    ],
+    "payments": [
+      {
+        "ts": -7067500,
+        "type": "new",
+        "revenue": 4900
+      }
+    ],
+    "others": []
+  },
+  "currency": "USD"
+}

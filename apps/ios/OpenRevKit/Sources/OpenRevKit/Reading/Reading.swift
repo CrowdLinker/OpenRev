@@ -95,6 +95,8 @@ import Observation
     public private(set) var currency: String?
     /// What the list covers.
     public private(set) var range: RangeInfo?
+    /// See `Report`.
+    public private(set) var isOn: Bool?
     private var turn = 0
     private var owner: String?
     private var first: Endpoint<Rows<Item>>?
@@ -165,6 +167,7 @@ import Observation
                 items = page
                 currency = answer.report.currency
                 range = answer.report.range
+                isOn = answer.report.isOn
                 date = answer.date
                 isConfirmed = true
             } else {
@@ -172,7 +175,7 @@ import Observation
                 let known = Set(items.map(\.id))
                 items += page.filter { !known.contains($0.id) }
             }
-            hasMore = page.count == Self.pageSize
+            hasMore = answer.report.hasMore ?? (page.count == Self.pageSize)
             hasLoaded = true
             isOutdated = false
             problem = nil
