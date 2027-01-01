@@ -550,7 +550,7 @@ function withoutEmailRows(rows: BreakdownRow[]): BreakdownRow[] {
   return [...merged.values()];
 }
 
-/** A visit's last time can be a little before its last page: when the database was busy, pages can be stored out of order. */
+/** A visit can begin a little after its first page, or end a little before its last: when the database was busy, pages can be stored out of order. */
 const LATE = 60 * 60 * 1000;
 
 /**
@@ -721,7 +721,7 @@ export async function breakdown(
           from: `sessions s CROSS JOIN events e
        WHERE s.site_id = ? AND s.last_seen_at >= ? AND s.started_at + 0 < ?${f.sql}
          AND e.session_id = s.id AND e.site_id || '' = ? AND COALESCE(e.type, '') = 'pageview' AND e.ts + 0 >= ? AND e.ts + 0 < ?`,
-          params: [q.site.id, q.range.from - LATE, q.range.to, ...f.params, ...base],
+          params: [q.site.id, q.range.from - LATE, q.range.to + LATE, ...f.params, ...base],
         }
       : {
           from: `events e ${needsJoin ? "JOIN sessions s ON s.id = e.session_id" : ""}

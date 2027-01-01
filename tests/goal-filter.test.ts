@@ -64,6 +64,8 @@ describe.each([
       await visit(`server-${n}`, r.from + DAY / 2, r.from + DAY / 2, 2, [[r.from + DAY / 2, "pageview", "/server"], [r.from + 9 * DAY, "goal", "server_goal"], [r.from - 50 * DAY, "goal", "signup"]]);
       // Stored out of order: the visit's last time is a little before its last page.
       await visit(`order-${n}`, r.from - 5 * MINUTE, r.from - MINUTE, 1, [[r.from - 5 * MINUTE, "goal", "signup"], [r.from + MINUTE, "pageview", "/order"]]);
+      // The same at the end: the page comes just before the range ends, and its visit was stored as beginning just after.
+      await visit(`first-${n}`, r.to + 2000, r.to + 2000, 1, [[r.to - 1000, "pageview", "/first"], [r.to + 2000, "goal", "signup"]]);
     }
     const numbers = <T>(rows: Record<string, unknown>[], ...keys: string[]) => rows.map((r) => ({ ...r, ...Object.fromEntries(keys.map((k) => [k, Number(r[k])])) })) as T;
     sessions = numbers(await db.all("SELECT id, visitor_id, started_at, country, pageviews FROM sessions"), "started_at", "pageviews");
@@ -107,7 +109,7 @@ describe.each([
   it("knows the visits that only touch the range", async () => {
     const r = RANGES["the last 20 days"];
     const paths = (await stats.breakdown(db, { site, range: r, filters: FILTERS.signup }, "page", { limit: 1000 })).map((x) => x.value);
-    expect(paths).toEqual(expect.arrayContaining(["/edge", "/server", "/order"]));
+    expect(paths).toEqual(expect.arrayContaining(["/edge", "/server", "/order", "/first"]));
   });
 });
 
