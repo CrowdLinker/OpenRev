@@ -60,6 +60,12 @@ jobs:
       - name: Screens and lint
         working-directory: apps/android
         run: ./gradlew :app:recordRoborazziDebug :app:lintDebug --stacktrace
+      # google-play.yml does the same with the real key.
+      - name: Rehearse the bundle for Google Play
+        working-directory: apps/android
+        run: |
+          ./gradlew :app:bundleRelease -PversionCode=2 --stacktrace
+          scripts/sign-bundle.sh rehearse app/build/outputs/bundle/release/app-release.aab
       - name: The kit, against a real OpenRev
         run: |
           npm ci && npm run build
@@ -143,8 +149,9 @@ jobs:
         timeout-minutes: 25
         run: |
           key() { python3 -c "import json; print(json.load(open('apps/android/.test-server/server.json'))['$1'])"; }
-          # 10.0.2.2 is this machine, as the emulator sees it.
-          adb shell am instrument -w -e server 10.0.2.2:4100 -e ownerToken "$(key ownerToken)" -e viewerToken "$(key viewerToken)" -e formerToken "$(key formerToken)" \
+          # The app only uses plain http for its own device, so this machine's port becomes the emulator's.
+          adb reverse tcp:4100 tcp:4100
+          adb shell am instrument -w -e server 127.0.0.1:4100 -e ownerToken "$(key ownerToken)" -e viewerToken "$(key viewerToken)" -e formerToken "$(key formerToken)" \
             -e ownerCookie "'$(key ownerCookie)'" com.crowdlinker.openrev.device/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/tests.log"
           # adb says 0 whatever happened.
           grep -qE '^OK \([0-9]+ tests\)' "$RUNNER_TEMP/tests.log"

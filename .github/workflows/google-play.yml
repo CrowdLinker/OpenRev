@@ -1,0 +1,111 @@
+name: Google Play bundle
+
+# Builds the Android app for Google Play and signs it. It uploads nothing: the bundle is then in the run's artifacts, and a
+# person puts it into the Play Console. It starts by hand from main, or with a push to android-app that changes
+# apps/android/PlayStore/upload, and only with the secrets of the "google-play" environment: apps/android/PlayStore/release.md
+# says how to set that up for your own account.
+on:
+  push:
+    branches: [android-app]
+    paths: [apps/android/PlayStore/upload]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit of main to build (empty for the newest)
+        required: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: google-play
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/android-app')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || 'main' }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Choose the commit
+        id: commit
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          if [ -n "$COMMIT" ]; then
+            if ! [[ "$COMMIT" =~ ^[0-9a-f]{7,40}$ ]]; then echo "::error::That isn't a commit's id."; exit 1; fi
+            if ! git merge-base --is-ancestor "$COMMIT" HEAD; then echo "::error::That commit isn't in main."; exit 1; fi
+            git checkout --quiet --detach "$COMMIT"
+          fi
+          if [ ! -s apps/android/PlayStore/upload ]; then echo "::error::apps/android/PlayStore/upload is gone or empty, so nothing is built."; exit 1; fi
+          git log -1 --format="%h %s" | tee -a "$GITHUB_STEP_SUMMARY"
+          cat apps/android/PlayStore/upload | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # Google Play takes each version code once. Runs are counted, and so are their attempts.
+      - name: Build the bundle
+        working-directory: apps/android
+        run: |
+          code=$((GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT))
+          ./gradlew :app:bundleRelease -PversionCode=$code --stacktrace
+          echo "Version code $code" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned
+          path: apps/android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 7
+
+  # A machine of its own, on which nothing was built: the key never meets Gradle, its plugins or the libraries.
+  sign:
+    name: Sign
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: google-play
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign
+        env:
+          UPLOAD_KEY: ${{ secrets.UPLOAD_KEY }}
+          UPLOAD_KEY_PASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
+        run: |
+          mkdir "$RUNNER_TEMP/signed"
+          apps/android/scripts/sign-bundle.sh sign "$RUNNER_TEMP/unsigned/app-release.aab" "$RUNNER_TEMP/signed/OpenRev.aab" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenRev-for-Google-Play
+          path: ${{ runner.temp }}/signed/OpenRev.aab
+          if-no-files-found: error
+          retention-days: 30

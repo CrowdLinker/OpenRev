@@ -18,7 +18,8 @@ android {
         minSdk = 26
         // From 37 on, Android asks people for a permission before an app can reach servers on the local network.
         targetSdk = 36
-        versionCode = 1
+        // Google Play takes each number once: google-play.yml counts.
+        versionCode = providers.gradleProperty("versionCode").map(String::toInt).getOrElse(1)
         versionName = "1.0"
         // The app's own texts are English. Libraries' other languages would mix with them.
         androidResources.localeFilters += "en"
