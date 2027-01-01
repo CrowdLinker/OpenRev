@@ -53,6 +53,8 @@ final class WatchingUITests: AppTestCase {
             XCUIDevice.shared.orientation = .portrait
             Thread.sleep(forTimeInterval: 4)
             wait(button, 40)
+            // The tabs are hidden here.
+            back()
         }
     }
 
