@@ -88,6 +88,7 @@ private final class Player: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let failed: () -> Void
     private var hasLoaded = false
     private var isOpen = false
+    private var isActive = true
     private var patience: Task<Void, Never>?
     private var files: [Task<Void, Never>] = []
 
@@ -138,6 +139,7 @@ private final class Player: NSObject, WKNavigationDelegate, WKUIDelegate {
             self.isDark = isDark
             if isOpen { view.evaluateJavaScript("openrevPlayer.theme(\(Self.literal(isDark ? "dark" : "light")))", completionHandler: nil) }
         }
+        self.isActive = isActive
         if !isActive, isOpen { view.evaluateJavaScript("openrevPlayer.pause()", completionHandler: nil) }
     }
 
@@ -157,6 +159,8 @@ private final class Player: NSObject, WKNavigationDelegate, WKUIDelegate {
             isOpen = true
             patience?.cancel()
             view.evaluateJavaScript("openrevPlayer.open(JSON.parse(\(Self.literal(input))))", completionHandler: nil)
+            // Somebody left while the page was loading: nothing plays while nobody looks.
+            if !isActive { view.evaluateJavaScript("openrevPlayer.pause()", completionHandler: nil) }
         case "file":
             guard isOpen, let name = message.name else { return }
             files.append(

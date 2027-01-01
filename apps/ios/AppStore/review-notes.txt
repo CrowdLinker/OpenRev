@@ -13,7 +13,7 @@ HOW TO TEST WITH A REAL OPENREV
 On the first screen, tap "Connect your OpenRev" and enter:
 Address: <address>
 Token: <token>
-It has made-up data only. <the token can only read>
+It has made-up data only. <what the token may do>
 
 PERMISSIONS
 Camera: only to scan the code that connects the app to an OpenRev. Nothing is recorded. Typing an address and a token works instead.
