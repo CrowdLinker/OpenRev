@@ -9,7 +9,7 @@ plugins {
 }
 
 // The same as OpenRev.VERSION: `checkVersion` compares them.
-version = "0.2.0"
+version = "0.3.0"
 group = "io.github.crowdlinker"
 
 android {
@@ -66,7 +66,7 @@ tasks.named("preBuild") { dependsOn(checkVersion) }
 
 // The shared cases are read by the tests, so a change in them must run the tests again.
 tasks.withType<Test>().configureEach {
-    inputs.file(rootProject.file("../sdk-cases/cases.json")).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir(rootProject.file("../sdk-cases")).withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 mavenPublishing {

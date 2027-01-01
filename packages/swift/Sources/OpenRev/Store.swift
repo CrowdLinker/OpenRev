@@ -45,6 +45,7 @@ struct Store {
     private var state: URL { folder.appendingPathComponent("state.json") }
     private var events: URL { folder.appendingPathComponent("events", isDirectory: true) }
     private var tests: URL { folder.appendingPathComponent("tests.json") }
+    private var forms: URL { folder.appendingPathComponent("forms.json") }
     private func file(_ key: String) -> URL { events.appendingPathComponent(key + ".json") }
 
     /// `~/Library/Application Support/<app>/OpenRev`. A Mac app outside the sandbox shares the first part with others.
@@ -86,6 +87,17 @@ struct Store {
     }
     func saveTests(_ value: JSON) {
         try? JSONEncoder().encode(value).write(to: tests, options: .atomic)
+    }
+
+    /// Which forms were answered.
+    func loadForms() -> AnsweredForms {
+        (try? Data(contentsOf: forms)).flatMap { try? JSONDecoder().decode(AnsweredForms.self, from: $0) } ?? AnsweredForms()
+    }
+    func saveForms(_ value: AnsweredForms) {
+        try? JSONEncoder().encode(value).write(to: forms, options: .atomic)
+    }
+    func removeForms() {
+        try? FileManager.default.removeItem(at: forms)
     }
 
     /// Sorts events in the order they were made. The id keeps two running copies of a Mac app out of each other's files.

@@ -15,10 +15,12 @@ enum Answer: Sendable {
 }
 
 protocol Transport: Sendable {
-    /// Sends one event, and calls `done` once, on any thread.
-    func send(_ body: Data, done: @escaping @Sendable (Answer) -> Void)
+    /// Sends one event, or what `aboutForm`, and calls `done` once, on any thread.
+    func send(_ body: Data, aboutForm: Bool, done: @escaping @Sendable (Answer) -> Void)
     /// Asks for the running A/B tests and flags, and calls `done` once, on any thread. The request names nobody.
     func tests(_ query: String, done: @escaping @Sendable (Data?) -> Void)
+    /// Asks for the forms for apps, in the same way.
+    func forms(done: @escaping @Sendable (Data?) -> Void)
 }
 
 final class HTTPTransport: Transport {
@@ -39,8 +41,8 @@ final class HTTPTransport: Transport {
         session = URLSession(configuration: configuration, delegate: Redirects(), delegateQueue: nil)
     }
 
-    func send(_ body: Data, done: @escaping @Sendable (Answer) -> Void) {
-        var request = URLRequest(url: endpoint)
+    func send(_ body: Data, aboutForm: Bool, done: @escaping @Sendable (Answer) -> Void) {
+        var request = URLRequest(url: aboutForm ? api("forms") : endpoint)
         request.httpMethod = "POST"
         request.httpBody = body
         request.setValue("text/plain", forHTTPHeaderField: "Content-Type")
@@ -56,10 +58,21 @@ final class HTTPTransport: Transport {
     }
 
     func tests(_ query: String, done: @escaping @Sendable (Data?) -> Void) {
-        let address = endpoint.deletingLastPathComponent().appendingPathComponent("tests").appendingPathComponent(websiteId)
+        get(api("tests").appendingPathComponent(websiteId), query, timeout: 10, done)
+    }
+
+    func forms(done: @escaping @Sendable (Data?) -> Void) {
+        let id = websiteId.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        // Somebody waits for it.
+        get(api("forms"), "?website=\(id)&app=1", timeout: 5, done)
+    }
+
+    private func api(_ name: String) -> URL { endpoint.deletingLastPathComponent().appendingPathComponent(name) }
+
+    private func get(_ address: URL, _ query: String, timeout: Double, _ done: @escaping @Sendable (Data?) -> Void) {
         guard let url = URL(string: address.absoluteString + query) else { return done(nil) }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 10
+        request.timeoutInterval = timeout
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         session.dataTask(with: request) { data, response, _ in
             done((response as? HTTPURLResponse)?.statusCode == 200 ? data : nil)

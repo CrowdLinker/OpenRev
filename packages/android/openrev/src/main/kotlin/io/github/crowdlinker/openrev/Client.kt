@@ -1,5 +1,6 @@
 package io.github.crowdlinker.openrev
 
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
@@ -111,7 +112,11 @@ internal class Client(
     private val testsChanged: () -> Unit = {},
 ) {
     private class Event(val key: String, val payload: JSONObject) {
-        val isEngagement get() = payload.optString("type") == "engagement"
+        val type: String get() = payload.optString("type")
+        val visit: String get() = payload.optString("sessionId")
+
+        /** The server can't tell one that it gets twice from another one: better lost than doubled. */
+        val atMostOnce get() = type == "engagement" || type == "shown"
     }
 
     /** An event made while a link may still arrive, with what's needed to make it again. */
@@ -158,6 +163,13 @@ internal class Client(
 
     /** The visit that OpenRev knows, from a screen or a goal. */
     private var begun: String? = null
+
+    /** The forms somebody has open, or had, and since when. */
+    private val openForms = mutableMapOf<String, Pair<Form, Long>>()
+    private var answeredForms = AnsweredForms()
+
+    /** The latest visit that OpenRev took a screen or a goal of. */
+    private var knownVisit: String? = null
 
     // Calls, from any thread
 
@@ -245,6 +257,9 @@ internal class Client(
             tests.forget()
             if (value) {
                 seenTests.clear()
+                openForms.clear()
+                answeredForms = AnsweredForms()
+                store.removeForms()
                 // An install that wasn't sent yet counts if they opt in later.
                 if (events.any { it.payload.optString("type") == "install" }) state?.install?.due = true
                 save()
@@ -356,6 +371,7 @@ internal class Client(
             if (!it.due && !it.unanswered && it.facts.has("referrer") && events.none { e -> e.payload.optString("type") == "install" }) forgetReferrer(it)
         }
         tests.restore(store.loadTests())
+        answeredForms = AnsweredForms(store.loadForms())
         return true
     }
 
@@ -477,7 +493,7 @@ internal class Client(
     /** Whether the event is on its way. */
     private fun record(type: String, payload: JSONObject, time: Long): Boolean {
         if (!load() || state?.optedOut != false) return false
-        if (events.size >= if (waiting) MAX_QUEUED else MAX_PENDING) {
+        if (events.size >= if (waiting && type != "answer") MAX_QUEUED else MAX_PENDING) {
             log?.invoke("the queue is full: $type dropped")
             return false
         }
@@ -485,12 +501,14 @@ internal class Client(
         payload.put("id", id)
             .put("type", type)
             .put("websiteId", info.websiteId)
-            .put("referrer", JSONObject.NULL)
-            .put("language", info.language)
-            .put(
-                "app",
-                JSONObject().put("version", info.version).put("os", info.os).put("osVersion", info.osVersion).put("device", info.device),
-            )
+        if (!isAboutForm(type)) {
+            payload.put("referrer", JSONObject.NULL)
+                .put("language", info.language)
+                .put(
+                    "app",
+                    JSONObject().put("version", info.version).put("os", info.os).put("osVersion", info.osVersion).put("device", info.device),
+                )
+        }
         address(payload, type, path, time)
         lastNumber += 1
         val key = Store.key(lastNumber, id)
@@ -511,7 +529,7 @@ internal class Client(
         val state = state!!
         payload.put("sessionId", session(time)).put("visitorId", state.visitorId)
         var query = ""
-        if (type != "engagement") {
+        if (type != "engagement" && !isAboutForm(type)) {
             query = queryString(state.campaign)
             if (holding && state.campaign.isNotEmpty()) heldCampaign = state.campaign
             // The server ignores an install it knows already, so the next event carries the campaign too.
@@ -527,13 +545,17 @@ internal class Client(
 
     private fun pump() {
         if (sending != null || holding || waiting) return
-        val event = events.find { it.key !in skipped } ?: return endRound()
+        val event = events.find { it.key !in skipped && !waits(it, skipped) } ?: return endRound()
         sending = event.key
-        // The server can't tell engaged time it gets twice from more of it: better lost than doubled.
-        if (event.isEngagement) store.removeEvent(event.key)
+        if (event.atMostOnce) store.removeEvent(event.key)
         log?.invoke("sending ${event.payload.optString("type")} ${event.payload.optString("href")} ${event.payload.optString("name")}")
-        transport.send(bodyOf(event.payload)) { answer -> loop.post { received(answer, event) } }
+        val done = { answer: Answer -> loop.post { received(answer, event) } }
+        if (isAboutForm(event.payload.optString("type"))) transport.sendForm(bodyOf(event.payload), done) else transport.send(bodyOf(event.payload), done)
     }
+
+    /** OpenRev refuses a form in a visit it doesn't know yet, so it comes after what begins that visit. */
+    private fun waits(event: Event, failed: Set<String>): Boolean = isAboutForm(event.type) && event.visit != knownVisit &&
+        events.any { it.key in failed && it.visit == event.visit && beginsVisit(it.type) }
 
     /** How long ago a test was seen, by the device's own clock: the server's may differ, and the event may have waited. */
     private fun bodyOf(payload: JSONObject): String {
@@ -547,7 +569,7 @@ internal class Client(
         sending = null
         var delay = 0L
         when {
-            answer is Answer.Response && failsAlone(answer) && skipped.size < 3 && events.any { it !== event && it.key !in skipped } -> {
+            answer is Answer.Response && failsAlone(answer) && skipped.size < 3 && events.any { it !== event && it.key !in skipped && !waits(it, skipped + event.key) } -> {
                 // One event the server fails on must not hold back the others. See `endRound`.
                 log?.invoke("the server answered ${answer.status} to an event, trying the next one")
                 keep(event)
@@ -558,17 +580,24 @@ internal class Client(
                 val body = jsonOf(answer.body)!!
                 if (!body.optBoolean("ok", true)) {
                     log?.invoke("ignored by the server: ${body.optString("reason")}")
+                    if (body.optString("reason") != "answered") notTaken(event)
                 } else if (answer.status < 300) {
                     event.payload.optJSONObject("install")?.let(::installAccepted)
                 }
                 remove(event)
+                if (beginsVisit(event.type)) knownVisit = event.visit
                 failures = 0
                 for (other in skipped.toList()) {
                     if (!countedRound.add(other)) continue
                     val rounds = (failedRounds[other] ?: 0) + 1
                     failedRounds[other] = rounds
                     // Three rounds in which the server took other events, but not this one.
-                    if (rounds >= 3) events.find { it.key == other }?.let(::remove)
+                    if (rounds >= 3) {
+                        events.find { it.key == other }?.let {
+                            remove(it)
+                            notTaken(it)
+                        }
+                    }
                 }
                 return pump()
             }
@@ -583,14 +612,14 @@ internal class Client(
             }
             else -> {
                 log?.invoke("no answer, will retry")
-                if (event.isEngagement) remove(event)
+                if (event.atMostOnce) remove(event)
             }
         }
         failures += 1
         // An idle connection the server had closed looks the same: worth another try right away.
         val soon = failures == 1 && answer is Answer.Lost
-        for (extra in events.drop(MAX_QUEUED)) store.removeEvent(extra.key)
-        events = events.take(MAX_QUEUED).toMutableList()
+        // What someone wrote is never what's dropped.
+        for (extra in events.drop(MAX_QUEUED)) if (extra.type != "answer") remove(extra)
         if (delay > 0) notBefore = loop.now() + delay
         retry(if (soon) 1000 else maxOf(delay, RETRY_DELAYS[minOf(failures, RETRY_DELAYS.size) - 1]))
         endRound()
@@ -611,7 +640,7 @@ internal class Client(
     }
 
     private fun keep(event: Event) {
-        if (event.isEngagement && event in events) store.saveEvent(event.key, event.payload)
+        if (event.atMostOnce && event in events) store.saveEvent(event.key, event.payload)
     }
 
     private fun remove(event: Event) {
@@ -653,6 +682,69 @@ internal class Client(
         }
     }
 
+    // Forms
+
+    /** What an app may show. It counts once it's open: countForm. */
+    fun findForm(id: String, done: (FormToShow) -> Unit) = ready {
+        if (!load() || state?.optedOut != false) return@ready done(FormToShow(null))
+        transport.forms { answer ->
+            loop.post {
+                val form = Form.find(id, answer)
+                when {
+                    state?.optedOut != false || form == null -> done(FormToShow(null))
+                    answeredForms.isOver(form, session(loop.now())) -> done(FormToShow(null, answered = true))
+                    else -> done(FormToShow(form))
+                }
+            }
+        }
+    }
+
+    fun countForm(form: Form) {
+        val time = loop.now()
+        loop.post {
+            if (!load() || state?.optedOut != false) return@post
+            openForms[form.id] = form to time
+            recordForm("shown", form, JSONObject(), time)
+        }
+    }
+
+    fun answer(id: String, answers: List<FormAnswer>, completed: Boolean, done: (Boolean) -> Unit = {}) {
+        val time = loop.now()
+        val list = JSONArray(answers.map { it.json })
+        loop.post {
+            // The one that's open now: the app may show a newer one while this waits.
+            val shown = openForms[id] ?: return@post done(false)
+            val early = MIN_ANSWER - maxOf(0, time - shown.second)
+            if (early <= 0 || list.length() == 0) return@post take(shown, list, completed, time, done)
+            loop.postDelayed(early) { take(shown, list, completed, loop.now(), done) }
+        }
+    }
+
+    private fun take(shown: Pair<Form, Long>, answers: JSONArray, completed: Boolean, time: Long, done: (Boolean) -> Unit) {
+        val (form, since) = shown
+        if (!load() || state?.optedOut != false || answers.length() == 0 || answeredForms.isOver(form, session(time))) return done(false)
+        val data = JSONObject().put("ms", maxOf(MIN_ANSWER, time - since)).put("completed", completed).put("answers", answers)
+        if (!recordForm("answer", form, data, time)) return done(false)
+        store.saveForms(answeredForms.add(form.id, session(time), completed))
+        done(true)
+    }
+
+    /** An answer that OpenRev never takes doesn't count, so they can be asked again. Unless they answered more since. */
+    private fun notTaken(event: Event) {
+        val id = event.payload.optString("formId")
+        if (event.type != "answer" || events.any { it !== event && it.type == "answer" && it.payload.optString("formId") == id }) return
+        if (answeredForms.isDone(id) && !event.payload.optBoolean("completed")) return
+        store.saveForms(answeredForms.remove(id))
+    }
+
+    private fun recordForm(type: String, form: Form, data: JSONObject, time: Long): Boolean {
+        // OpenRev takes an answer only in a visit it knows, and back after half an hour, none has begun yet.
+        if (begun != session(time)) record("pageview", JSONObject(), time)
+        return record(type, data.put("formId", form.id).put("version", form.version), time)
+    }
+
+    private fun isAboutForm(type: String) = type == "shown" || type == "answer"
+
     private fun beginsVisit(type: String) = type == "pageview" || type == "goal"
 
     companion object {
@@ -674,6 +766,9 @@ internal class Client(
         /** Events kept while they're being sent: only a runaway loop gets here. */
         const val MAX_PENDING = 1000
         const val MAX_RETRY_AFTER = 600_000L
+
+        /** OpenRev takes nothing faster, as programs fill in forms at once. One tap can be faster too, so that answer waits. */
+        const val MIN_ANSWER = 700L
         val RETRY_DELAYS = longArrayOf(10_000, 20_000, 40_000, 60_000, 120_000, 300_000)
 
         private val ID = Regex("[A-Za-z0-9_-]{8,64}")

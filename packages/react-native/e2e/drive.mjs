@@ -216,6 +216,34 @@ await step("an A/B test and a flag: the version that the server calculates, coun
   assert.deepEqual(await e2e("tests"), { ...before, [version]: before[version] + 1 });
 });
 
+await step("a form: in a sheet when the app asks for it, answered once", async () => {
+  const before = await e2e("form");
+  const count = async (shown, responses) => {
+    const now = await e2e("form");
+    return now.shown === before.shown + shown && now.responses === before.responses + responses;
+  };
+  await app("askForm", before.id);
+  await until("the sheet", () => count(1, 0));
+  await sleep(2_000); // it slides in
+  phone.shot("2-form");
+  if (platform === "android") {
+    run("adb", "shell", "input keyevent KEYCODE_BACK");
+    await until("the back button closes it", async () => (await app("formResult")) === "closed");
+  } else await app("askForm", null);
+  const form = await app("getForm", before.id);
+  await sleep(1_000);
+  const [heard, stars] = form.questions;
+  const answers = [{ q: heard.id, choices: ["other"], text: "A bus" }, { q: stars.id, score: 4 }];
+  assert.equal(await app("sendAnswers", form.id, answers), true);
+  await until("the answer", () => count(2, 1));
+  // The same person again.
+  assert.equal(await app("sendAnswers", form.id, answers), false);
+  await app("askForm", form.id);
+  await until("nothing to ask", async () => (await app("formResult")) === "already-answered");
+  await settled();
+  assert.ok(await count(2, 1));
+});
+
 await step("a payment hint: a payment that only has an email finds the visitor", async () => {
   const email = `buyer-${VISITOR}@example.com`;
   await pay({ amount: 29, currency: "USD", transaction_id: `txn_${VISITOR}`, email });
@@ -259,7 +287,7 @@ await step("to the background and back: the time in the app counts, the time awa
   assert.ok(back - left > 5_000, `only ${back - left} ms away proves nothing`);
   // At most everything from the app's start until it was in the background: the time away would be on top.
   assert.ok(counted < open + 500, `${counted} ms counted, but the app was open for ${open}`);
-  phone.shot("2-back");
+  phone.shot("3-back");
   await app("track", "back");
   await goal("back");
 });
@@ -321,6 +349,6 @@ await step("nothing was counted twice, and nothing is missing", async () => {
   assert.deepEqual(once, ["signed_up", "before_leaving", "back", "offline_1", "offline_2", "lost_answer", "held_back", "after_lost", "installed", "opted_in"]);
 });
 
-phone.shot("3-end");
+phone.shot("4-end");
 console.log(JSON.stringify(await recorded(), null, 1));
 process.exit();

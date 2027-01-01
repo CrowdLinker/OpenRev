@@ -12,9 +12,9 @@ const log = (err: unknown) => console.error("[openrev] choosing the tracker's op
 
 /** Whether a live form may open on this page. From the website's settings, which are cached: it costs no query. */
 function formsOn(site: Site, href: string): boolean {
-  const live = site.settings.forms?.live;
-  const paths = live?.length ? pathsOf(href) : [];
-  return !!paths.length && live!.some((form) => onPage(form, ...paths));
+  const live = (site.settings.forms?.live ?? []).filter((form) => !form.app);
+  const paths = live.length ? pathsOf(href) : [];
+  return !!paths.length && live.some((form) => onPage(form, ...paths));
 }
 
 /**
