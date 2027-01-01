@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { traceReason } from "../../shared/trace-reasons";
 import { getPeerIp, publicUrl, type AppEnv } from "../context";
 import { DatabaseBusyError } from "../db/types";
 import { parseInterval } from "../lib/billing";
@@ -227,6 +228,15 @@ export function v1Routes() {
 
   app.get("/openapi.json", (c) => c.json(openApiSpec(publicUrl(c))));
 
+  /** Whose token it is, for apps and for what stands in front of OpenRev. Only ids: a name or an email isn't needed to tell people apart. */
+  app.get("/account", async (c) => {
+    const apiKey = c.get("apiKey")!;
+    if (apiKey.siteId) fail(403, "This is a website's key. Only account tokens belong to a person.");
+    const user = await c.get("rt").db.first<{ id: string; external_id: string | null }>("SELECT id, external_id FROM users WHERE id = ?", [apiKey.userId]);
+    if (!user) fail(401, "The account of this token doesn't exist anymore");
+    return ok(c, { id: user.id, external_id: user.external_id, rights: apiKey.rights ?? [] });
+  });
+
   app.get("/websites", async (c) => {
     const apiKey = c.get("apiKey")!;
     const db = c.get("rt").db;
@@ -387,7 +397,13 @@ export function v1Routes() {
     const s = await site(c);
     requireRevenue(c);
     const q = await query(c, s);
-    return ok(c, await tracedRevenue(c.get("rt").db, q), { currency: s.currency, range: rangeInfo(q, "payments") });
+    const report = await tracedRevenue(c.get("rt").db, q);
+    // In the dashboard's words, so that an app needs none of its own.
+    const reasons = report.reasons.map((r) => {
+      const { label, why, fix } = traceReason(r.reason, r.provider);
+      return { ...r, label, why, fix };
+    });
+    return ok(c, { ...report, reasons }, { currency: s.currency, range: rangeInfo(q, "payments") });
   });
 
   app.get("/analytics/installs", async (c) => {

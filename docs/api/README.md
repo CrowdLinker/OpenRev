@@ -60,6 +60,23 @@ minutes, and a new one replaces it. Any app or script can use it:
   [stopping tests and turning flags on or off](#tests-and-flags).
 - `DELETE /pair` deletes the account token that makes the call, to sign the app out.
 
+### Whose token it is
+
+`GET /account` says whose account token makes the call. It has no name and no email. Website keys get `403`.
+
+```json
+{ "status": "success", "data": { "id": "5f0c…", "external_id": null, "rights": [] } }
+```
+
+- `id`: the person's id in this OpenRev. It stays the same for all their tokens.
+- `external_id`: the id your [sign-in proxy](../self-hosting/proxy-sign-in.md) gave for them (`sub`), or `null` if they never
+  came through one.
+- `rights`: what the token may do beyond what every account token of this person may. `tests` is for
+  [stopping tests and turning flags on or off](#tests-and-flags). Only phones have any, if someone allowed it when they
+  connected the phone. New ones can come, so ignore those you don't know.
+
+For their role on each website, use [`GET /websites`](#websites).
+
 ## Keys without revenue
 
 Keys also follow their user's **Can see revenue** on each website
@@ -286,7 +303,7 @@ Each row has a `value` and these numbers, amounts in minor units. `total` has th
 
 - `rate`: from 0 to 1, or `null` without revenue. It's `traced_revenue` divided by `revenue`. `payments` is how many sales that covers.
 - `first_payments` and `renewals`: the same four fields for each.
-- `reasons`: what isn't traced, per `reason` ([the values](../revenue/README.md#why-a-payment-has-no-source)) and `provider`, with `revenue` and `payments`.
+- `reasons`: what isn't traced, per `reason` ([the values](../revenue/README.md#why-a-payment-has-no-source)) and `provider`, with `revenue` and `payments`. Each also has the dashboard's words: `label` (short), `why` (what happened) and `fix` (what to do about the next sales). Show these in your app, so that it has words for new reasons too.
 - `left_out`: the sales the rate leaves out, each with `revenue` and `payments`: `before_openrev`, `outside_website`, `set_by_hand` and `not_checked`.
 
 Refunds don't count, and filters don't apply. Public share links don't have this report.
@@ -457,6 +474,7 @@ The website's forms, newest first: `id`, `name`, `status` (`draft`, `live` or `p
 
 What visitors answered, per question and option, with `people`, `share` (0 to 1), `customers`, `revenue` in minor units and
 `bought_after`. Everyone counts once, with their latest answer. `early` means too few people to compare the answers.
+`can_read_answers` says whether your key may read the [single answers](#get-formsformidanswers). If it's `false`, they're a `403`.
 Params: `period`, or `from` and `to`. Without them it covers all of the time.
 
 ### `GET /forms/{formId}/answers`
