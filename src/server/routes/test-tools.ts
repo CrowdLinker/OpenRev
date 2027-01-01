@@ -92,10 +92,10 @@ const iso = (ts: number | null) => (ts === null ? null : new Date(ts).toISOStrin
 
 function shown(test: Test, caller: ApiKeyAuth) {
   const { id, key, name, kind, status, config } = test;
-  const { about, pages, not, goal, weeks, share } = config;
+  const { about, pages, not, goal, weeks, share, people } = config;
   return {
     ...{ id, key, name, kind, status },
-    ...(kind === "flag" ? { about, share_percent: share / 100 } : { about, pages: pages.length ? pages : ["*"], not, decides: goal === null ? "purchases" : `goal: ${goal}`, weeks }),
+    ...(kind === "flag" ? { about, share_percent: share / 100, people: people.length } : { about, pages: pages.length ? pages : ["*"], not, decides: goal === null ? "purchases" : `goal: ${goal}`, weeks }),
     ...{ started_at: iso(test.started_at), ends_at: iso(test.ends_at), ended_at: iso(test.ended_at), ...(kind === "test" ? { ended_early: test.end_reason !== null && test.end_reason !== "time" } : {}), updated_at: test.updated_at },
     ...(test.config.changes ? { changes: test.config.changes } : {}),
     // Which assistant made it, or started it. Null: a person did.

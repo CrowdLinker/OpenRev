@@ -10,6 +10,7 @@ interface Counts {
   visits: number;
   events: number;
   recordings: number;
+  flags?: number;
   /** These two too. */
   answers?: number;
   mentions?: number;
@@ -127,6 +128,11 @@ export function ErasePerson({ who, name, onDone, compact }: { who: { visitor_id:
               {!!counts.mentions && (
                 <li>
                   <b>Also deleted:</b> the text of {many(counts.mentions, "written answer")} from other people, because their email is in it.
+                </li>
+              )}
+              {!!counts.flags && (
+                <li>
+                  <b>Taken off the list</b> of {many(counts.flags, "feature flag")}.
                 </li>
               )}
               {!!counts.payments && (

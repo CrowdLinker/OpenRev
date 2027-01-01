@@ -1,10 +1,12 @@
 import type { Runtime } from "../context";
 import { queriesLeft } from "../db/query-budget";
 import type { Database, Statement } from "../db/types";
+import { fromBase64, hmac, toBase64 } from "../lib/crypto";
 import { reachedTenths } from "../lib/reached";
 import { startOfLocalDay } from "../lib/time";
 import { countedPath, deletePictures, deviceOf, pictureRules, pictureWanted, type Device } from "./heat-pictures";
 import type { IncomingEvent, RequestMeta } from "./ingest";
+import { getSecret } from "./instance";
 import { eligibleVisit, inSample, openPath, replaySettings, type StartInput } from "./replay";
 import type { Site } from "./sites";
 
@@ -406,6 +408,33 @@ export async function heatPages(db: Database, site: Site, range: HeatRange): Pro
     [...params, ...params],
   );
   return rows.map((r) => ({ path: r.path, views: Number(r.views) }));
+}
+
+/**
+ * What a phone asks for a page by, as a page's address can have someone's email address in it. It's the path, encrypted so that
+ * only this OpenRev can read it. The same path always gets the same one, so a list that's loaded again has the same rows.
+ */
+export async function pageId(rt: Runtime, site: Site, path: string): Promise<string> {
+  const { raw, key } = await pageKey(rt, site);
+  const iv = (await hmac("SHA-256", raw, path)).slice(0, 12);
+  const data = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv as BufferSource }, key, new TextEncoder().encode(path)));
+  return toBase64(new Uint8Array([...iv, ...data])).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+/** The path behind it, or null for anything that isn't from here. */
+export async function pageOfId(rt: Runtime, site: Site, id: string): Promise<string | null> {
+  try {
+    const bytes = fromBase64(id);
+    const { key } = await pageKey(rt, site);
+    return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.slice(0, 12) as BufferSource }, key, bytes.slice(12) as BufferSource));
+  } catch {
+    return null;
+  }
+}
+
+async function pageKey(rt: Runtime, site: Site) {
+  const raw = await hmac("SHA-256", await getSecret(rt), `heatmap-page:${site.id}`);
+  return { raw, key: await crypto.subtle.importKey("raw", raw as BufferSource, "AES-GCM", false, ["encrypt", "decrypt"]) };
 }
 
 // ---- answering ------------------------------------------------------------------------

@@ -1,9 +1,10 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppEnv, Runtime } from "../context";
+import { withoutPeople } from "../lib/link-privacy";
 import { RateLimiter } from "../lib/rate-limit";
 import { addPicture, deletePicture, readPicture, type Device } from "../services/heat-pictures";
-import { addView, heatAnswer, heatPagesAnswer, heatRules, heatTotals, type ViewInput } from "../services/heatmap";
+import { addView, heatAnswer, heatPagesAnswer, heatRules, heatTotals, pageId, type ViewInput } from "../services/heatmap";
 import { MAX_PART_BYTES, mayWatch } from "../services/replay";
 import type { Role, Site } from "../services/sites";
 import { buildStatsQuery, fail, rangeInfo, siteForUser } from "./helpers";
@@ -116,6 +117,12 @@ export async function totalsFor(rt: Runtime, who: { site: Site; role: Role; canS
   return { range: rangeInfo(q, "payments"), totals: await heatTotals(rt, site, { range: q.range, path: ask.path, device: (ask.device || "desktop") as Device, revenue: canSeeRevenue }) };
 }
 
+/** Addresses without email addresses in them, so each page in the list has an `id` to ask for it by. */
+async function forPhone(rt: Runtime, site: Site, totals: Awaited<ReturnType<typeof heatTotals>>) {
+  if (!("pages" in totals)) return { ...totals, path: withoutPeople(totals.path) };
+  return { ...totals, pages: await Promise.all(totals.pages.map(async (page) => ({ id: await pageId(rt, site, page.path), ...page, path: withoutPeople(page.path) }))) };
+}
+
 /** Heatmap totals in the public API. */
 export function addV1HeatRoutes(
   app: Hono<AppEnv>,
@@ -125,6 +132,7 @@ export function addV1HeatRoutes(
     const who = await member(c);
     const get = (name: string) => c.req.query(name);
     const { range, totals } = await totalsFor(c.get("rt"), who, { period: get("period"), from: get("from"), to: get("to"), path: get("path"), device: get("device") });
-    return ok(c, totals, { range });
+    // A phone that may show recordings never says who somebody is, also not in a page's address (watch-api.ts).
+    return ok(c, c.get("apiKey")?.rights?.includes("recordings") ? await forPhone(c.get("rt"), who.site, totals) : totals, { range });
   });
 }
