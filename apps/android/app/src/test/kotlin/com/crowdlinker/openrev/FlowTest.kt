@@ -428,8 +428,6 @@ class FlowTest {
             settle()
             rule.onNodeWithText("No recordings from computers").assertIsDisplayed()
             tap("all-devices")
-            // The other list may not have begun to load yet.
-            rule.waitUntil(20_000) { rule.onAllNodesWithText("No recordings").fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithText("No recordings").assertIsDisplayed()
         }
     }

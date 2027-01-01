@@ -136,7 +136,8 @@ class PagedList<T : Any>(private val clock: () -> Instant = Instant::now, privat
         }
         if (first != endpoint) {
             first = endpoint
-            mutable.update { it.copy(isOutdated = it.items.isNotEmpty(), hasMore = false) }
+            // That there was nothing before says nothing about what's asked for now.
+            mutable.update { it.copy(isOutdated = it.items.isNotEmpty(), hasMore = false, hasLoaded = it.hasLoaded && it.items.isNotEmpty()) }
         }
         if (mutable.value.items.isEmpty() || mutable.value.isOutdated) {
             val saved = client.saved(endpoint)

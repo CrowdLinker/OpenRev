@@ -150,4 +150,20 @@ class ReadingTests {
             }
         }
     }
+
+    /** While other filters load, an empty list doesn't say that there's nothing. */
+    @Test fun anEmptyListAsksAgain() = test {
+        lateinit var list: PagedList<Visitor>
+        val loaded = mutableListOf<Boolean>()
+        val client = Client(ServerAddress("https://a.example"), "x", "me", {
+            loaded += list.state.value.hasLoaded
+            Response(200, """{"status":"success","data":[]}""".encodeToByteArray())
+        })
+        list = PagedList { it.id }
+        for (period in listOf(Period.Today, Period.Last30Days)) {
+            list.start(client, utc) { offset -> Endpoints.visitors(Scope("a", period), offset = offset) }
+            assertTrue(list.state.value.hasLoaded)
+        }
+        assertEquals(listOf(false, false), loaded)
+    }
 }
