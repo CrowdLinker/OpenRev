@@ -3,6 +3,7 @@ package com.crowdlinker.openrev.views
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color as Paint
+import android.os.Build
 import android.os.Message
 import android.util.Base64
 import android.view.View
@@ -14,9 +15,11 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -35,11 +38,11 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.crowdlinker.openrev.R
-import com.crowdlinker.openrev.model.PageFiles
 import com.crowdlinker.openrev.kit.Client
 import com.crowdlinker.openrev.kit.LoadProblem
 import com.crowdlinker.openrev.kit.Playable
 import com.crowdlinker.openrev.kit.RemoteFile
+import com.crowdlinker.openrev.model.PageFiles
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -65,6 +68,7 @@ fun forgetPlayed(context: Context) {
 @Composable
 fun Player(playing: Playing, modifier: Modifier = Modifier) {
     val site = LocalSite.current
+    HiddenInRecents()
     val isDark = palette.isDark
     val scope = rememberCoroutineScope()
     // A page shows one thing. Another one, or a page that broke, needs a new one.
@@ -214,5 +218,23 @@ private class Stage {
         val page = context.assets.open("openrev-player.html").use { it.readBytes().decodeToString() }
         view.loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
         return view
+    }
+}
+
+/** How many such screens there are: one comes before the other goes. */
+private var hidden = 0
+
+/** For screens of which nothing may be kept on the device: not even the picture Android makes of an app for its list of recent ones. */
+@Composable
+fun HiddenInRecents() {
+    val activity = LocalActivity.current ?: return
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    DisposableEffect(activity) {
+        hidden += 1
+        activity.setRecentsScreenshotEnabled(false)
+        onDispose {
+            hidden -= 1
+            if (hidden == 0) activity.setRecentsScreenshotEnabled(true)
+        }
     }
 }

@@ -335,6 +335,55 @@ class FlowTest {
         }
     }
 
+    /** A server's own sections: a card on Today, a heading in More, and a page with a button that asks first. */
+    @Test fun showsWhatTheServerBringsAlong() {
+        val list = """[{"id":"a","title":"Example","to":"/example","icon":"bulb","badge":2,"today":{"type":"card","tone":"needs","title":"Something is waiting","text":"Have a look when you have a minute.","to":"/example"}}]"""
+        val page = """{"title":"Example","blocks":[{"type":"card","tone":"needs","label":"Waiting","title":"Is this right?","text":"One sentence about it.","about":"lumen.example"},
+            {"type":"actions","items":[{"to":"/example/yes","label":"Yes","style":"main","send":{"answer":"yes"}},
+            {"to":"/example/no","label":"Not now","style":"danger","fields":[{"name":"why","type":"text","label":"Why?","max":200},{"name":"until","type":"date","label":"Until"},
+            {"name":"how","type":"choice","label":"How","options":[{"value":"a","label":"Quietly","hint":"Nobody hears of it"},{"value":"b","label":"Loudly"}]},{"name":"again","type":"switch","label":"Ask again","value":"on"}],"ask":{"title":"Sure?","text":"It waits then.","yes":"Wait"}}]},
+            {"type":"heading","text":"So far"},{"type":"numbers","items":[{"label":"First","value":"12"},{"label":"Second","value":"3 of 4"}]},{"type":"list","numbered":true,"items":["One thing","Another thing"]},
+            {"type":"copy","label":"To copy","text":"Some words"},{"type":"rows","items":[{"title":"A row","text":"More about it","label":{"text":"Done","tone":"good"},"to":"/example/row"},{"title":"Another row"}]},
+            {"type":"text","style":"quiet","text":"A last word."}]}"""
+        val sent = mutableListOf<String>()
+        fun answer(data: String) = Response(200, """{"status":"success","data":$data}""".encodeToByteArray())
+        val transport = Transport { request ->
+            val path = request.url.substringBefore('?')
+            when {
+                request.method == "POST" -> {
+                    synchronized(sent) { sent += path.substringAfter("/sections") + " " + request.body?.decodeToString() }
+                    if (path.endsWith("/yes")) answer("""{"message":"Noted. Thank you."}""") else Response(409, """{"status":"error","error":{"code":409,"message":"Someone else answered already."}}""".encodeToByteArray())
+                }
+                path.endsWith("/sections") -> answer(list)
+                "/sections/" in path -> answer(page)
+                else -> DemoTransport.shared.send(request)
+            }
+        }
+        changing(transport).run {
+            shot("server-today")
+            tap("section-more")
+            shot("server-more")
+            tap("place-server-a")
+            shot("server-section")
+            rule.onAllNodesWithTag("section-action").onFirst().performScrollTo().performClick()
+            rule.waitUntil(20_000) { rule.onAllNodesWithTag("section-said").fetchSemanticsNodes().isNotEmpty() }
+            settle()
+            assertEquals(listOf("""/example/yes {"answer":"yes"}"""), sent)
+            rule.onNodeWithText("Noted. Thank you.").assertIsDisplayed()
+            rule.onAllNodesWithTag("section-action")[1].performScrollTo().performClick()
+            wait("section-go")
+            shot("server-fields")
+            rule.onNodeWithTag("section-go").performClick()
+            wait("confirm")
+            assertEquals("Nothing happens before the answer", 1, sent.size)
+            rule.onNodeWithTag("confirm").performClick()
+            rule.waitUntil(20_000) { sent.size == 2 }
+            rule.waitUntil(20_000) { rule.onAllNodesWithText("Someone else answered already.").fetchSemanticsNodes().isNotEmpty() }
+            for (part in listOf("/example/no {", """"why":""""", """"until":"20""", """"how":"a"""", """"again":"on"""")) assertTrue(sent[1], part in sent[1])
+            shot("server-refused")
+        }
+    }
+
     /** The server says who may watch, and where to allow it. */
     @Test fun showsWhyItCantWatch() {
         val words = "Connect this phone again and tick the box."
@@ -361,7 +410,7 @@ class FlowTest {
             settle()
             rule.onNodeWithText("No recordings from computers").assertIsDisplayed()
             tap("all-devices")
-            rule.onNodeWithText("No recordings here").assertIsDisplayed()
+            rule.onNodeWithText("No recordings").assertIsDisplayed()
         }
     }
 

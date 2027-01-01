@@ -151,8 +151,10 @@ abstract class DeviceTest {
 
     /** Scrolls until this is where nothing covers it. */
     protected fun scrollTo(selector: BySelector, within: String? = null): UiObject2 {
-        repeat(25) {
-            val room = Rect(0, (device.displayHeight * 0.1f).toInt(), device.displayWidth, (device.displayHeight * if (isTablet) 0.95f else 0.72f).toInt())
+        repeat(25) { attempt ->
+            // What's at the end of its list stays below the middle of the screen, however far one scrolls.
+            val end = if (isTablet) (if (attempt < 6) 0.95f else 0.985f) else if (attempt < 6) 0.72f else 0.86f
+            val room = Rect(0, (device.displayHeight * 0.1f).toInt(), device.displayWidth, (device.displayHeight * end).toInt())
             lookAnew()
             device.findObjects(selector).firstOrNull { it.visibleCenter.let { spot -> room.contains(spot.x, spot.y) } }?.let { return it }
             val part = within?.let { device.findObject(tag(it)) }

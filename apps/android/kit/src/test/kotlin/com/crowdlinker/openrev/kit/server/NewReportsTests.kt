@@ -1,5 +1,6 @@
 package com.crowdlinker.openrev.kit.server
 
+import com.crowdlinker.openrev.kit.Changes
 import com.crowdlinker.openrev.kit.Client
 import com.crowdlinker.openrev.kit.CostGroup
 import com.crowdlinker.openrev.kit.DeviceKind
@@ -17,8 +18,10 @@ import com.crowdlinker.openrev.kit.ProfitRow
 import com.crowdlinker.openrev.kit.Scope
 import com.crowdlinker.openrev.kit.SpeedMetric
 import com.crowdlinker.openrev.kit.SpeedRating
+import com.crowdlinker.openrev.kit.TestAction
 import com.crowdlinker.openrev.kit.TracedReport
 import com.crowdlinker.openrev.kit.Uptime
+import com.crowdlinker.openrev.kit.WebsiteTest
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -192,5 +195,29 @@ class NewReportsTests {
         assertEquals(pages.count, pages.items.size.toLong())
         assertTrue(pages.items[0].reads == pages.items.maxOf { it.reads } && pages.items.any { (it.revenue ?: 0.0) > 0 })
         assertTrue(viewer.get(Endpoints.crawlers(scope)).aiPages!!.items.all { it.revenue == null && it.customers == null })
+    }
+
+    /** Only a phone that was allowed to when it was connected. A token somebody made by hand can't. */
+    @Test
+    fun stopsATest() = runBlocking {
+        val key = "short-form"
+        for (token in listOf(server.lookingToken, server.ownerToken)) {
+            val client = server.client(token)
+            assertFalse(client.get(Endpoints.tests(site)).canChange)
+            assertTrue(client.get(Endpoints.test(key, site)).questions.isEmpty())
+            try {
+                client.change(Changes.stop(key, site))
+                fail("It was stopped")
+            } catch (problem: LoadProblem) {
+                assertTrue("$problem", problem is LoadProblem.NotAllowed)
+            }
+        }
+        val phone = server.client(server.phoneToken)
+        assertTrue(phone.get(Endpoints.tests(site)).canChange)
+        val detail = phone.get(Endpoints.test(key, site))
+        assertEquals(WebsiteTest.Status.LIVE, detail.test.status)
+        assertNotNull(detail.questions[TestAction.STOP])
+        assertEquals(WebsiteTest.Status.ENDED, phone.change(Changes.stop(key, site)).status)
+        assertNull(phone.get(Endpoints.test(key, site)).questions[TestAction.STOP])
     }
 }

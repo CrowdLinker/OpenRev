@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -31,9 +32,12 @@ import com.crowdlinker.openrev.model.Attention
 import com.crowdlinker.openrev.model.Place
 import com.crowdlinker.openrev.model.PlaceGroup
 import com.crowdlinker.openrev.model.Route
+import com.crowdlinker.openrev.model.SECTIONS_TITLE
 import com.crowdlinker.openrev.model.Watched
 import com.crowdlinker.openrev.model.icon
 import com.crowdlinker.openrev.model.keep
+import com.crowdlinker.openrev.model.route
+import com.crowdlinker.openrev.model.symbol
 import com.crowdlinker.openrev.model.text
 import com.crowdlinker.openrev.views.Card
 import com.crowdlinker.openrev.views.CardContent
@@ -54,6 +58,7 @@ import com.crowdlinker.openrev.views.Symbol
 import com.crowdlinker.openrev.views.TextAction
 import com.crowdlinker.openrev.views.Type
 import com.crowdlinker.openrev.views.color
+import com.crowdlinker.openrev.views.digits
 import com.crowdlinker.openrev.views.medium
 import com.crowdlinker.openrev.views.palette
 import com.crowdlinker.openrev.views.reachingOut
@@ -66,6 +71,29 @@ import com.crowdlinker.openrev.views.title
 fun MoreScreen() {
     val watched = LocalWatched.current
     Page("More", "more", maxWidth = 752.dp) {
+        if (watched.sections.isNotEmpty()) {
+            val go = LocalGo.current
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                GroupTitle(SECTIONS_TITLE, Modifier.padding(start = 16.dp))
+                Column(Modifier.clip(CardShape).background(palette.card)) {
+                    watched.sections.forEachIndexed { index, section ->
+                        if (index > 0) Line(start = 54.dp)
+                        SplitRow(
+                            Modifier.clickable(role = Role.Button) { go(section.route) }.testTag("place-server-${section.id}").heightIn(min = 54.dp).padding(16.dp, 8.dp), 14.dp,
+                            {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (section.badge > 0) Text("${section.badge}", color = palette.secondary, style = Type.body.digits)
+                                    Symbol(R.drawable.ic_next, size = 18.dp, tint = palette.tertiary)
+                                }
+                            },
+                        ) {
+                            Symbol(section.symbol, size = 24.dp, tint = palette.brand)
+                            Text(section.title, color = palette.primary, style = Type.body)
+                        }
+                    }
+                }
+            }
+        }
         for (group in PlaceGroup.entries) {
             val places = watched.places(group)
             if (places.isEmpty()) continue

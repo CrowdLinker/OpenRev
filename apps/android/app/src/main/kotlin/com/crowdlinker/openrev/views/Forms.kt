@@ -174,10 +174,10 @@ fun FormValue(title: String, value: String) {
 @Composable
 fun PlainField(
     text: String, change: (String) -> Unit, prompt: String, modifier: Modifier = Modifier, label: String = prompt, type: KeyboardType = KeyboardType.Text, action: ImeAction = ImeAction.Done,
-    isSecret: Boolean = false, submit: () -> Unit = {},
+    isSecret: Boolean = false, lines: Int = 1, submit: () -> Unit = {},
 ) {
     BasicTextField(
-        text, change, modifier.fillMaxWidth().semantics { contentDescription = label }, textStyle = Type.body.copy(color = palette.primary), singleLine = true,
+        text, change, modifier.fillMaxWidth().semantics { contentDescription = label }, textStyle = Type.body.copy(color = palette.primary), singleLine = lines == 1, maxLines = lines,
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = type, imeAction = action),
         keyboardActions = KeyboardActions { submit() }, visualTransformation = if (isSecret) PasswordVisualTransformation() else VisualTransformation.None, cursorBrush = SolidColor(palette.brand),
         decorationBox = { field ->

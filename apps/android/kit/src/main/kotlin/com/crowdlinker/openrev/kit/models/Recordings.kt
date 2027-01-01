@@ -15,6 +15,7 @@ data class Recording(
     val pages: Long,
     val errors: Long,
     val rageClicks: Long,
+    val deadClicks: Long,
     val goals: Long,
     val reachedCheckout: Boolean,
     /** Null for people who can't see revenue. */
@@ -35,7 +36,7 @@ data class Recording(
             val started = c.requiredTime("started_at")
             return Recording(
                 id = c.required("id"), startedAt = started, endedAt = c.time("ended_at") ?: started, entryPage = c.text("entry_page"), pages = c.count("pages") ?: 0,
-                errors = c.count("errors") ?: 0, rageClicks = c.count("rage_clicks") ?: 0, goals = c.count("goals") ?: 0, reachedCheckout = c.flag("checkout"),
+                errors = c.count("errors") ?: 0, rageClicks = c.count("rage_clicks") ?: 0, deadClicks = c.count("dead_clicks") ?: 0, goals = c.count("goals") ?: 0, reachedCheckout = c.flag("checkout"),
                 paid = if ("paid" in c) c.flag("paid") else null, revenue = c.number("revenue"), visitorId = c.text("visitor_id"), origin = Origin.read(c),
             )
         }

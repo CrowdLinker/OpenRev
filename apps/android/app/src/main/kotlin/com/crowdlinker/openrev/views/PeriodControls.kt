@@ -188,7 +188,7 @@ private fun PeriodSheet(settings: ReportSettings, onClose: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DayRow(title: String, day: LocalDate, last: LocalDate, choose: (LocalDate) -> Unit) {
+fun DayRow(title: String, day: LocalDate, last: LocalDate, choose: (LocalDate) -> Unit) {
     var isOpen by remember { mutableStateOf(false) }
     FormRow(onClick = { isOpen = true }) {
         SplitRow(end = {

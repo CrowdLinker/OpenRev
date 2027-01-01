@@ -4,6 +4,7 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -63,6 +64,10 @@ object Changes {
         }
         return Change("PATCH", "tests/${escaped(flag.key)}", website(websiteId), body) { WebsiteTest.read(it.asObject()) }
     }
+
+    /** A button on a page that the server brings along, with what somebody filled in. It answers what the server says to it. */
+    fun press(action: SectionAction, filledIn: Map<String, String>, websiteId: String?): Change<String?> =
+        Change("POST", action.to.apiPath, website(websiteId), JsonObject((action.send + filledIn).mapValues { JsonPrimitive(it.value) })) { (it as? JsonObject)?.text("message") }
 }
 
 object Endpoints {
@@ -193,6 +198,10 @@ object Endpoints {
     fun heatmap(path: String, scope: Scope, device: DeviceKind? = null) =
         Endpoint("heatmaps/page", scope.unfiltered.parameters + item("path", path) + item("device", device?.code), isPrivate = true, read = Heatmap::read)
 
+    /** The sections this server brings along, for this person. Most have none. */
+    fun sections(websiteId: String?) = Endpoint("sections", item("websiteId", websiteId), isPrivate = true) { Rows.read(it, ServerSection::read) }
+    fun sectionPage(path: SectionPath, websiteId: String?) = Endpoint(path.apiPath, item("websiteId", websiteId), isPrivate = true, read = SectionPage::read)
+
     /** Posts that mention the website, and what they brought. */
     fun social(scope: Scope, platform: SocialPost.Platform? = null) =
         Endpoint("analytics/social", scope.unfiltered.parameters + item("platform", platform?.code), read = SocialReport::read)
@@ -202,6 +211,7 @@ object Endpoints {
 class RemoteFile private constructor(internal val path: String, internal val query: List<Pair<String, String>>) {
     companion object {
         fun part(recording: String, number: Int, websiteId: String?) = RemoteFile("recordings/${escaped(recording)}/parts/$number", listOfNotNull(websiteId?.let { "websiteId" to it }))
+        fun picture(of: SectionPicture, websiteId: String?) = RemoteFile(of.source.apiPath, listOfNotNull(websiteId?.let { "websiteId" to it }))
         fun picture(id: String, websiteId: String?) = RemoteFile("heatmaps/pictures/${escaped(id)}", listOfNotNull(websiteId?.let { "websiteId" to it }))
     }
 }

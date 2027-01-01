@@ -85,6 +85,7 @@ import com.crowdlinker.openrev.model.LocalKeep
 import com.crowdlinker.openrev.model.Place
 import com.crowdlinker.openrev.model.PlaceGroup
 import com.crowdlinker.openrev.model.Route
+import com.crowdlinker.openrev.model.SECTIONS_TITLE
 import com.crowdlinker.openrev.model.Sheet
 import com.crowdlinker.openrev.model.Site
 import com.crowdlinker.openrev.model.Watch
@@ -93,7 +94,9 @@ import com.crowdlinker.openrev.model.WindowModel
 import com.crowdlinker.openrev.model.formats
 import com.crowdlinker.openrev.model.icon
 import com.crowdlinker.openrev.model.keep
+import com.crowdlinker.openrev.model.route
 import com.crowdlinker.openrev.model.sites
+import com.crowdlinker.openrev.model.symbol
 import com.crowdlinker.openrev.model.text
 import com.crowdlinker.openrev.views.BarIcon
 import com.crowdlinker.openrev.views.FitText
@@ -169,14 +172,14 @@ private fun SiteLayout(sections: List<AppSection>, isWide: Boolean) {
     val id = LocalSite.current.websiteId
     val watched = Watched(
         window.watch.health.read(Endpoints.health(id), 300.seconds), window.watch.tests.read(Endpoints.tests(id), 300.seconds), window.watch.forms.read(Endpoints.forms(id)),
-        window.watch.recordings.read(Endpoints.recordingState(id)),
+        window.watch.recordings.read(Endpoints.recordingState(id)), window.watch.sections.read(Endpoints.sections(id), 300.seconds),
     )
     LaunchedEffect(watched.missing, isWide, window.section, window.place) {
         // An older server doesn't have every screen.
         if (window.place in watched.missing) {
             while (window.stack(AppSection.MORE).size > 1) window.stack(AppSection.MORE).removeAt(1)
             if (isWide && window.section == AppSection.MORE) window.section = AppSection.TODAY
-        } else if (isWide && window.section == AppSection.MORE && window.place == null) {
+        } else if (isWide && window.section == AppSection.MORE && window.first == null) {
             // A window that got wide has these screens in its sidebar.
             window.choose(Place.entries.first { it !in watched.missing })
         }
@@ -258,6 +261,11 @@ private fun Sidebar(sections: List<AppSection>) {
         }
         Column(Modifier.selectableGroup().padding(top = 6.dp), Arrangement.spacedBy(2.dp)) {
             for (section in sections) SidebarRow(section.title, section.icon, section == window.section, "section-${section.name.lowercase()}") { window.choose(section) }
+            if (watched.sections.isNotEmpty()) SidebarTitle(SECTIONS_TITLE)
+            for (section in watched.sections) {
+                val isChosen = window.section == AppSection.MORE && window.first == section.route
+                SidebarRow(section.title, section.symbol, isChosen, "place-server-${section.id}", section.badge, isAboutProblems = false) { window.choose(section) }
+            }
             for (group in PlaceGroup.entries) {
                 val places = watched.places(group)
                 if (places.isEmpty()) continue
@@ -283,7 +291,7 @@ private fun SidebarTitle(text: String) =
     Text(text, Modifier.padding(start = 12.dp, top = 18.dp, bottom = 4.dp).semantics { heading() }, palette.secondary, style = Type.subheadline.semibold)
 
 @Composable
-private fun SidebarRow(title: String, @DrawableRes icon: Int, isChosen: Boolean, tag: String, badge: Int = 0, choose: () -> Unit) {
+private fun SidebarRow(title: String, @DrawableRes icon: Int, isChosen: Boolean, tag: String, badge: Int = 0, isAboutProblems: Boolean = true, choose: () -> Unit) {
     val color = if (isChosen) palette.brand else palette.primary
     Row(
         Modifier.fillMaxWidth().clip(CircleShape).background(if (isChosen) palette.fill else Color.Transparent).selectable(isChosen, role = Role.Tab, onClick = choose)
@@ -292,7 +300,8 @@ private fun SidebarRow(title: String, @DrawableRes icon: Int, isChosen: Boolean,
     ) {
         Symbol(icon, size = 24.dp, tint = color)
         Text(title, Modifier.weight(1f), color, style = Type.body)
-        if (badge > 0) Text("$badge", Modifier.semantics { contentDescription = if (badge == 1) "1 problem" else "$badge problems" }, palette.red, style = Type.subheadline.semibold.digits)
+        if (badge > 0 && !isAboutProblems) Text("$badge", color = palette.secondary, style = Type.subheadline.semibold.digits)
+        if (badge > 0 && isAboutProblems) Text("$badge", Modifier.semantics { contentDescription = if (badge == 1) "1 problem" else "$badge problems" }, palette.red, style = Type.subheadline.semibold.digits)
     }
 }
 
@@ -351,6 +360,7 @@ private fun Screen(section: AppSection, route: Route?) {
         Route.FailedPayments -> FailedPaymentsScreen()
         Route.Traced -> TracedScreen()
         Route.AiPages -> AiPagesScreen()
+        is Route.Section -> SectionScreen(route.to, route.title)
         is Route.Watch -> WatchScreen(route.recording)
         is Route.Visits -> RecordingsScreen(route.page, route.device)
         is Route.Heat -> HeatmapScreen(route.page)

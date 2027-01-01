@@ -3,6 +3,7 @@ package com.crowdlinker.openrev.device
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Until
 import java.util.regex.Pattern
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -144,6 +145,34 @@ class ScreensTest : DeviceTest() {
         Thread.sleep(3_000)
         shot("heatmap")
     }
+    /** With the token of a phone that may, on a real server. */
+    @Test fun stopsARealTest() {
+        start(given("phoneToken"), "test-works", "Every Report")
+        goTo("tests")
+        scrollTo(tag("test-new-footer")).click()
+        wait("test")
+        settle()
+        scrollTo(tag("change-test")).click()
+        wait("confirm")
+        shot("real-question")
+        tap("confirm")
+        settle()
+        shot("real-stopped")
+        assertTrue("Nothing is left to stop", device.wait(Until.gone(tag("change-test")), 20_000))
+        back()
+        scrollTo(tag("test-beta-search")).click()
+        wait("test")
+        settle()
+        scrollTo(tag("change-test")).click()
+        tap("confirm")
+        settle()
+        shot("real-flag-off")
+        scrollTo(tag("change-test")).click()
+        // Off now, so this would turn it on.
+        waitForText("on")
+        shot("real-flag-question")
+    }
+
     @Test fun turnsAFlagOff() {
         open()
         tap("demo")
@@ -231,7 +260,7 @@ class ScreensTest : DeviceTest() {
         start()
         if (isWide) {
             shot("sidebar")
-            tap("website-test-empty")
+            scrollTo(tag("website-test-empty"), within = "sidebar").click()
         } else {
             tap("websites")
             wait("website-list")
@@ -245,7 +274,7 @@ class ScreensTest : DeviceTest() {
         go("reports")
         shot("empty-reports")
         if (isWide) {
-            tap("website-test-huge")
+            scrollTo(tag("website-test-huge"), within = "sidebar").click()
         } else {
             tap("websites")
             tap("website-test-huge")

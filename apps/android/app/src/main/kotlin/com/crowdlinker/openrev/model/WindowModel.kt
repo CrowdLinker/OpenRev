@@ -22,6 +22,8 @@ import com.crowdlinker.openrev.kit.Note
 import com.crowdlinker.openrev.kit.PairingLink
 import com.crowdlinker.openrev.kit.Period
 import com.crowdlinker.openrev.kit.ReportDimension
+import com.crowdlinker.openrev.kit.SectionPath
+import com.crowdlinker.openrev.kit.ServerSection
 
 enum class AppSection(val title: String, @param:DrawableRes val icon: Int) {
     TODAY("Today", R.drawable.ic_today_on),
@@ -54,6 +56,8 @@ sealed interface Route {
     data object FailedPayments : Route
     data object Traced : Route
     data object AiPages : Route
+    /** A page that the server brings along. */
+    data class Section(val to: SectionPath, val title: String) : Route
     data class Watch(val recording: String) : Route
 
     /** Recorded visits that saw this page. */
@@ -175,13 +179,19 @@ class WindowModel(private val saved: SavedStateHandle) : ViewModel() {
     }
 
     /** What the sidebar leads to. Like the other sections, the one that's open goes back to its first screen. */
-    fun choose(place: Place) {
+    fun choose(place: Place) = chooseFirst(Route.At(place))
+    fun choose(section: ServerSection) = chooseFirst(section.route)
+
+    /** What's first after More's own list. */
+    val first: Route? get() = stack(AppSection.MORE).getOrNull(1)?.route
+
+    private fun chooseFirst(route: Route) {
         val stack = stack(AppSection.MORE)
-        if (place == this.place) {
+        if (route == first) {
             while (stack.size > 2) stack.removeAt(stack.lastIndex)
         } else {
             stack.clear()
-            stack.addAll(listOf(Entry(null), Entry(Route.At(place))))
+            stack.addAll(listOf(Entry(null), Entry(route)))
         }
         section = AppSection.MORE
     }

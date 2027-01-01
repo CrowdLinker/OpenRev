@@ -107,7 +107,7 @@ import kotlin.math.max
 
 private val Recording.Show.title: String
     get() = when (this) {
-        Recording.Show.ALL -> "All"
+        Recording.Show.ALL -> "All recordings"
         Recording.Show.PAID -> "Paid"
         Recording.Show.LEFT -> "Reached checkout and left"
         Recording.Show.CHECKOUT -> "Reached checkout"
@@ -122,6 +122,8 @@ private val DeviceKind.plural: String
         DeviceKind.MOBILE -> "phones"
         DeviceKind.TABLET -> "tablets"
     }
+
+private const val TURN_ON = "An owner or admin can turn them on in OpenRev under Settings → Session replay."
 
 /** What this phone can't show until somebody allows it: the server says who and how. */
 @Composable
@@ -149,14 +151,17 @@ fun RecordingsScreen(page: String? = null, from: DeviceKind? = DeviceKind.MOBILE
     val pageOf = { offset: Int -> Endpoints.recordings(scope, show, device, page, PagedList.PAGE_SIZE, offset) }
     val list = keep("recordings") { PagedList<Recording> { it.id } }
     val state = list.read(listOf(scope, show, device), page = pageOf)
-    val isOn = keep("on") { Reading<RecordingState>() }.read(Endpoints.recordingState(site.websiteId)).value?.isOn
+    val all = keep("on") { Reading<RecordingState>() }.read(Endpoints.recordingState(site.websiteId)).value
+    val isOn = all?.isOn
+    val hasAny = all?.hasAny == true
     val kind = device
 
     ListPage(
         "Recordings", "recordings", Controls(hasFilters = false),
         header = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (page != null) Footnote("Visits that saw $page")
+                Footnote(if (page != null) "Visits that saw $page" else "What people did on your website, as if you looked over their shoulder. What they typed is hidden.")
+                if (isOn == false && hasAny) Footnote("Recordings are off now, so there are no new ones. $TURN_ON")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Choice(listOf(null, DeviceKind.MOBILE, DeviceKind.DESKTOP, DeviceKind.TABLET), device, { it?.plural?.replaceFirstChar(Char::uppercase) ?: "All devices" }, R.drawable.ic_phone, "device") { device = it }
                     Choice(Recording.Show.entries.filter { sees || !it.isAboutMoney }, show, { it.title }, R.drawable.ic_filter, "show") { show = it }
@@ -169,11 +174,14 @@ fun RecordingsScreen(page: String? = null, from: DeviceKind? = DeviceKind.MOBILE
                 state.items.isNotEmpty() -> {}
                 problem != null -> WatchProblem(problem)
                 !state.hasLoaded || state.isLoading -> Spinner()
-                isOn == false -> Unavailable(R.drawable.ic_play, "No recordings here", text = "Session replay is off for this website. An owner or admin can turn it on in the dashboard.")
-                kind != null -> Unavailable(R.drawable.ic_play, "No recordings from ${kind.plural}", text = "Look at other devices, or try a longer date range.") {
+                isOn == false && !hasAny -> Unavailable(R.drawable.ic_play, "Recordings are off", text = TURN_ON)
+                show != Recording.Show.ALL -> Unavailable(R.drawable.ic_play, "No such recordings", text = "Look at another device or period, or at all recordings.") {
+                    CapsuleButton("Show all", { show = Recording.Show.ALL }, Modifier.testTag("all-recordings"), ButtonLook.TINTED)
+                }
+                kind != null -> Unavailable(R.drawable.ic_play, "No recordings from ${kind.plural}", text = "Look at another device or period.") {
                     CapsuleButton("Show all devices", { device = null }, Modifier.testTag("all-devices"), ButtonLook.TINTED)
                 }
-                else -> Unavailable(R.drawable.ic_play, "No recordings here", text = "Try a longer date range. A new recording shows up a few seconds after the visit starts.")
+                else -> Unavailable(R.drawable.ic_play, "No recordings", text = "Look at another period. A new recording shows up a few seconds after the visit starts.")
             }
         },
     ) {
@@ -230,11 +238,11 @@ private fun Marks(item: Recording) {
     val formats = LocalFormats.current
     val currency = LocalCurrency.current ?: LocalSite.current.currency
     val marks = buildList {
-        if (item.paid == true) add(item.revenue?.takeIf { it > 0 }?.let { formats.money(it, currency, Formats.MoneyStyle.REGULAR) }.let { it ?: "Paid" } to palette.money)
-        if (item.reachedCheckout && item.paid != true) add("Checkout" to palette.orange)
+        if (item.paid == true) add(item.revenue?.takeIf { it > 0 }?.let { "Paid " + formats.money(it, currency, Formats.MoneyStyle.REGULAR) }.let { it ?: "Paid" } to palette.money)
+        if (item.reachedCheckout && item.paid != true) add("Reached checkout" to palette.brand)
         if (item.goals > 0) add((if (item.goals == 1L) "1 goal" else "${item.goals} goals") to palette.brand)
         if (item.errors > 0) add((if (item.errors == 1L) "1 error" else "${item.errors} errors") to palette.red)
-        if (item.rageClicks > 0) add("Rage clicks" to palette.orange)
+        if (item.rageClicks > 0) add("Rage clicks" to palette.orange) else if (item.deadClicks > 0) add("Dead clicks" to palette.orange)
     }
     if (marks.isEmpty()) return
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { for ((text, color) in marks) Badge(text, color) }
@@ -315,18 +323,19 @@ fun HeatmapsScreen() {
     val state = keep("heatmaps") { Reading<HeatmapPages>() }.read(Endpoints.heatmapPages(site.scope(LocalSettings.current.period)))
     val problem = state.problem
     Page("Heatmaps", "heatmaps", Controls(hasFilters = false)) {
-        Footnote("Where visitors click on a page, and how far down they get.")
+        Footnote("Where people click on a page, and how far down they get.")
         val report = state.value
         if (report == null && problem is LoadProblem.NotAllowed) {
             WatchProblem(problem, Modifier.height(height * 0.7f))
             return@Page
         }
         StatusBanner(state, saysEstimated = false)
+        if (report != null && !report.isOn && report.pages.isNotEmpty()) Footnote("Heatmaps are off now, so nothing new is measured. $TURN_ON")
         Card {
             CardContent(state, 240.dp) { all ->
                 when {
-                    !all.isOn -> EmptyReport("Heatmaps are off", "An owner or admin can turn them on in the dashboard, in Settings → Session replay.", Place.HEATMAPS.icon)
-                    all.pages.isEmpty() -> EmptyReport("No heatmaps yet", "They fill up as people visit your pages, from now on.", Place.HEATMAPS.icon)
+                    !all.isOn && all.pages.isEmpty() -> EmptyReport("Heatmaps are off", TURN_ON, Place.HEATMAPS.icon)
+                    all.pages.isEmpty() -> EmptyReport("Nothing measured in this period", "A page shows up here when people have looked at it.", Place.HEATMAPS.icon)
                     else -> LinedLinks(all.pages) { page ->
                         LinkRow(Route.Heat(page.path), Modifier.testTag("heatmap-link")) {
                             Column(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(3.dp)) {
@@ -365,7 +374,7 @@ fun HeatmapScreen(path: String) {
             map != null && state.isOutdated -> Spinner()
             map != null && map.views == 0L -> {
                 val other = map.devices.filterValues { it > 0 }.maxByOrNull { it.value }?.key
-                Unavailable(Place.HEATMAPS.icon, "Nothing measured on ${device.plural}", text = if (other == null) "Try a longer time." else "Try another device or a longer time.") {
+                Unavailable(Place.HEATMAPS.icon, "Nobody looked at it on a ${DeviceName.of(device.code).lowercase()}", text = if (other == null) "Look at another period." else "Other devices have a heatmap.") {
                     if (other != null) CapsuleButton("Show ${other.plural}", { device = other }, Modifier.testTag("other-device"), ButtonLook.TINTED)
                 }
             }

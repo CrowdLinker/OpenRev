@@ -356,11 +356,23 @@ const former = await call("/api/auth/signup", {
 });
 db.prepare("DELETE FROM site_members WHERE user_id = (SELECT id FROM users WHERE email = 'former@example.com')").run();
 const token = async (cookie, name) => (await call("/api/account/tokens", { cookie, body: { name } })).json.key;
+// Something to stop and to turn off, and phones of the owner: one that may, and one that may only look.
+const changeable = "/api/sites/test-works/tests";
+for (const [kind, key, name] of [["test", "new-footer", "New footer"], ["test", "short-form", "Short form"], ["flag", "beta-search", "Beta search"]]) {
+  const { json } = await call(changeable, { cookie: owner.cookie, body: { kind, key, name, ...(kind === "test" ? { goal: "signup", pages: [`/${key}`] } : {}) } });
+  await call(`${changeable}/${json.test.id}/start`, { cookie: owner.cookie, body: { updated_at: json.test.updated_at } });
+}
+const phone = async (rights) => {
+  const { code } = (await call("/api/account/pairing", { cookie: owner.cookie, body: { rights } })).json;
+  return (await call("/api/v1/pair", { body: { code, device: "Test phone" } })).json.data.token;
+};
 const info = {
   url: base,
   ownerToken: await token(owner.cookie, "tests"),
   viewerToken: await token(viewer.cookie, "tests"),
   formerToken: await token(former.cookie, "tests"),
+  phoneToken: await phone(["tests"]),
+  lookingToken: await phone([]),
   websiteKey: (await call("/api/sites/demo-lumen/keys", { cookie: owner.cookie, body: { name: "tests" } })).json.key,
   ownerCookie: owner.cookie,
   // The same visits come out only for the same day: `ParityTests` compares with the demo as it was then.
