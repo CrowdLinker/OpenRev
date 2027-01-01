@@ -88,6 +88,6 @@ Simulators can't show these. Each takes about a minute:
 1. Connect with the code under Account in your OpenRev, with the camera.
 2. More, Heatmaps: zoom in and out with two fingers, and move around. The dots stay on what was clicked.
 3. More, Recordings: zoom with two fingers, then play a long one to its end, also at a higher speed.
-4. While a recording plays, go to the home screen and come back after a minute. It's paused where it was. In the app switcher, nothing of it can be seen.
+4. While a recording plays, and again while one still loads, go to the home screen and come back after a minute. It's paused where it was. In the app switcher, nothing of it can be seen.
 5. Put the widget on the home screen, lock the phone, and look at it the next day.
 6. Ask Siri for your visitors.

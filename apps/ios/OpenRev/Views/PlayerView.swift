@@ -113,6 +113,8 @@ private final class Player: NSObject, WKNavigationDelegate, WKUIDelegate {
         view.backgroundColor = .systemGroupedBackground
         view.scrollView.backgroundColor = .systemGroupedBackground
         view.scrollView.contentInsetAdjustmentBehavior = .never
+        // The page scrolls inside itself: around it there's nothing to move.
+        view.scrollView.isScrollEnabled = false
         load()
     }
 
