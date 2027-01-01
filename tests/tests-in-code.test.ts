@@ -126,6 +126,31 @@ describe("versions on a server", () => {
     expect((await tests.forRequest(by(NEW))).on("a-draft")).toBe(false);
   });
 
+  it("asks no more than a few times a second for links that someone made up", async () => {
+    const plain = vi.fn(async (url: string) => {
+      asked.push(url);
+      return Response.json(url.endsWith(SECRET) ? { ...list, tests: [...list.tests, { ...HEADLINE, key: "a-draft", until: undefined }] } : list);
+    });
+    vi.stubGlobal("fetch", plain);
+    const tests = make();
+    const open = (key: string, secret: string) => tests.forRequest(by(OLD, `/pricing?openrev_test=${key}:new:${secret}`));
+    expect((await open("a-draft", SECRET)).on("a-draft")).toBe(true);
+    vi.advanceTimersByTime(1000);
+    asked = [];
+    const made = await Promise.all(Array.from({ length: 100 }, (_, i) => open("nope", `made-up-${"x".repeat(12)}-${i}`)));
+    expect(asked).toHaveLength(5);
+    expect(made.every((v) => !v.on("nope") && v.mark("pricing-headline") === "pricing-headline:original")).toBe(true);
+    // A link that showed a draft before still does.
+    expect((await open("a-draft", SECRET)).on("a-draft")).toBe(true);
+    // A test that's on the list needs no question, whatever secret comes with it.
+    asked = [];
+    vi.advanceTimersByTime(1000);
+    expect((await open("pricing-headline", "y".repeat(24))).on("pricing-headline")).toBe(true);
+    expect(asked).toEqual([]);
+    await open("nope", "z".repeat(24));
+    expect(asked).toHaveLength(1);
+  });
+
   it("waits once for a draft, also when OpenRev doesn't answer", async () => {
     vi.stubGlobal("fetch", (_url: string, { signal }: RequestInit) => new Promise((_, fail) => signal!.addEventListener("abort", () => fail(signal!.reason))));
     vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {

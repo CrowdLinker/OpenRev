@@ -16,7 +16,7 @@ import { adoptErrors, recordErrors } from "./page-errors";
 import { attachVisitorToPayments, VISIT_EXISTS } from "./payments";
 import { lateGoalStatements } from "./rollups";
 import { recordSpeed } from "./speed";
-import { appAllowed, getSiteCached, hostAllowed, siteHosts, type Site } from "./sites";
+import { appAllowed, getSiteCached, hostAllowed, hostExcluded, siteHosts, type Site } from "./sites";
 import { goalReached, joinSeen, recordSeen } from "./test-recording";
 import { errorOnPage, mayBeGone } from "./test-page";
 
@@ -156,7 +156,7 @@ function appClient(app: IncomingEvent["app"]): UserAgentInfo {
 export function isExcluded(site: Site, hostname: string, path: string, meta: RequestMeta, country: string | null): boolean {
   const s = site.settings;
   if (meta.ip && s.excludedIps?.some((rule) => ipMatches(rule, meta.ip!))) return true;
-  if (s.excludedHostnames?.some((h) => h.toLowerCase().trim().replace(/^www\./, "") === hostname)) return true;
+  if (hostExcluded(site, hostname)) return true;
   if (s.excludedPaths?.some((p) => p.trim() && matchPath(p.trim(), path))) return true;
   if (country && s.excludedCountries?.some((c) => c.toUpperCase() === country)) return true;
   return false;

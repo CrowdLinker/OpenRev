@@ -65,7 +65,7 @@ The page shows how many visitors saw each version, and how many bought in both t
 
 That's also why "it looks like it's winning" is no reason to stop. A test that someone stops early has no result.
 
-**If the new version does much worse,** the test stops by itself. OpenRev looks once a day, from day 7. Everyone gets the original again, and the owners get an email. That's a precaution, not a result. To go on, make a new test.
+**If the new version does much worse,** the test stops by itself. OpenRev looks once a day, from day 7. Everyone gets the original again, and the owners get an email. That's a precaution, not a result. To go on, make a new test. One case is different: the new version also has far more visitors than chance explains, or the test counts a goal and either version has. Then the numbers may be made up. So the test goes on, and the owners get an email.
 
 ### When the new version is a page of its own
 
@@ -75,9 +75,9 @@ A test can send the visitors of the new version to a second page, such as from `
 - **While it runs,** OpenRev opens it once an hour, and right away when three visitors get an error there within an hour. If the page is gone twice, at least 5 minutes apart, the test stops. So a short outage, such as during an update of your website, doesn't end it. Everyone gets the original again, and the owners get an email. That test has no result.
 - **No other test can use that page,** neither as its own nor as its second page.
 
-OpenRev looks at the address where most visitors saw the first page. It opens the second page also when your robots.txt keeps search engines away from it, because you named that page yourself. When your whole website is down, the test goes on.
+OpenRev looks at the address where most visitors saw the first page. It opens the second page also when your robots.txt keeps search engines away from it, because you named that page yourself. When your whole website is down, the test goes on. If the test doesn't start because OpenRev looks at an old or unused subdomain, exclude that one under **Hostnames** in the website's [exclusions](../tracking/exclusions.md).
 
-**When OpenRev can't tell,** the test's page says so. A firewall may turn it away, or this server never opens websites ([`SITE_CHECKS=off`](../self-hosting/configuration.md)). Then only the errors of visitors count. When three of them get one within an hour while other pages work, the owners get an email. If the page still works for nobody 20 minutes later, and three more visitors get an error, the test stops.
+**When OpenRev can't tell,** the test's page says so. A firewall may turn it away, or this server never opens websites ([`SITE_CHECKS=off`](../self-hosting/configuration.md)). Then OpenRev only knows what visitors report. When three of them get an error within an hour while other pages work, the owners get an email, at most one a day. The test goes on, because anyone can send OpenRev made-up visits. Look at the page yourself, and stop the test if it's broken.
 
 The same look comes before the new version is shown to everyone, and goes on for as long as it is. Until you've built the new page in and stopped that, no new test can run on either of the two pages.
 
@@ -117,6 +117,7 @@ When the new version won, or there's no winner, **Show the new version to everyo
 - **One version has far more visitors.** Half should see each. Often one version is slower, sends some visitors away, or isn't reported everywhere.
 - **Pages showed another version than they should.** Check how your website picks it.
 - **The versions came too late.** On a slow connection, OpenRev shows the original instead of changing the page before the visitor's eyes. These visits don't count. The page shows how many there were. On a website without cookies, it also warns above one in ten.
+- **Someone sends made-up visits on purpose.** Your website reports visits from the browser, so anyone who tries can send OpenRev visits that never happened. That's true for every tool that counts in the browser. A few dozen can be enough to turn around a test on a goal. A test on purchases is much harder to distort: sales come from your payment provider, so nobody can make those up this way. Extra visitors only lower the share who bought, and when one version gets too many of them, the page says not to trust the result. So for a decision that costs a lot, test purchases.
 
 ## Feature flags
 
@@ -127,6 +128,18 @@ When the new version won, or there's no winner, **Show the new version to everyo
 A change reaches your website within about 90 seconds. With a larger share, everyone who has it keeps it. Turned off, nobody has it. At most 20 tests and flags can be on at the same time.
 
 Your code asks [whether a visitor has the flag](../tracking/tests-in-code.md). A flag has no result. To know what a change brings, make a test.
+
+## On a share link
+
+A [share link](team-and-sharing.md#what-the-link-shows) can show your tests: turn on **Tests** under **What the link shows**. It's off until you do, also for links you already have. The link only reads. Whoever has it sees:
+
+- **The list:** the name of each test and flag that is or was on, its pages (when the link also shows the Dashboard), what decides, its dates, and what came of it.
+- **A test's page:** the same result that you see, or how long it still runs and how many visitors saw each version.
+- **A flag's page:** the share of visitors who have it.
+
+The result of a test on a goal is only there when the link also shows the Dashboard, because that's where goals are. The result of a test on purchases, and all amounts, are only there when the link shows revenue. Without them, the link says how many visitors saw each version.
+
+A link never shows drafts, flags that are off, what you wrote about a test, what it changes on the page, its key, its links, or who started it. It does show the names, so look at them before you turn this on.
 
 ## What visitors and others can see
 

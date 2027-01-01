@@ -35,6 +35,8 @@ const YEAR = 31_536_000;
 /** How long an answer is used, and how long to wait after none came. */
 const KEEP_MS = 30_000;
 const RETRY_MS = 10_000;
+/** Anyone can make up a draft's link. Each one would be a question to OpenRev, so no more than these are asked a second. */
+const MADE_UP = 5;
 /** The tracker makes the visitor's id. Where something blocks it, the page goes on after this. */
 const TRACKER_MS = 1000;
 
@@ -45,6 +47,10 @@ export function openrevTests({ url, website, setCookie = false, timeout = 1000 }
   const address = `${url.replace(/\/+$/, "")}/api/tests/${encodeURIComponent(website)}`;
   let last: LiveTests | null = null;
   let next = 0;
+  /** Secrets that showed a draft. Those are always asked for: the draft may have changed. */
+  const known = new Set<string>();
+  let second = 0;
+  let guesses = 0;
 
   async function ask(query = ""): Promise<LiveTests | null> {
     try {
@@ -69,9 +75,18 @@ export function openrevTests({ url, website, setCookie = false, timeout = 1000 }
     }
     return last;
   }
+  const mayAsk = (secret: string): boolean => {
+    if (known.has(secret)) return true;
+    const now = Math.floor(Date.now() / 1000);
+    if (now !== second) [second, guesses] = [now, 0];
+    return ++guesses <= MADE_UP;
+  };
   /** A draft isn't in the list. Its link has a secret that shows it, and is asked for at the same time: a page waits once. */
   async function live(preview: ReturnType<typeof readPreview>): Promise<LiveTests | null> {
-    const [list, draft] = await Promise.all([latest(), preview?.secret ? ask(`?preview=${encodeURIComponent(preview.secret)}`) : null]);
+    const has = (from: LiveTests | null) => !!from?.tests.some((t) => t.key === preview?.key);
+    const secret = (!has(last) && preview?.secret) || null;
+    const [list, draft] = await Promise.all([latest(), secret && mayAsk(secret) ? ask(`?preview=${encodeURIComponent(secret)}`) : null]);
+    if (secret && list && !has(list) && has(draft) && known.size < 1000) known.add(secret);
     return draft ?? list;
   }
 

@@ -64,8 +64,10 @@ export interface SiteSettings {
 }
 
 /** The tabs a public share link can show, in the dashboard's order. */
-export const SHARE_SECTIONS = ["dashboard", "realtime", "visitors", "recordings", "heatmaps", "revenue", "mrr", "funnels", "social", "crawlers", "speed", "health"] as const;
+export const SHARE_SECTIONS = ["dashboard", "realtime", "visitors", "recordings", "heatmaps", "revenue", "mrr", "funnels", "tests", "social", "crawlers", "speed", "health"] as const;
 export type ShareSection = (typeof SHARE_SECTIONS)[number];
+/** The ones the public dashboard shows until someone picks. */
+export const DEFAULT_SECTIONS: readonly ShareSection[] = SHARE_SECTIONS.filter((s) => s !== "tests");
 /** Tabs that share links have on a demo instance only (DEMO_MODE). The server decides it: services/sites.ts. */
 export const DEMO_SECTIONS: readonly ShareSection[] = ["visitors", "recordings", "heatmaps", "speed", "health"];
 

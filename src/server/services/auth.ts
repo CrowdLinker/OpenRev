@@ -1,3 +1,4 @@
+import { readRights, storedRights, type PhoneRight } from "../../shared/phone-rights";
 import type { Database } from "../db/types";
 import type { AppConfig, AuthUser } from "../context";
 import { hashPassword, sha256Hex, verifyPassword } from "../lib/crypto";
@@ -104,8 +105,8 @@ export async function createApiKey(db: Database, input: { userId: string; siteId
 
 export async function verifyApiKey(db: Database, key: string) {
   if (!/^ort?_[a-f0-9]{48}$/.test(key)) return null;
-  const row = await db.first<{ id: string; user_id: string; site_id: string | null; last_used_at: number | null; proxy_role: string | null }>(
-    "SELECT k.id, k.user_id, k.site_id, k.last_used_at, u.proxy_role FROM api_keys k LEFT JOIN users u ON u.id = k.user_id WHERE k.key_hash = ?",
+  const row = await db.first<{ id: string; user_id: string; site_id: string | null; last_used_at: number | null; proxy_role: string | null; rights: string | null }>(
+    "SELECT k.id, k.user_id, k.site_id, k.last_used_at, k.rights, u.proxy_role FROM api_keys k LEFT JOIN users u ON u.id = k.user_id WHERE k.key_hash = ?",
     [await sha256Hex(key)],
   );
   // Keys of someone a sign-in proxy removed stop working, even one created in the moment before the removal.
@@ -114,7 +115,7 @@ export async function verifyApiKey(db: Database, key: string) {
   if (!row.last_used_at || now - Number(row.last_used_at) > 60_000) {
     await db.run("UPDATE api_keys SET last_used_at = ? WHERE id = ?", [now, row.id]).catch(() => {});
   }
-  return { id: row.id, userId: row.user_id, siteId: row.site_id };
+  return { id: row.id, userId: row.user_id, siteId: row.site_id, rights: readRights(row.rights) };
 }
 
 // ---------------------------------------------------------------------------
@@ -132,8 +133,11 @@ const PAIRING = "pair:";
 /** Leaves pairings that are still waiting out of a list of tokens. */
 export const NOT_A_PAIRING = `key_hash NOT LIKE '${PAIRING}%'`;
 
-/** Creates a one-time code that `claimPairing` exchanges for an account token. A new code replaces the last one. */
-export async function createPairing(db: Database, userId: string): Promise<{ id: string; code: string; expiresIn: number }> {
+/**
+ * Creates a one-time code that `claimPairing` exchanges for an account token. A new code replaces the last one. `rights`: what
+ * the phone may do beyond reading reports. No other key ever gets one.
+ */
+export async function createPairing(db: Database, userId: string, rights: PhoneRight[] = []): Promise<{ id: string; code: string; expiresIn: number }> {
   // The token keeps this id once a phone has it, so whoever shows the code can tell it from other new tokens.
   const id = uuid();
   const code = randomToken(20);
@@ -143,15 +147,15 @@ export async function createPairing(db: Database, userId: string): Promise<{ id:
     { sql: "UPDATE users SET name = name WHERE id = ?", params: [userId] },
     { sql: `DELETE FROM api_keys WHERE user_id = ? AND key_hash LIKE '${PAIRING}%'`, params: [userId] },
     {
-      sql: "INSERT INTO api_keys (id, key_hash, prefix, name, user_id, site_id, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)",
-      params: [id, PAIRING + (await sha256Hex(code)), "ort_", "Waiting for a phone", userId, now],
+      sql: "INSERT INTO api_keys (id, key_hash, prefix, name, user_id, site_id, created_at, rights) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)",
+      params: [id, PAIRING + (await sha256Hex(code)), "ort_", "Waiting for a phone", userId, now, storedRights(rights)],
     },
   ]);
   return { id, code, expiresIn: PAIRING_TTL };
 }
 
 /** Exchanges a pairing code for a new account token named after the device. Null when it's wrong, used or expired. */
-export async function claimPairing(db: Database, code: unknown, device: string | null): Promise<string | null> {
+export async function claimPairing(db: Database, code: unknown, device: string | null): Promise<{ token: string; rights: PhoneRight[] } | null> {
   if (typeof code !== "string" || !/^[a-f0-9]{40}$/.test(code)) return null;
   const key = "ort_" + randomToken(24);
   const now = Date.now();
@@ -164,5 +168,7 @@ export async function claimPairing(db: Database, code: unknown, device: string |
     PAIRING + (await sha256Hex(code)),
     now - PAIRING_TTL,
   ]);
-  return changes ? key : null;
+  if (!changes) return null;
+  const row = await db.first<{ rights: string | null }>("SELECT rights FROM api_keys WHERE key_hash = ?", [await sha256Hex(key)]);
+  return { token: key, rights: readRights(row?.rights) };
 }

@@ -154,8 +154,12 @@ A page that stays open keeps its versions until it's loaded again, so a test doe
 
 ```jsx
 useEffect(() => {
-  const again = setInterval(() => void openrev.forPage().then(setTests), 60_000);
-  return () => clearInterval(again);
+  let gone = false;
+  const again = setInterval(() => void openrev.forPage().then((tests) => gone || setTests(tests)), 60_000);
+  return () => {
+    gone = true;
+    clearInterval(again);
+  };
 }, []);
 ```
 
@@ -171,7 +175,7 @@ The test's page in OpenRev has a link for each version, for drafts too. It shows
 
 - **Without cookies, only the browser can do it.** On a [cookieless](privacy-and-cookies.md) website a version holds for a visit, and a server can't tell visits apart. There, `forRequest` gives everyone the original and nobody counts. Use `forPage`.
 - **When OpenRev doesn't answer,** the page goes on after a second. The last answer stays in use until the test's end. If there's none, everyone gets the original and nobody counts. `timeout` changes how long it waits, in milliseconds.
-- **A test that you stop** is gone from your website within about 90 seconds.
+- **A test that you stop** is gone from your website within about 90 seconds. A page that's already open keeps it until it's loaded again or asks again.
 - **The test's pages count.** On other pages, `on` is `false` even if your code asks.
 - **OpenRev checks what you show.** It works out each visitor's version itself. If your pages say something else, the test's page tells you not to trust the result.
 - **A page without the tracking script,** or an email, can't use the mark. There your server says [who saw a test](../api/README.md#who-saw-a-test).
