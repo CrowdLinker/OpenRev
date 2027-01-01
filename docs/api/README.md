@@ -526,6 +526,7 @@ owners and admins, and viewers if the website's settings let them. Every other k
 
 The answers don't say a visitor's name or email address. One in a page's address reads `[email]`, as on share links. But recordings and
 pictures show the page as it was, so a name in its text is there too, unless you [hide it](../features/session-replay.md#what-is-hidden).
+The list of pages from `/heatmaps` shows their addresses as they are, also an email address in one, as you need the exact `path` to ask for a page.
 Answers say `Cache-Control: no-store`: please keep nothing.
 
 ### `GET /recordings`
@@ -564,7 +565,7 @@ nobody looked at the page on one, the device with the most page views. `data` ha
 The picture of a page, compressed with gzip.
 
 Parts and pictures are made in visitors' browsers, and anyone can send a made-up one. Never show one as a page. The apps use the
-same player as the dashboard, which takes out everything that could run.
+[same player](player.md) as the dashboard, which takes out everything that could run.
 
 ## Crawlers
 
@@ -638,6 +639,8 @@ Keys that can't see revenue get no amounts. Of a test on purchases they get only
 For a phone in a hurry. Only a token that was made [with a code](#signing-an-app-in-with-a-code) can do this, and only if
 **May stop tests and turn flags on or off** was on when the code was shown. Its user has to be an owner or admin of the
 website. Every other key gets `403`. Making, starting and editing tests stays in the dashboard.
+
+If your server adds pages of its own to the phone app, the same right covers what someone answers there, such as starting a test.
 
 - `POST /tests/{key}/stop` ends a running test, without a result, or stops showing the new version to everyone. It can't go
   on afterwards. When it's over already, the answer is the same, so you can send it again.

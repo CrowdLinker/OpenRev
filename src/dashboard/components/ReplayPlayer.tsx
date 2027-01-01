@@ -4,23 +4,14 @@ import { AlertTriangle, DollarSign, ExternalLink, Eye, MousePointerClick, Pause,
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { url } from "../lib/base";
 import { noticeClosedLink, shareHeaders } from "../lib/share-key";
-import { money } from "../lib/format";
-import { clockDifference, idleTimes, MAX_BYTES, placeOf, readPart, toPlayable, type Mark, type Part, type Playable } from "../lib/recording";
+import { clock, LABELS, toMoments, type Moment } from "../lib/moments";
+import { idleTimes, loadParts, toPlayable, type Playable } from "../lib/recording";
 import type { Row } from "../lib/types";
 import { Button, cx, Empty, Loading, Toggle } from "./ui";
 
 /** Loaded only on a recording's page: the player library is bigger than most reports. */
 
 const SPEEDS = [1, 2, 4, 8];
-/** The server doesn't keep more of one recording. */
-const MAX_PARTS = 400;
-
-interface Moment {
-  at: number;
-  kind: Mark["kind"] | "page" | "goal" | "sale" | "left";
-  text: string;
-}
-
 const ICONS = { page: Eye, goal: Target, error: AlertTriangle, rage: MousePointerClick, dead: MousePointerClick, sale: DollarSign, left: ExternalLink };
 const COLORS: Record<Moment["kind"], string> = {
   page: "bg-zinc-400",
@@ -31,39 +22,6 @@ const COLORS: Record<Moment["kind"], string> = {
   sale: "bg-money-500",
   left: "bg-zinc-400",
 };
-const LABELS: Record<Moment["kind"], string> = { page: "Page", goal: "Goal", error: "Error", rage: "Rage clicks", dead: "Click without effect", sale: "Sale", left: "Left to" };
-
-export const clock = (ms: number) => {
-  const s = Math.max(0, Math.round(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-};
-
-async function loadParts(base: string, count: number, signal: AbortSignal, onPart: () => void) {
-  const parts: (Part | null)[] = [];
-  let next = 1;
-  let failed = 0;
-  let bytes = 0;
-  let cut = false;
-  const work = async () => {
-    while (next <= Math.min(count, MAX_PARTS)) {
-      const n = next++;
-      const res = await fetch(url(`${base}/parts/${n}`), { headers: shareHeaders(`${base}/`), credentials: "same-origin", signal });
-      if (!res.ok) noticeClosedLink(base, res.status, await res.json().catch(() => null));
-      parts[n] = res.ok ? await readPart(new Uint8Array(await res.arrayBuffer())) : null;
-      if (!parts[n]) failed++;
-      bytes += parts[n]?.bytes ?? 0;
-      onPart();
-      // More than a browser can play well: the beginning is all there is.
-      if (bytes > MAX_BYTES) {
-        cut = next <= count;
-        return;
-      }
-    }
-  };
-  await Promise.all([work(), work(), work(), work()]);
-  return { parts: parts.filter((p): p is Part => !!p), failed, cut };
-}
-
 export default function ReplayPlayer({ base, parts, events, payments, currency, startedAt }: { base: string; parts: number; startedAt: number; events: Row[]; payments: Row[]; currency: string }) {
   const [playable, setPlayable] = useState<Playable | null>(null);
   const [missing, setMissing] = useState(0);
@@ -76,7 +34,12 @@ export default function ReplayPlayer({ base, parts, events, payments, currency, 
     setPlayable(null);
     setLoaded(0);
     setError("");
-    loadParts(base, parts, stop.signal, () => setLoaded((n) => n + 1))
+    const get = async (n: number) => {
+      const res = await fetch(url(`${base}/parts/${n}`), { headers: shareHeaders(`${base}/`), credentials: "same-origin", signal: stop.signal });
+      if (!res.ok) noticeClosedLink(base, res.status, await res.json().catch(() => null));
+      return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+    };
+    loadParts(parts, get, () => setLoaded((n) => n + 1))
       .then(({ parts: got, failed, cut }) => {
         if (stop.signal.aborted) return;
         setMissing(failed);
@@ -116,22 +79,6 @@ export default function ReplayPlayer({ base, parts, events, payments, currency, 
       <Stage playable={playable} moments={moments} />
     </>
   );
-}
-
-/** What happened, from the recording and from OpenRev's own data, which also knows sales. */
-function toMoments(playable: Playable, startedAt: number, events: Row[], payments: Row[], currency: string): Moment[] {
-  // A visitor's clock can be wrong by hours. Pages that both noted tell by how much, else when the recording began.
-  const counted = events.filter((e) => e.type === "pageview").map((e) => ({ ts: Number(e.ts), path: String(e.path) }));
-  const skew = clockDifference(playable.pages, counted) ?? startedAt - playable.clips[0].from;
-  const place = (ts: unknown) => placeOf(Number(ts) - (Math.abs(skew) > 10_000 ? skew : 0), playable.clips, playable.duration);
-  const KINDS = { pageview: "page", goal: "goal", outbound: "left" } as const;
-  return [
-    ...playable.marks,
-    ...events
-      .filter((e) => String(e.type) in KINDS)
-      .map((e) => ({ at: place(e.ts), kind: KINDS[e.type as keyof typeof KINDS], text: String((e.type === "pageview" ? e.path : e.name) ?? "") })),
-    ...payments.map((p) => ({ at: place(p.ts), kind: "sale" as const, text: `${money(Math.abs(Number(p.revenue)), currency)}${p.type === "refund" ? " refunded" : ""}` })),
-  ].sort((a, b) => a.at - b.at);
 }
 
 function Stage({ playable, moments }: { playable: Playable; moments: Moment[] }) {

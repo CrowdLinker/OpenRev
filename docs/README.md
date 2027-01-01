@@ -53,7 +53,7 @@
 - [Public numbers](features/public-numbers.md) (your revenue, read from Stripe, Polar or Paddle, for anyone to see)
 
 ## Developers
-- [REST API](api/README.md) · [MCP server](api/README.md#mcp-server) · [ChatGPT, Claude and other assistants](guides/assistants.md) · [CLI](guides/cli.md)
+- [REST API](api/README.md) · [MCP server](api/README.md#mcp-server) · [ChatGPT, Claude and other assistants](guides/assistants.md) · [CLI](guides/cli.md) · [Player for phone apps](api/player.md)
 - [Contributing](../CONTRIBUTING.md)
 
 ## Guides
