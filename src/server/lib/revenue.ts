@@ -9,6 +9,7 @@ export const REVENUE_FIELDS = [
   // Amounts
   "revenue",
   "refunds",
+  "refund_count",
   "new_revenue",
   "renewal_revenue",
   "new_sales",
