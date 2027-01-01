@@ -33,6 +33,8 @@ You can change texts and pictures, hide or show a part, or send visitors to a se
 
 Everything you enter is text. OpenRev never puts code or HTML on your website, so nobody can do that with a stolen login either. That's why a new text can't have characters that some websites read as code, such as `{`, `}`, `[[` or `<b>`. If you need them, use a second page.
 
+There's one exception: websites made with Vue or AngularJS can pick their own signs for code. OpenRev refuses the usual ones, but it can't know unusual ones, such as `//`. If your developer picked such signs, and the page's own HTML is the template, someone with a stolen login could run code there. Then don't use tests in the browser on that website.
+
 ### What it costs
 
 On the pages of a test, the browser waits until it knows the version, for half a second at most. Otherwise, visitors would see the old text for a moment. The answer is kept for a minute, so the next page hardly waits. Other pages don't wait.
