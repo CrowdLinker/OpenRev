@@ -114,8 +114,9 @@ final class FakeServer: Transport, @unchecked Sendable {
     var requests: Int { lock.withLock { attempts } }
     var names: [String] { events.map { $0["name"]?.text ?? $0["href"]?.text ?? "" } }
 
-    func send(_ body: Data, done: @escaping @Sendable (Answer) -> Void) {
+    func send(_ body: Data, aboutForm: Bool, done: @escaping @Sendable (Answer) -> Void) {
         let event = try! JSONDecoder().decode([String: JSON].self, from: body)
+        XCTAssertEqual(aboutForm, ["shown", "answer"].contains(event["type"]?.text))
         done(lock.withLock { answer(event) })
     }
 
@@ -137,6 +138,19 @@ final class FakeServer: Transport, @unchecked Sendable {
             var answer = live
             if let draft = drafts[query.replacingOccurrences(of: "?preview=", with: "")], case .array(let list) = answer["tests"] { answer["tests"] = .array(list + [draft]) }
             return try! JSONEncoder().encode(answer)
+        })
+    }
+
+    private var liveForms: JSON = .array([])
+    func set(forms: JSON) { lock.withLock { liveForms = forms } }
+
+    func forms(done: @escaping @Sendable (Data?) -> Void) {
+        done(lock.withLock {
+            attempts += 1
+            timesAsked += 1
+            if currentMode == "offline" { return nil }
+            if currentMode == "html" { return Data("<html>Sign in</html>".utf8) }
+            return try! JSONEncoder().encode(["forms": liveForms])
         })
     }
 

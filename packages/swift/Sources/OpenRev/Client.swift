@@ -105,6 +105,9 @@ final class Client: @unchecked Sendable {
     private var begun: String?
     /// Tests that somebody saw before that.
     private var seenTests: [(key: String, version: String, unit: String, time: Double)] = []
+    /// The forms somebody has open, or had, and since when.
+    private var openForms: [String: (form: OpenRev.Form, since: Double)] = [:]
+    private var answeredForms = AnsweredForms()
     /// Calls back on the queue when a flag or test may have another answer.
     private let testsChanged: @Sendable () -> Void
 
@@ -220,6 +223,9 @@ final class Client: @unchecked Sendable {
             tests.forget()
             if value {
                 seenTests = []
+                openForms = [:]
+                answeredForms = AnsweredForms()
+                store.removeForms()
                 // An install that wasn't sent yet counts if they opt in later.
                 if events.contains(where: { $0.payload["type"] == .string("install") }) { state?.install?.due = true }
                 save()
@@ -357,6 +363,7 @@ final class Client: @unchecked Sendable {
             }
         }
         tests.restore(store.loadTests())
+        answeredForms = store.loadForms()
         return true
     }
 
@@ -490,12 +497,14 @@ final class Client: @unchecked Sendable {
         payload["id"] = .string(id)
         payload["type"] = .string(type)
         payload["websiteId"] = .string(info.websiteId)
-        payload["referrer"] = .null
-        payload["language"] = info.language.map(JSON.string)
-        var app: [String: JSON] = ["os": .string(info.os), "device": .string(info.device)]
-        app["version"] = info.version.map(JSON.string)
-        app["osVersion"] = info.osVersion.map(JSON.string)
-        payload["app"] = .object(app)
+        if !Self.isAboutForm(type) {
+            payload["referrer"] = .null
+            payload["language"] = info.language.map(JSON.string)
+            var app: [String: JSON] = ["os": .string(info.os), "device": .string(info.device)]
+            app["version"] = info.version.map(JSON.string)
+            app["osVersion"] = info.osVersion.map(JSON.string)
+            payload["app"] = .object(app)
+        }
         address(&payload, type, path, time)
         lastNumber += 1
         let key = Store.key(number: lastNumber, id: id)
@@ -516,7 +525,7 @@ final class Client: @unchecked Sendable {
         payload["sessionId"] = .string(session(at: time))
         payload["visitorId"] = state.map { .string($0.visitor.id) }
         var query = ""
-        if type != "engagement", let campaign = state?.campaign, !campaign.isEmpty {
+        if type != "engagement", !Self.isAboutForm(type), let campaign = state?.campaign, !campaign.isEmpty {
             query = Parameters(pairs: campaign).queryString
             // The server ignores an install it knows already, so the next event carries the campaign too.
             if type != "install" { state?.campaign = [] }
@@ -548,7 +557,7 @@ final class Client: @unchecked Sendable {
         if event.isEngagement { store.removeEvent(event.key) }
         log?("sending \(text(event.payload["type"])) \(text(event.payload["href"])) \(text(event.payload["name"]))")
         // The client is kept until the answer is in, so the event is always taken off the disk.
-        transport.send(body) { [self] answer in
+        transport.send(body, aboutForm: Self.isAboutForm(text(event.payload["type"]))) { [self] answer in
             queue.async { [self] in received(answer, for: event.key) }
         }
     }
@@ -670,6 +679,46 @@ final class Client: @unchecked Sendable {
             record("tests", ["tests": .object([test.key: .string(test.version)]), "seenAt": .int(Int(test.time))], clock.now())
         }
     }
+
+    // MARK: Forms
+
+    func showForm(_ id: String, _ done: @escaping @Sendable (FormToShow) -> Void) {
+        ready { [self] in
+            guard load(), state?.optedOut == false else { return done(.unavailable) }
+            transport.forms { [self] data in
+                queue.async { [self] in
+                    guard state?.optedOut == false, let form = data.flatMap({ OpenRev.Form.find(id, in: $0) }) else { return done(.unavailable) }
+                    let time = clock.now()
+                    if answeredForms.isOver(form, visit: session(at: time)) { return done(.answered) }
+                    openForms[id] = (form, time)
+                    recordForm("shown", form, [:], time)
+                    done(.shown(form))
+                }
+            }
+        }
+    }
+
+    func answer(_ id: String, _ answers: [OpenRev.FormAnswer], completed: Bool, _ done: @escaping @Sendable (Bool) -> Void) {
+        let time = clock.now()
+        queue.async { [self] in
+            guard load(), state?.optedOut == false, !answers.isEmpty, let (form, since) = openForms[id],
+                !answeredForms.isOver(form, visit: session(at: time)),
+                recordForm("answer", form, ["ms": .int(Int(time - since)), "completed": .bool(completed), "answers": .array(answers.map(\.json))], time)
+            else { return done(false) }
+            answeredForms.forms[id] = .init(visit: session(at: time), done: completed)
+            store.saveForms(answeredForms)
+            done(true)
+        }
+    }
+
+    @discardableResult
+    private func recordForm(_ type: String, _ form: OpenRev.Form, _ data: [String: JSON], _ time: Double) -> Bool {
+        // OpenRev takes an answer only in a visit it knows, and back after half an hour, none has begun yet.
+        if begun != session(at: time) { record("pageview", [:], time) }
+        return record(type, data.merging(["formId": .string(form.id), "version": .int(form.version)]) { $1 }, time)
+    }
+
+    private static func isAboutForm(_ type: String) -> Bool { type == "shown" || type == "answer" }
 
     private static func beginsVisit(_ type: String) -> Bool { type == "pageview" || type == "goal" }
 
