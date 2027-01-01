@@ -40,6 +40,7 @@ const SECTION_LABELS: Record<ShareSection, { label: string; help: string }> = {
   revenue: { label: "Revenue", help: "Revenue, payments and lifetime value, with revenue by source." },
   mrr: { label: "MRR", help: "Recurring revenue, with new, expansion and churned MRR." },
   funnels: { label: "Funnels", help: "Your funnels, step by step." },
+  tests: { label: "Tests", help: "A/B tests and flags that are or were on, with their results. No drafts." },
   social: { label: "Social", help: "Posts on X and Hacker News that sent visitors." },
   crawlers: { label: "Crawlers", help: "AI crawlers and bots reading the site." },
   recordings: { label: "Recordings", help: "Recorded visits (demo instances only)." },

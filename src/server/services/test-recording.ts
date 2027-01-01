@@ -34,6 +34,8 @@ interface Seen {
   ago?: unknown;
   /** The page where the versions came too late. Its tests get a number, no row: nobody saw a version. */
   latePaths?: string[];
+  /** An app can't show what OpenRev changes on a web page, so it saw none of those tests. */
+  app?: boolean;
 }
 
 /** The server makes these ids for visitors without cookies: the same person has another one tomorrow. */
@@ -43,7 +45,7 @@ const forADay = (visitorId: string) => /^h[0-9a-f]{31}$/.test(visitorId);
  * Notes that a visitor saw tests, `ago` milliseconds before now. Where the website or this visitor has no cookies, it's
  * their visit that saw them. The visit has to be there: it's stored with the first pageview.
  */
-export async function recordSeen(rt: Runtime, site: Site, by: { visitorId?: unknown; sessionId?: unknown }, { tests: seen, ago, latePaths = [] }: Seen, now = Date.now()): Promise<IngestResult> {
+export async function recordSeen(rt: Runtime, site: Site, by: { visitorId?: unknown; sessionId?: unknown }, { tests: seen, ago, latePaths = [], app }: Seen, now = Date.now()): Promise<IngestResult> {
   const no = (reason: string): IngestResult => ({ ok: false, reason });
   if (!seen || typeof seen !== "object" || Array.isArray(seen)) return no("invalid_tests");
   const { sessionId } = by;
@@ -53,7 +55,7 @@ export async function recordSeen(rt: Runtime, site: Site, by: { visitorId?: unkn
   const said = new Map(Object.entries(seen).slice(0, MAX_KEYS).filter(([key]) => isTestKey(key)));
   const first = now - (typeof ago === "number" && ago > 0 ? Math.min(Math.round(ago), MAX_AGO) : 0);
   // By when they saw it: the news of the last ones comes after the end.
-  const tests = running(site, first).filter((t) => said.has(t.key));
+  const tests = running(site, first).filter((t) => said.has(t.key) && !(app && t.changes));
   // Only those that the browser changes can be late. A server has its version before the page.
   const late = latePaths.length ? testsOn(site, latePaths, now).filter((t) => t.changes) : [];
   if (!tests.length && !late.length) return no("no_test");
