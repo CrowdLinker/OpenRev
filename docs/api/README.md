@@ -331,7 +331,15 @@ Refunds don't count, and filters don't apply. Public share links don't have this
 
 ### `GET /analytics/search-keywords`
 
-Google search keywords in the range, when [Search Console is connected](../features/search-console.md). Each row has `query`, `clicks`, `impressions`, `ctr`, `position` (average), `page` (the landing page with the most clicks) and `revenue`: an estimate, from the revenue of Google organic visits to each landing page shared between its keywords by clicks. `sort` is `clicks` (default), `revenue` or `impressions`; `limit` defaults to 50. `totals`, next to `data`, has `clicks`, `impressions`, `revenue` (shared out) and `organic_revenue` (Google organic revenue on all landing pages). Filters don't apply.
+Google search keywords in the range, when [Search Console is connected](../features/search-console.md). Each row has `query`, `clicks`, `impressions`, `ctr`, `position` (average), `page` (the landing page with the most clicks) and `revenue`: an estimate, from the revenue of Google organic visits to each landing page shared between its keywords by clicks. `sort` is `clicks` (default), `revenue` or `impressions`; `limit` defaults to 50. `totals`, next to `data`, has `clicks`, `impressions`, `revenue` (shared out) and `organic_revenue` (Google organic revenue on all landing pages), and the `ctr` and `position` of all keywords together. Filters don't apply.
+
+`page` narrows all of this to one landing page: a path such as `/pricing`, or a whole address. Three fields more are then next to `data`:
+
+- `page`: the path that was used.
+- `previous`: `clicks`, `impressions`, `ctr` and `position` of the same page in the period before. `null` when those days aren't all synced, or Google didn't show the page then. The latest two days are usually missing in `totals`, so compare `ctr` and not `clicks`.
+- `position_changed`: `true` when the page moved so much that its click rate changes by that alone, `null` without `previous`.
+
+Google leaves out rare search terms, so the totals of a page can be lower than in Search Console ([why](../features/search-console.md#one-landing-page)).
 
 ### `GET /analytics/crawlers`
 
