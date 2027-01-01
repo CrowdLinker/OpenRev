@@ -2,7 +2,7 @@ import type { Runtime } from "../context";
 import { samePath, secondPageOf, type FirstPage } from "../../shared/test-rules";
 import { isOnPage } from "../../shared/tests";
 import { checker, isChallenge, isOwnHost } from "./health-check";
-import { oneLine, unlinked } from "../lib/plain";
+import { cut, oneLine, say } from "../lib/plain";
 import { hostExcluded, normalizeDomain, siteHosts, type Site } from "./sites";
 import { tellOwners } from "./test-emails";
 import { changeTest, getTest, stopTest, TestChanged, type Test } from "./tests";
@@ -160,10 +160,10 @@ export async function lookAtSecondPage(rt: Runtime, site: Site, test: Test, told
     if (told?.elsewhere && !toldLately(mine, now)) {
       await save(rt, site, mine, { page_unseen: true, page_gone: undefined, page_errors: now }, now);
       await tellOwners(rt, site, {
-        title: `Please look at ${path}`,
+        title: say`Please look at ${path}`,
         lines: [
-          `Several visitors got an error on ${path}, the new version in the test “${test.name}”. OpenRev can't open the page itself, for example because of a firewall.`,
-          `So it can't tell whether that's true, and ${test.status === "kept" ? "goes on sending everyone there" : "the test goes on"}. Open the page. If it doesn't work, stop ${test.status === "kept" ? "that" : "the test"} in OpenRev: then everyone gets the original again.`,
+          say`Several visitors got an error on ${path}, the new version in the test “${test.name}”. OpenRev can't open the page itself, for example because of a firewall.`,
+          say`So it can't tell whether that's true, and ${test.status === "kept" ? "goes on sending everyone there" : "the test goes on"}. Open the page. If it doesn't work, stop ${test.status === "kept" ? "that" : "the test"} in OpenRev: then everyone gets the original again.`,
         ],
         path: `/tests/${test.id}`,
       });
@@ -178,10 +178,10 @@ export async function lookAtSecondPage(rt: Runtime, site: Site, test: Test, told
   const noted = await save(rt, site, mine, { gone: look.gone }, now);
   await stopTest(rt.db, site.id, noted.id, now, "page_gone");
   await tellOwners(rt, site, {
-    title: `The second page is gone: the test “${test.name}”`,
+    title: say`The second page is gone: the test “${test.name}”`,
     lines: [
-      `The new version is the page ${path}, but ${unlinked(look.gone)}. So OpenRev stopped ${test.status === "kept" ? "sending everyone there" : "the test"}, and everyone gets the original again.`,
-      ...(test.status === "kept" ? [] : ["The test has no result. To go on, bring the page back and make a new test."]),
+      say`The new version is the page ${path}, but ${cut(look.gone, 200)}. So OpenRev stopped ${test.status === "kept" ? "sending everyone there" : "the test"}, and everyone gets the original again.`,
+      ...(test.status === "kept" ? [] : [say`The test has no result. To go on, bring the page back and make a new test.`]),
     ],
     path: `/tests/${test.id}`,
   });

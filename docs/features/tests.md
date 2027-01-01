@@ -35,7 +35,9 @@ You can change texts and pictures, hide or show a part, or send visitors to a se
 3. **Look at it in both sizes.** **Phone** and **Laptop** open the new version in a window of that size, and check for 5 seconds that the change is there and stays.
 4. **Go back and start.** The draft's page shows everything that's saved: the old and the new text, the picture's address, and where it is. A test only starts with what you've seen there.
 
-Everything you enter is text. OpenRev never puts code or HTML on your website, so nobody can do that with a stolen login either.
+Everything you enter is text. OpenRev never puts code or HTML on your website, so nobody can do that with a stolen login either. That's why a new text can't have characters that some websites read as code, such as `{`, `}`, `[[` or `<b>`. If you need them, use a second page.
+
+There's one exception: websites made with Vue or AngularJS can pick their own signs for code. OpenRev refuses the usual ones, but it can't know unusual ones, such as `//`. If your developer picked such signs, and the page's own HTML is the template, someone with a stolen login could run code there. Then don't use tests in the browser on that website.
 
 ### What it costs
 

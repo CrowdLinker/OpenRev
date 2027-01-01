@@ -1,7 +1,7 @@
 // What a test may change on a page, and that nothing else gets through.
 import { describe, expect, it } from "vitest";
 import { startPage, whyNotHere } from "../src/dashboard/lib/tests";
-import { ChangeError, cleanChanges, isOwnPath, isPlace, needsOf, pictureAddress } from "../src/shared/test-changes";
+import { ChangeError, cleanChanges, codeIn, hasCode, isOwnPath, isPlace, needsOf, pictureAddress } from "../src/shared/test-changes";
 import { withLink } from "../src/shared/tests-edit";
 import { testsLine } from "../src/shared/tests-line";
 
@@ -11,9 +11,9 @@ const refused = (input: unknown) => expect(() => cleanChanges(input), JSON.strin
 
 describe("the changes of a test", () => {
   it("keeps what may be changed", () => {
-    const parts = [text({ was: " Old\n text ", to: "<b>New</b>", n: 1 }), { is: "picture", at: AT, was: "/a.png", to: "https://cdn.example/b.png?w=1" }, { is: "hide", at: [...AT, ...AT], was: "" }, { is: "show", at: ["body>div:nth-of-type(2)"], was: "Free returns" }];
+    const parts = [text({ was: " Old\n text ", to: "New & <3", n: 1 }), { is: "picture", at: AT, was: "/a.png", to: "https://cdn.example/b.png?w=1" }, { is: "hide", at: [...AT, ...AT], was: "" }, { is: "show", at: ["body>div:nth-of-type(2)"], was: "Free returns" }];
     const clean = cleanChanges({ parts });
-    expect(clean).toEqual({ parts: [{ is: "text", at: AT, was: "Old text", to: "<b>New</b>", n: 1 }, parts[1], { is: "hide", at: AT, was: "" }, parts[3]] });
+    expect(clean).toEqual({ parts: [{ is: "text", at: AT, was: "Old text", to: "New & <3", n: 1 }, parts[1], { is: "hide", at: AT, was: "" }, parts[3]] });
     expect(cleanChanges(clean)).toEqual(clean);
     expect(needsOf(clean)).toEqual(["hide", "picture", "show", "text"]);
     expect(needsOf(cleanChanges({ page: "/pricing-b" }))).toEqual(["page"]);
@@ -30,6 +30,19 @@ describe("the changes of a test", () => {
     refused({ parts: [{ is: "hide", at: ["body"], was: "" }] });
     refused({ parts: [{ is: "hide", at: AT, was: "x".repeat(61) }] });
     for (const to of ["javascript:alert(1)", "data:image/png;base64,AA", "http://example.com/a.png", "//evil.example/a.png", "/\\evil.example/a.png", "https:///x", "/a b.png"]) refused({ parts: [{ is: "picture", at: AT, was: "/a.png", to }] });
+  });
+
+  it("refuses what a website could read as code, and nothing else", () => {
+    for (const to of ["{{ a }}", "a {", "} a", "{a}", "${a}", "#{a}", "{% a %}", "[[ a ]]", "a ]]", "<% a", "<?a", "[% a %]", "(( a ))", "%% a %%", "<[ a ]>", "<b>New", "</b", "<!--", "a <", "&lt;b&gt;", "&#60;b", "&lcub;", "&LT"]) {
+      expect(codeIn(to), to).not.toBeNull();
+      refused({ parts: [text({ to })] });
+      // What's there now may have it: it's only compared.
+      expect(cleanChanges({ parts: [text({ was: to })] }), to).toBeTruthy();
+    }
+    for (const to of ["Save 50% (today)", "I <3 bikes", "< 5 minutes", "a -> b", "R&D & more", "AT&T, Q&A", "[New] Bikes (up to (5))", "$49/month", "#1", "“Great”", "50%!", "1 > 0", ":("]) expect([codeIn(to), cleanChanges({ parts: [text({ to })] }).valueOf()], to).toMatchObject([null, { parts: [{ to }] }]);
+    for (const to of ["/b.png?{{a}}", "/b[[a]].png", "https://cdn.example/{b}.png"]) refused({ parts: [{ is: "picture", at: AT, was: "/a.png", to }] });
+    expect(pictureAddress("/b.png?{{a}}", "/a.png", "https://shop.example/")).toBeNull();
+    expect([hasCode({ parts: [text()] }), hasCode({ page: "/b" }), hasCode(undefined), hasCode({ parts: [text(), text({ to: "{" })] })]).toEqual([false, false, false, true]);
   });
 
   it("knows places only as ids and steps, and never in code or fields", () => {

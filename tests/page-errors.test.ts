@@ -200,7 +200,7 @@ describe.each([
   };
   const other = (i: number) => ({ ...ERROR, message: `Error: in ${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}` });
 
-  it("are counted per day, page and browser, with the visits that had them", async () => {
+  it("are counted per day and browser, with the visits that had them", async () => {
     await visit("ann");
     await visit("bob", {}, { userAgent: SAFARI });
     expect(await send("ann", [ERROR, { ...ERROR, line: 9 }, { kind: "script", file: "https://js.pay.test/v3" }])).toMatchObject({ ok: true });
@@ -208,13 +208,15 @@ describe.each([
     await send("ann");
     await send("bob", [ERROR], { href: "https://www.site.test/checkout/?token=secret" }, { userAgent: SAFARI });
     await send("bob", [ERROR], { href: "https://shop.site.test/checkout" }, { userAgent: SAFARI });
-    const list = (await days()).map((r) => [r.kind, r.message, r.file, r.page, r.browser, Number(r.loads)]).sort((a, b) => String(a).localeCompare(String(b)));
+    const list = (await days()).map((r) => [r.kind, r.message, r.file, r.browser, Number(r.loads)]).sort((a, b) => String(a).localeCompare(String(b)));
     expect(list).toEqual([
-      ["error", "TypeError: pay is not a function", "/pay.js", "/checkout", "Chrome", 2],
-      ["error", "TypeError: pay is not a function", "/pay.js", "/checkout", expect.stringMatching(/Safari/), 1],
-      ["error", "TypeError: pay is not a function", "site.test/pay.js", "shop.site.test/checkout", expect.stringMatching(/Safari/), 1],
-      ["script", "", "js.pay.test/v3", "/checkout", "Chrome", 1],
+      ["error", "TypeError: pay is not a function", "/pay.js", "Chrome", 2],
+      ["error", "TypeError: pay is not a function", "/pay.js", expect.stringMatching(/Safari/), 1],
+      ["error", "TypeError: pay is not a function", "site.test/pay.js", expect.stringMatching(/Safari/), 1],
+      ["script", "", "js.pay.test/v3", "Chrome", 1],
     ]);
+    // The pages are only known with the visits.
+    expect((await rows("error_days")).map((r) => r.page).join("")).toBe("");
     expect(await total()).toEqual([5, 3, 0]);
     const visits = await rows("error_visits");
     expect(visits.map((r) => [r.visitor_id, r.session_id, r.page]).sort()).toEqual([
@@ -306,6 +308,36 @@ describe.each([
     for (let i = 0; i < 30; i++) expect(await send("ann")).toMatchObject({ ok: true });
     expect(await send("ann", [ERROR, other(1)], { left: 2 })).toEqual({ ok: false, reason: "too_many" });
     expect(await total()).toEqual([30, 1, 4]);
+  });
+
+  it("are only read for a visit that exists and may still send some", async () => {
+    let read = 0;
+    const error = () => Object.defineProperty({ ...ERROR }, "kind", { get: () => (read++, "error") });
+    expect(await send("nobody", [error()])).toEqual({ ok: false, reason: "no_visit" });
+    expect(read).toBe(0);
+    await visit("ann");
+    for (let i = 0; i < 30; i++) await send("ann", [error()]);
+    expect(read).toBe(30);
+    expect(await send("ann", [error()])).toEqual({ ok: false, reason: "too_many" });
+    expect(read).toBe(30);
+  });
+
+  it("lose the pages that an earlier version stored with them, each day and when someone is erased", async () => {
+    const day = new Date().toISOString().slice(0, 10);
+    const old = async () => {
+      for (const [page, loads] of [["/u/ann@example.com", 2], ["/checkout", 3]]) await db.run("INSERT INTO error_days (site_id, day, error, page, browser, kind, message, file, line, loads, left_out, different, shared) VALUES ('site', ?, 'e1', ?, 'Chrome', 'error', 'Error: x', '/a.js', 3, ?, 0, 0, 1)", [day, page, loads]);
+    };
+    const now = async () => (await days()).filter((r) => r.error === "e1").map((r) => [r.page, r.message, r.file, Number(r.line), Number(r.loads), Number(r.shared)]);
+    await old();
+    await deleteOldErrors(rt);
+    expect(await now()).toEqual([["", "Error: x", "/a.js", 3, 5, 1]]);
+    await deleteOldErrors(rt);
+    expect(await now()).toEqual([["", "Error: x", "/a.js", 3, 5, 1]]);
+    // Added to the row that's there.
+    await old();
+    await visit("ann");
+    await erasePerson(rt, (await getSite(db, "site"))!, { visitorId: "visitor-ann" });
+    expect(await now()).toEqual([["", "Error: x", "/a.js", 3, 10, 1]]);
   });
 
   it("don't use up a visit's requests when the database couldn't store them", async () => {
