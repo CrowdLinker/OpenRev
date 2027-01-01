@@ -125,10 +125,10 @@ export function sessionFilterSql(filters: Filter[], alias = "s"): SqlPart {
       const positive: Filter = { ...f, op: f.op === "is_not" ? "is" : f.op === "not_contains" ? "contains" : f.op };
       const c = valueCondition(column, positive);
       const negate = f.op === "is_not" || f.op === "not_contains";
-      const has = `EXISTS (SELECT 1 FROM events fe WHERE fe.session_id = ${alias}.id AND fe.type = '${type}' AND ${c.sql})`;
-      // Most visits reach no goal, and say so themselves: then nobody has to look at their events.
-      const sql = f.dim === "goal" ? `(${alias}.goals > 0 AND ${has})` : has;
-      parts.push(negate ? `NOT ${sql}` : sql);
+      // Most visits reach no goal, and say so themselves: then nobody has to look at their events. It's inside of EXISTS,
+      // as PostgreSQL can only join the two that way, which is much faster with "is not".
+      const some = f.dim === "goal" ? `${alias}.goals > 0 AND ` : "";
+      parts.push(`${negate ? "NOT " : ""}EXISTS (SELECT 1 FROM events fe WHERE ${some}fe.session_id = ${alias}.id AND fe.type = '${type}' AND ${c.sql})`);
       params.push(...c.params);
     }
   }
@@ -556,10 +556,11 @@ const LATE = 60 * 60 * 1000;
 /**
  * Whether the page report takes the visits that fit the filters first, and then their pages. That reads far less than
  * looking up the visit of every page. Two cases are better off the other way round: a filter that picks pages, which
- * leaves few to look up, and a short range long ago, as this goes through all visits since the range began.
+ * leaves few to look up, and a short range long ago, as this goes through all visits since the range began. PostgreSQL
+ * finds the best order by itself.
  */
-const visitsFirst = ({ filters, range }: StatsQuery, now = Date.now()) =>
-  filters.length > 0 && !filters.some((f) => f.dim === "page" && (f.op === "is" || f.op === "contains")) && now - range.from <= 10 * (range.to - range.from);
+const visitsFirst = (db: Database, { filters, range }: StatsQuery, now = Date.now()) =>
+  db.dialect === "sqlite" && filters.length > 0 && !filters.some((f) => f.dim === "page" && (f.op === "is" || f.op === "contains")) && now - range.from <= 10 * (range.to - range.from);
 
 /** How long before the goal a page may have been seen. */
 const BEFORE_GOAL = 30 * 24 * 60 * 60 * 1000;
@@ -715,7 +716,7 @@ export async function breakdown(
       : { sql: "", params: [] as SqlValue[] };
     const needsJoin = q.filters.length > 0;
     // CROSS JOIN, `+ 0`, `|| ''` and COALESCE keep SQLite on the order and the indexes that are meant here.
-    const seen = visitsFirst(q)
+    const seen = visitsFirst(db, q)
       ? {
           from: `sessions s CROSS JOIN events e
        WHERE s.site_id = ? AND s.last_seen_at >= ? AND s.started_at + 0 < ?${f.sql}
@@ -804,6 +805,8 @@ export async function breakdown(
       // range's payments and looking up each payer's goals (events_visitor) keeps this cheap: joining a subquery of
       // distinct (goal, visitor) pairs instead made SQLite read every payment in the range once per pair, which on
       // D1 is enough to overload the database. CROSS JOIN and COALESCE keep it that way with filters too.
+      // PostgreSQL finds that order by itself, and COALESCE would only hide the type from its indexes.
+      const type = db.dialect === "sqlite" ? "COALESCE(e.type, '')" : "e.type";
       const revenue = await db.all<Record<string, unknown>>(
         `SELECT x.name AS value, SUM(x.revenue) AS revenue, SUM(x.is_payment) AS payments, SUM(x.is_new) AS new_payments, SUM(x.is_new * x.revenue) AS new_revenue, COUNT(DISTINCT x.paying) AS customers
          FROM (
@@ -814,7 +817,7 @@ export async function breakdown(
            CROSS JOIN events e
            ${needsJoin ? "JOIN sessions s ON s.id = e.session_id" : ""}
            WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ? AND p.visitor_id IS NOT NULL
-             AND e.site_id = p.site_id AND e.visitor_id = p.visitor_id AND COALESCE(e.type, '') = 'goal' AND e.ts >= ? AND e.ts < ?${needsJoin ? f.sql : ""}
+             AND e.site_id = p.site_id AND e.visitor_id = p.visitor_id AND ${type} = 'goal' AND e.ts >= ? AND e.ts < ?${needsJoin ? f.sql : ""}
          ) x
          GROUP BY x.name`,
         [...base, q.range.from, q.range.to, ...(needsJoin ? f.params : [])],

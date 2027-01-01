@@ -142,4 +142,15 @@ describe("reading little", () => {
         /SEARCH p USING INDEX payments_site_ts \(site_id=\? AND ts>\? AND ts<\?\)\n[^\n]*SEARCH e USING INDEX events_visitor \(site_id=\? AND visitor_id=\? AND ts>\? AND ts<\?\)/,
       );
   });
+
+  // What keeps SQLite on its way hides the columns from PostgreSQL's indexes: on a big website, Pages took four times as long.
+  it("asks PostgreSQL in plain words", async () => {
+    const db = await pgliteDb();
+    const site = await fillSite(db, { end: NOW, days: 2, perDay: 5 });
+    const asked: string[] = [];
+    const all = async (sql: string, params: never) => (asked.push(sql), db.all(sql, params));
+    for (const dim of ["page", "goal"] as const) await stats.breakdown({ ...db, all: all as Database["all"] }, { site, range: RANGES["the last 20 days"], filters: FILTERS["not signup"] }, dim);
+    expect(asked.filter((sql) => sql.includes("events e")).length).toBeGreaterThan(2);
+    for (const sql of asked) expect(sql).not.toMatch(/COALESCE\(e\.type|\|\| ''|\+ 0/);
+  });
 });
