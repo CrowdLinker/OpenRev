@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { traceReason } from "../../shared/trace-reasons";
 import { getPeerIp, publicUrl, type AppEnv } from "../context";
 import { DatabaseBusyError } from "../db/types";
 import { parseInterval } from "../lib/billing";
@@ -385,7 +386,13 @@ export function v1Routes() {
     const s = await site(c);
     requireRevenue(c);
     const q = await query(c, s);
-    return ok(c, await tracedRevenue(c.get("rt").db, q), { currency: s.currency, range: rangeInfo(q, "payments") });
+    const report = await tracedRevenue(c.get("rt").db, q);
+    // In the dashboard's words, so that an app needs none of its own.
+    const reasons = report.reasons.map((r) => {
+      const { label, why, fix } = traceReason(r.reason, r.provider);
+      return { ...r, label, why, fix };
+    });
+    return ok(c, { ...report, reasons }, { currency: s.currency, range: rangeInfo(q, "payments") });
   });
 
   app.get("/analytics/installs", async (c) => {

@@ -225,7 +225,7 @@ export function openApiSpec(base: string) {
         get: {
           summary: "Revenue traced: how much of the revenue is credited to a visit, and why the rest isn't",
           description:
-            "Covers first payments and renewals, not refunds. `rate` (0 to 1, null without revenue) leaves out the sales in `left_out`: `before_openrev` (made before the first visit OpenRev saw, or renewals of subscriptions that started before it), `outside_website` (an invoice, a point of sale, an order made by hand), `set_by_hand` (the owner named the source or picked the visit) and `not_checked` (older payments OpenRev hasn't looked at yet). `reasons` lists what isn't traced per `match_reason` and provider. Filters don't apply.",
+            "Covers first payments and renewals, not refunds. `rate` (0 to 1, null without revenue) leaves out the sales in `left_out`: `before_openrev` (made before the first visit OpenRev saw, or renewals of subscriptions that started before it), `outside_website` (an invoice, a point of sale, an order made by hand), `set_by_hand` (the owner named the source or picked the visit) and `not_checked` (older payments OpenRev hasn't looked at yet). `reasons` lists what isn't traced per `match_reason` and provider, in the dashboard's words too: `label` (short), `why` (what happened) and `fix` (what to do about the next sales). Show these, as new reasons can come. Filters don't apply.",
           parameters: rangeParams,
           responses: ok("Revenue traced"),
         },
@@ -366,7 +366,7 @@ export function openApiSpec(base: string) {
       "/forms/{formId}/results": {
         get: {
           summary: "What visitors answered, per question and option, with the customers and revenue behind each",
-          description: "Everyone counts once, with their latest answer. Covers all of the time unless a period is given. `share` is 0 to 1. `hidden`: only buyers see this form and the key can't see revenue, so there are only shares.",
+          description: "Everyone counts once, with their latest answer. Covers all of the time unless a period is given. `share` is 0 to 1. `hidden`: only buyers see this form and the key can't see revenue, so there are only shares. `can_read_answers`: whether this key may read the form's single answers (`/forms/{formId}/answers`), which are a 403 otherwise.",
           parameters: [{ name: "formId", in: "path", required: true, schema: { type: "string" } }, { ...rangeParams[0], description: "Preset date range (default all)." }, ...rangeParams.slice(1, 3), websiteId],
           responses: ok("Results"),
         },

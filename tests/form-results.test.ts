@@ -351,14 +351,19 @@ describe.each([
         expect(seen[5]).toMatchObject({ hidden: true, note: expect.stringMatching(/Only buyers see this form.*can't see revenue/) });
         expect([(await v1(who, `/${sale}/answers`)).status, await tool(who, "get_form_answers", { form_id: sale })]).toEqual([403, expect.stringMatching(/^Error: You can't see revenue/)]);
       }
+      // Each says beforehand whether the single answers are open to it.
+      const open = async (who: string, form = id) => (await v1(who, `/${form}/results`)).json.data.can_read_answers;
+      expect([await open("owner"), await open("owner", sale), await open("admin"), await open("admin", sale)]).toEqual([true, true, true, false]);
       expect((await v1("admin", `/${id}/answers`)).json.data).toHaveLength(1);
       for (const who of ["viewer", "paid"]) {
+        expect(await open(who)).toBe(false);
         expect((await v1(who, `/${id}/answers`)).status).toBe(403);
         expect(await tool(who, "get_form_answers", { form_id: id })).toMatch(/^Error: Only owners and admins/);
       }
       await db.run("UPDATE sites SET settings = '{\"forms\":{\"viewers\":true}}' WHERE id = 'site'");
       invalidateSite("site");
       expect((await v1("viewer", `/${id}/answers`)).json.data).toHaveLength(1);
+      expect([await open("viewer"), await open("viewer", sale)]).toEqual([true, false]);
       expect((await tool("viewer", "get_form_answers", { form_id: id })).answers).toHaveLength(1);
     });
 
