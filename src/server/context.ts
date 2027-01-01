@@ -1,3 +1,4 @@
+import type { PhoneRight } from "../shared/phone-rights";
 import type { TestLimits } from "./lib/test-limits";
 import type { Context } from "hono";
 import type { Database } from "./db/types";
@@ -193,8 +194,8 @@ export interface ApiKeyAuth {
   id: string;
   userId: string;
   siteId: string | null;
-  /** A phone that may stop tests and turn flags on or off: whoever connected it ticked the box for that. */
-  changesTests?: boolean;
+  /** What a phone may do beyond reading reports: whoever connected it ticked the boxes for that. */
+  rights?: PhoneRight[];
   /** Set when the caller is an assistant someone connected by signing in, not an API key: what they allowed it. */
   connection?: {
     scopes: string[];

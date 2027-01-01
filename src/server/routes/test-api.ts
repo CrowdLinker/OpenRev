@@ -1,4 +1,5 @@
 import type { Context, Hono } from "hono";
+import { rightMissing } from "../../shared/phone-rights";
 import { TestError, versionsOf } from "../../shared/test-rules";
 import { askToStop, askToTurnOn, warningsOf } from "../../shared/test-words";
 import type { AppEnv } from "../context";
@@ -12,9 +13,6 @@ import { fail, readJson } from "./helpers";
  * Tests and flags in the public API. Every key that may read the website reads them. Only a phone whose person ticked the
  * box for it in the dashboard stops a test or turns a flag on or off. Making, starting and changing one stays in the dashboard.
  */
-
-/** Why a key may only read. */
-const READS = "This key can only read tests and flags. To change them from a phone, connect it again in OpenRev under Account → Phone app, and tick “May stop tests and turn flags on or off”.";
 
 type Who = { site: Site; role: Role; canSeeRevenue: boolean };
 
@@ -48,7 +46,7 @@ export function addV1TestRoutes(
   app: Hono<AppEnv>,
   { member, ok }: { member: (c: Context<AppEnv>, min?: Role) => Promise<Who>; ok: (c: Context<AppEnv>, data: unknown, extra?: Record<string, unknown>) => Response },
 ) {
-  const mayChange = (c: Context<AppEnv>, { role }: Who) => !!c.get("apiKey")!.changesTests && role !== "viewer";
+  const mayChange = (c: Context<AppEnv>, { role }: Who) => !!c.get("apiKey")!.rights?.includes("tests") && role !== "viewer";
   const found = (test: Test | null): Test => test ?? fail(404, "Test not found");
 
   app.get("/tests", async (c) => {
@@ -69,7 +67,7 @@ export function addV1TestRoutes(
   /** An owner or admin of the website, with a phone that may. */
   const changer = async (c: Context<AppEnv>): Promise<Who> => {
     const who = await member(c, "admin");
-    if (!c.get("apiKey")!.changesTests) fail(403, READS);
+    if (!c.get("apiKey")!.rights?.includes("tests")) fail(403, rightMissing("tests"));
     return who;
   };
   /** Someone is in a hurry here, so a change at the same moment doesn't get in the way. */

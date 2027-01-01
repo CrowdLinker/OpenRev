@@ -56,7 +56,8 @@ minutes, and a new one replaces it. Any app or script can use it:
 
 - `POST /pair` with `{ "code": "…", "device": "Jane's iPhone" }` needs no key. It returns a new account token in
   `data.token`, listed under **Account tokens** with the device's name, or `400` when the code can't be used.
-  `data.can_change_tests` says whether the person who showed the code allowed [stopping tests](#tests-and-flags).
+  `data.rights` lists what the person who showed the code allowed beyond reading reports: `tests` for
+  [stopping tests and turning flags on or off](#tests-and-flags).
 - `DELETE /pair` deletes the account token that makes the call, to sign the app out.
 
 ## Keys without revenue

@@ -1596,10 +1596,10 @@ ALTER TABLE tests ADD COLUMN app TEXT;
   },
   {
     id: 51,
-    name: "phones and tests",
-    // api_keys.tests: 1 when a phone may stop tests and turn flags on or off (services/auth.ts). NULL: it may not.
+    name: "what phones may do",
+    // api_keys.rights: what a phone may do beyond reading reports (shared/phone-rights.ts). NULL: nothing.
     sql: `
-ALTER TABLE api_keys ADD COLUMN tests INTEGER;
+ALTER TABLE api_keys ADD COLUMN rights TEXT;
 `,
   },
 ];

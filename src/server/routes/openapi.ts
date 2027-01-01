@@ -120,7 +120,7 @@ export function openApiSpec(base: string) {
             required: true,
             content: { "application/json": { schema: { type: "object", required: ["code"], properties: { code: { type: "string" }, device: { type: "string", description: "Name of the new token" } } } } },
           },
-          responses: { 201: { description: "The new account token, in `data.token`" }, 400: { description: "The code is wrong, used or older than 10 minutes" } },
+          responses: { 201: { description: "The new account token, in `data.token`. `data.rights` lists what it may do beyond reading reports, such as `tests`" }, 400: { description: "The code is wrong, used or older than 10 minutes" } },
         },
         delete: { summary: "Delete the account token that makes this call (signs a phone out)", responses: ok("Deleted") },
       },

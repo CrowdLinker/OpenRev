@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PhoneRight } from "../src/shared/phone-rights";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
@@ -33,10 +34,10 @@ describe.each(DB)("tests in the API (%s)", (_name, makeDb) => {
     const res = await app.request(at, { method, headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: res.status, json: (await res.json()) as Json };
   };
-  const pair = async (user: string, tests: boolean) => {
-    const { code } = await createPairing(db, user, tests);
+  const pair = async (user: string, rights: PhoneRight[]) => {
+    const { code } = await createPairing(db, user, rights);
     const res = await app.request("http://openrev.test/api/v1/pair", { method: "POST", body: JSON.stringify({ code, device: "Phone" }), headers: { "Content-Type": "application/json" } });
-    return ((await res.json()) as Json).data as { token: string; can_change_tests: boolean };
+    return ((await res.json()) as Json).data as { token: string; rights: string[] };
   };
   const live = async () => ((await (await app.request("http://openrev.test/api/tests/one")).json()) as Json).tests.map((t: Json) => t.key) as string[];
   const draft = (input: Record<string, unknown> = {}) => createTest(db, "one", { name: "Pricing", pages: ["/pricing"], about: "Says what you get", ...input }, { revenue: true, userId: "ann" }, START);
@@ -58,7 +59,7 @@ describe.each(DB)("tests in the API (%s)", (_name, makeDb) => {
       await db.run("INSERT INTO users (id, email, name, password_hash, created_at) VALUES (?, ?, ?, 'x', 0)", [who, `${who}@example.com`, who]);
       await db.run("INSERT INTO site_members (site_id, user_id, role, can_see_revenue, created_at) VALUES (?, ?, ?, 0, 0)", [site, who, role]);
       read[who] = (await createApiKey(db, { userId: who, siteId: null, name: "Token" })).key;
-      phone[who] = (await pair(who, true)).token;
+      phone[who] = (await pair(who, ["tests"])).token;
     }
     id = (await draft()).id;
   });
@@ -156,8 +157,8 @@ describe.each(DB)("tests in the API (%s)", (_name, makeDb) => {
     await startTest(db, "one", id, { revenue: true }, START);
     const flag = await draft({ kind: "flag", name: "Flag", share: 5000, pages: undefined });
     const website = (await createApiKey(db, { userId: "ann", siteId: "one", name: "Website" })).key;
-    const plain = await pair("ann", false);
-    expect(plain.can_change_tests).toBe(false);
+    const plain = await pair("ann", []);
+    expect(plain.rights).toEqual([]);
     for (const [key, site] of [[read.ann, "one"], [plain.token, "one"], [website, null], [phone.vic, "one"]] as const) {
       for (const [path, method, body] of [["/tests/pricing/stop", "POST"], [`/tests/${flag.key}`, "PATCH", { on: true }]] as const) expect((await call(key, path, method, body, site)).status).toBe(403);
       const one = (await call(key, "/tests/pricing", "GET", undefined, site)).json;
@@ -226,15 +227,15 @@ describe.each(DB)("tests in the API (%s)", (_name, makeDb) => {
     const cookie = `${SESSION_COOKIE}=${await createSession(db, "ann")}`;
     const ask = async (path: string, body?: unknown) => (await (await app.request("http://openrev.test/api/account" + path, { method: body ? "POST" : "GET", headers: { Cookie: cookie, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined })).json()) as Json;
     const { tokens } = await ask("/tokens");
-    expect(tokens.map((t: Json) => [t.name, !!t.tests])).toEqual(expect.arrayContaining([["Token", false], ["Phone", true]]));
+    expect(tokens.map((t: Json) => [t.name, t.rights])).toEqual(expect.arrayContaining([["Token", []], ["Phone", ["tests"]]]));
     // Only when the box was ticked. Anything else isn't a yes.
-    for (const [tests, may] of [[true, true], [false, false], ["true", false], [undefined, false]] as const) {
-      const { code } = await ask("/pairing", { tests });
-      const res = await app.request("http://openrev.test/api/v1/pair", { method: "POST", body: JSON.stringify({ code, device: "New", tests: true }), headers: { "Content-Type": "application/json" } });
-      expect(((await res.json()) as Json).data.can_change_tests, String(tests)).toBe(may);
+    for (const [rights, may] of [[["tests"], ["tests"]], [["tests", "tests", "everything"], ["tests"]], [[], []], ["tests", []], [{ tests: true }, []], [undefined, []]] as const) {
+      const { code } = await ask("/pairing", { rights });
+      const res = await app.request("http://openrev.test/api/v1/pair", { method: "POST", body: JSON.stringify({ code, device: "New", rights: ["tests"] }), headers: { "Content-Type": "application/json" } });
+      expect(((await res.json()) as Json).data.rights, String(rights)).toEqual(may);
     }
     // A token made by hand can't ask for it.
-    const { key } = await ask("/tokens", { name: "Mine", tests: true });
+    const { key } = await ask("/tokens", { name: "Mine", rights: ["tests"] });
     expect((await call(key, "/tests")).json.can_change).toBe(false);
   });
 });
