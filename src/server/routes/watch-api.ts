@@ -107,7 +107,8 @@ export function addV1WatchRoutes(
       if (map.devices[other]) map = await of(other);
     }
     const { on, views, ...rest } = map;
-    return ok(c, { on, ...(on ? {} : { message: OFF }), ...rest, page_views: views, few: views.all < FEW_VIEWS }, { range: rangeInfo(q, "payments") });
+    // Only the path: the places have to stay as they are, or they aren't found in the picture.
+    return ok(c, { on, ...(on ? {} : { message: OFF }), ...rest, path: withoutPeople(map.path), page_views: views, few: views.all < FEW_VIEWS }, { range: rangeInfo(q, "payments") });
   });
 
   app.get("/heatmaps/pictures/:id", async (c) => {
