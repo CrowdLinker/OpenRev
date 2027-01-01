@@ -163,6 +163,8 @@ describe("text from outside in messages", () => {
     expect(twice).toBe(say`${EVIL}`);
     expect(say`${joined(["A.b", null, "", "C"], " · ")}`).toBe("A.\u200bb · C");
     for (const name of ["👨‍👩‍👧 Ünal", "می‌خواهم", "👍🏽 a_b", "R&amp;D + x"]) expect(plain(say`${name}`)).toBe(name);
+    for (const number of ["1.33% against 3.33%.", "1,234.50", "about 0.5 an hour (1.5)"]) expect(say`${number}`).toBe(number);
+    for (const [is, was] of [["1.\u200b2.\u200b3.\u200b4", "1.2.3.4"], ["1.\u200b5/a", "1.5/a"], ["1.\u200b5.\u200bexample", "1.5.example"], ["a.\u200b5", "a.5"], ["1.\u200b5x", "1.5x"]]) expect(say`${was}`).toBe(is);
     // Nobody sees these, so they can't be used to hide something.
     expect(say`${"ev\u200dil\u202e \u2066x"}`).toBe("ev il x");
     for (const no of ["a@b.example x", "a@b.example/x", "https://a@b.example", "a@b", "<a@b.example>", "a@b.example\n"]) expect(say`${address(no)}`).toMatch(/\u200b/);

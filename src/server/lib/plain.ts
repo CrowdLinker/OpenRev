@@ -15,12 +15,14 @@ export const oneLine = (v: unknown, max = 200) =>
     .trim()
     .slice(0, max);
 
+/** A dot that could be in an address, or a whole number like 1.33, which stays: 1.2.3.4 and 1.5/a are addresses. Browsers take the full stops of Chinese and Japanese for dots, too. */
+const DOT = /(?<![\p{L}\p{N}._@:/-])\d{1,9}\.\d{1,9}(?![\p{L}\p{N}_@:/-]|\.[\p{L}\p{N}])|([.。．｡])(?=[^\s.\u200b])/gu;
+
 /** Breaks what apps would make a link, a mention, a hashtag or a bot command of, with spaces nobody sees. */
 export const unlinked = (s: string) =>
   s
     .replace(/:\/\//g, ":\u200b//")
-    // Browsers take the full stops of Chinese and Japanese for dots, too.
-    .replace(/([.。．｡])(?=[^\s.\u200b])/g, "$1\u200b")
+    .replace(DOT, (found, dot?: string) => (dot ? `${dot}\u200b` : found))
     .replace(/([@#$])(?=[^\s\u200b])/g, "$1\u200b")
     .replace(/(^|[^\p{L}\p{N}/])\/(?=[\p{L}\p{N}])/gu, "$1/\u200b");
 
