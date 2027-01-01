@@ -97,7 +97,7 @@ describe.each(DB)("tests in the API (%s)", (_name, makeDb) => {
     });
     expect(by("new-checkout")).toEqual({
       ...{ id: expect.any(String), key: "new-checkout", kind: "flag", name: "New checkout", about: "", status: "draft" },
-      ...{ versions: [{ name: "off", share_percent: 75 }, { name: "on", share_percent: 25 }], started_at: null, ended_at: null, updated_at: expect.any(Number) },
+      ...{ versions: [{ name: "off", share_percent: 75 }, { name: "on", share_percent: 25 }], people: 0, started_at: null, ended_at: null, updated_at: expect.any(Number) },
     });
     expect(by("headline").goal).toBe("signup");
     const secret = (await getTest(db, "one", id))!.preview!;

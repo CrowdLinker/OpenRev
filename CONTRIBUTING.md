@@ -22,6 +22,8 @@ npm run build
 npm run dev:cf                              # optional: the Cloudflare Worker with local D1
 ```
 
+Tests can't call other websites. One that needs an answer brings a fake `fetch`, and a file that forgets to fails with the address (`tests/offline.ts`).
+
 CI runs all of the above plus a Docker build.
 
 ## Where things are

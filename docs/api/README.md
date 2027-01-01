@@ -364,7 +364,7 @@ Erases a person: visitors, visits, events, goals, app installs, identity, record
 
 Send one of `visitor_id`, `email` or `user_id`. Other visitors with the same email or user id are erased too; `"related": false` with a `visitor_id` erases only that one. With `"preview": true` nothing is deleted.
 
-The answer has `erased` (`false` for a preview) and what was found: `visitors`, `visits`, `events`, `recordings`, and `answers`, `mentions`, `payments`, `emails` and `user_ids` if the key can see revenue. `mentions` are written answers of other people that have one of the emails in them: their text is deleted too. `404` means there's nothing about this person. Without access to revenue it's zeros instead, because a `404` would tell who paid.
+The answer has `erased` (`false` for a preview) and what was found: `visitors`, `visits`, `events`, `recordings`, `flags` (feature flags with the person on their list), and `answers`, `mentions`, `payments`, `emails` and `user_ids` if the key can see revenue. `mentions` are written answers of other people that have one of the emails in them: their text is deleted too. `404` means there's nothing about this person. Without access to revenue it's zeros instead, because a `404` would tell who paid.
 
 `others` lists what was found with the person but names someone else: `visitors`, `emails` and `user_ids`. It isn't erased, because people share browsers and anyone can call `identify`. **Check it in the preview.** What's the same person goes into `also`, with up to 10 of each: `"also": { "visitor_ids": [], "emails": ["jane@work.example"], "user_ids": [] }`.
 
@@ -611,6 +611,7 @@ All of them, the newest first, drafts too. `can_change` next to `data` says whet
 - `status`: `draft`, `live`, `ended` or `kept` (everyone gets the new version until you've built it in). A flag is `live`
   when it's on, and `draft` when it's off.
 - `versions`: each `name` with its `share_percent`. While a flag is off, that's the share it would have.
+- Flags also have `people`: how many are on its list. They have it whatever its share.
 - Tests also have `pages` (empty: every page), `not`, `goal` (`null`: purchases decide), `weeks`, `ends_at` and `kept_at`.
 - `outcome` says in a few words what came of a test, and `outcome_code` says the same for your code: `new`, `original`,
   `none`, `too_few`, `untrusted`, `waiting` (decided a day after the end), `stopped`, `harm` or `page_gone`. Both are `null`
@@ -637,8 +638,9 @@ Keys that can't see revenue get no amounts. Of a test on purchases they get only
 ### `POST /tests/{key}/stop`, `PATCH /tests/{key}`
 
 For a phone in a hurry. Only a token that was made [with a code](#signing-an-app-in-with-a-code) can do this, and only if
-**May stop tests and turn flags on or off** was on when the code was shown. Its user has to be an owner or admin of the
-website. Every other key gets `403`. Making, starting and editing tests stays in the dashboard.
+**May stop and start tests, and turn flags on or off** was on when the code was shown. In OpenRev 0.6.0, that box is called
+"May stop tests and turn flags on or off". Its user has to be an owner or admin of the website. Every other key gets
+`403`. Making, starting and editing tests stays in the dashboard.
 
 If your server adds pages of its own to the phone app, the same right covers what someone answers there, such as starting a test.
 
@@ -649,6 +651,17 @@ If your server adds pages of its own to the phone app, the same right covers wha
 
 Both answer with the test or flag as it is now, and with `409` and the reason when it can't be done. A change reaches your
 website within about 90 seconds.
+
+## Who has a flag
+
+`GET /flags/people`: the user ids that have a [feature flag](../features/tests.md#feature-flags) whatever its share, for each
+flag that's on and has a list. For your server only, so it needs an API key of the website.
+Account tokens, and with them phones, get `403`. [A small file](../tracking/tests-in-code.md#a-flag-for-certain-people)
+asks for it and does the rest.
+
+```json
+{ "status": "success", "data": { "new-checkout": ["usr_123", "usr_456"] } }
+```
 
 ## Who saw a test
 

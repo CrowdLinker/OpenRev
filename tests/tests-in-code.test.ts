@@ -38,6 +38,66 @@ const from = (cookie: string | null, url = "https://example.com/pricing", header
 /** `Request` leaves cookies out in a browser and in some versions of Node.js, so the tests use plain headers for them. */
 const by = (id: string | null, path = "/pricing", more: Record<string, string> = {}) => ({ url: `https://example.com${path}`, headers: { ...(id ? { cookie: `a=b; openrev_visitor_id=${id}; c=d` } : {}), host: "example.com", ...more } });
 
+describe("a flag for certain people", () => {
+  let people: () => Response;
+  let sent: [string, string | null][];
+  beforeEach(() => {
+    sent = [];
+    people = () => Response.json({ status: "success", data: { "new-checkout": ["usr_1", "42"] } });
+    list.tests = [HEADLINE, { ...CHECKOUT, versions: [["on", 0], ["off", 10000]] }];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      sent.push([url, new Headers(init.headers).get("authorization")]);
+      return url.includes("/people") ? people() : Response.json(list);
+    });
+  });
+  const on = async (tests: ReturnType<typeof make>, user?: string | number | null, path?: string) => (await tests.forRequest(by(OLD, path), { user })).on("new-checkout");
+
+  it("is on for them, and nobody else", async () => {
+    const tests = make({ serverKey: "or_key" });
+    expect([await on(tests, "usr_1"), await on(tests, 42), await on(tests, "USR_1"), await on(tests, "constructor")]).toEqual([true, true, false, false]);
+    expect([await on(tests), await on(tests, null), await on(tests, "")]).toEqual([false, false, false]);
+    // Both lists are asked for once, and only one gets the key.
+    expect(sent).toEqual([["https://openrev.example.net/api/tests/shop", null], ["https://openrev.example.net/api/v1/flags/people?websiteId=shop", "Bearer or_key"]]);
+  });
+
+  it("doesn't need a visitor's id, and counts nobody", async () => {
+    list.visits = true;
+    const v = await make({ serverKey: "or_key" }).forRequest(by(null), { user: "usr_1" });
+    expect([v.on("new-checkout"), v.mark("new-checkout"), v.on("pricing-headline")]).toEqual([true, "", false]);
+  });
+
+  it("goes off for them too when it's turned off, and a link to look at it wins", async () => {
+    const tests = make({ serverKey: "or_key" });
+    expect(await on(tests, "usr_1", "/?openrev_test=new-checkout:off")).toBe(false);
+    list.tests = [HEADLINE];
+    vi.advanceTimersByTime(31_000);
+    expect(await on(tests, "usr_1")).toBe(false);
+  });
+
+  it("leaves everyone else's versions alone when the key doesn't work, and says so", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    people = () => Response.json({ status: "error" }, { status: 401 });
+    const v = await make({ serverKey: "or_old" }).forRequest(by(NEW), { user: "usr_1" });
+    expect([v.on("new-checkout"), v.on("pricing-headline")]).toEqual([false, true]);
+    expect(warn.mock.calls.join()).toMatch(/401.*serverKey/);
+    expect(warn.mock.calls.join()).not.toContain("or_old");
+    warn.mockRestore();
+    // Without a key it isn't asked for.
+    sent = [];
+    expect(await on(make(), "usr_1")).toBe(false);
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe("the key for the lists", () => {
+  it("is refused in a browser, before anything is asked", async () => {
+    const asked = vi.fn();
+    vi.stubGlobal("fetch", asked);
+    await expect(make({ serverKey: "or_key" }).forPage()).rejects.toThrow(/for your server only/);
+    expect(asked).not.toHaveBeenCalled();
+  });
+});
+
 describe("versions on a server", () => {
   it("are the ones that count, with a mark for the page", async () => {
     const tests = make();

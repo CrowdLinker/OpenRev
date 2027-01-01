@@ -5,8 +5,8 @@
  */
 export const PHONE_RIGHTS = {
   tests: {
-    label: "May stop tests and turn flags on or off",
-    help: "On websites where you're an owner or admin. If your server adds pages of its own to the app, this also covers what you answer there, such as starting a test. Without it, the phone can only look.",
+    label: "May stop and start tests, and turn flags on or off",
+    help: "On websites where you're an owner or admin. The app itself can stop a test, but not start one. Starting is for pages that your server adds to the app: what you answer there counts too. Without this, the phone can only look.",
   },
   recordings: {
     label: "May watch recordings and see heatmaps",

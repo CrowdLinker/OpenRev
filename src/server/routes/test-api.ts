@@ -23,7 +23,7 @@ function shown(test: Test, revenue: boolean) {
   // A flag that's off still has its share: everyone gets "off", and this many would get "on".
   const versions = kind === "flag" ? [["off", 10_000 - config.share] as const, ["on", config.share] as const] : versionsOf(kind, "live", config.share).versions;
   const shares = versions.map(([version, share]) => ({ name: version, share_percent: share / 100 }));
-  if (kind === "flag") return { ...common, versions: shares, started_at, ended_at, updated_at };
+  if (kind === "flag") return { ...common, versions: shares, people: config.people.length, started_at, ended_at, updated_at };
   return {
     ...common,
     ...{ pages: config.pages, not: config.not, goal: config.goal, weeks: config.weeks, versions: shares },
@@ -39,7 +39,7 @@ const reportShown = (report: TestReport) => ({ ...report, advice: report.advice.
 /** What can be done with it now, and what to ask before. */
 const asks = ({ kind, status, config }: Test) => {
   if (status === "live" || status === "kept") return { [kind === "flag" ? "off" : "stop"]: askToStop(kind, status) };
-  return kind === "flag" ? { on: askToTurnOn(config.share) } : {};
+  return kind === "flag" ? { on: askToTurnOn(config) } : {};
 };
 
 export function addV1TestRoutes(
