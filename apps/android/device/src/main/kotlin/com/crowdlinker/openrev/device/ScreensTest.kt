@@ -161,6 +161,19 @@ class ScreensTest : DeviceTest() {
         waitForText("page views. Tap a spot")
         Thread.sleep(3_000)
         showsAPage("heatmap")
+        // A computer's page is much wider than a phone: there's room above and below it, and its end can be reached.
+        wait(By.textStartsWith("Computers ")).click()
+        waitForText("2,310 page views. Tap a spot")
+        Thread.sleep(3_000)
+        showsAPage("heatmap-computer")
+        isNotBlank("2,310 page views")
+        val stage = wait("player").visibleBounds
+        repeat(8) { device.swipe(stage.centerX(), stage.top + stage.height() / 2, stage.centerX(), stage.top + stage.height() / 8, 20) }
+        Thread.sleep(1_500)
+        showsAPage("heatmap-computer-end")
+        isNotBlank("2,310 page views")
+        wait(By.textStartsWith("Phones ")).click()
+        waitForText("1,240 page views. Tap a spot")
         device.setOrientationLeft()
         Thread.sleep(3_000)
         waitForText("page views. Tap a spot")

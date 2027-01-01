@@ -3,6 +3,7 @@ package com.crowdlinker.openrev.device
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Rect
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -105,6 +106,18 @@ abstract class DeviceTest {
         }
         shot(name)
         assertTrue("The player of $name is blank: $colors colors", colors >= 24)
+    }
+
+    /** Where the page isn't, the player is grey. White there is a part of the page that wasn't drawn. The demo's page has a color. */
+    protected fun isNotBlank(below: String) {
+        val (player, end) = wait("player").visibleBounds to wait(By.textContains(below)).visibleBounds.top
+        val screen = checkNotNull(instrumentation.uiAutomation.takeScreenshot()).copy(Bitmap.Config.ARGB_8888, false)
+        var (all, white) = 0 to 0
+        for (y in player.top until end step 4) for (x in player.left until player.right step 4) {
+            all += 1
+            if (screen.getPixel(x, y) == Color.WHITE) white += 1
+        }
+        assertTrue("$white of $all are white", all > 0 && white < all * 0.3)
     }
 
     /** The player's last row isn't cut off. What is ends exactly where the player does. */
