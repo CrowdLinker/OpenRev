@@ -62,11 +62,12 @@ internal class FormSheet(
         // A tap beside it, maybe by accident, doesn't throw away what they wrote.
         dialog.setCanceledOnTouchOutside(false)
         dialog.window?.apply {
-            val round = dp(18).toFloat()
-            setBackgroundDrawable(GradientDrawable().apply { setColor(card); cornerRadii = floatArrayOf(round, round, round, round, 0f, 0f, 0f, 0f) })
+            setBackgroundDrawable(GradientDrawable().apply { setColor(card); cornerRadius = dp(18).toFloat() })
             decorView.setPadding(0, 0, 0, 0)
-            setLayout(minOf(activity.resources.displayMetrics.widthPixels, dp(560)), WRAP_CONTENT)
+            // A card with some space around it: the window ends above the navigation bar, where the app shows through.
+            setLayout(minOf(activity.resources.displayMetrics.widthPixels - dp(16), dp(560)), WRAP_CONTENT)
             setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+            attributes = attributes.apply { y = dp(8) }
             setWindowAnimations(android.R.style.Animation_InputMethod)
             @Suppress("DEPRECATION") // The new way needs Android 11.
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)

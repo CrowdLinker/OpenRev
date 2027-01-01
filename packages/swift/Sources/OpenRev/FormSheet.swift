@@ -176,6 +176,13 @@ extension Color {
     }
 }
 
+/// The plain style pales the text of a disabled button by itself, and the whole button is pale already.
+private struct NextStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.8 : 1)
+    }
+}
+
 private struct FormQuestion: View {
     let question: OpenRev.Form.Question
     let words: OpenRev.Form.Words
@@ -223,6 +230,7 @@ private struct FormQuestion: View {
                         .frame(maxWidth: .infinity, minHeight: 46)
                         .background(RoundedRectangle(cornerRadius: 10).fill(colors.area))
                 }
+                .buttonStyle(NextStyle())
                 .disabled(answer == nil)
                 .opacity(answer == nil ? 0.45 : 1)
             }

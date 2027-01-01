@@ -153,7 +153,8 @@ function Question({ question, words, color, last, onNext }) {
       question.optional && h(Pressable, { onPress: () => onNext(null), accessibilityRole: "button", style: { minHeight: 46, paddingHorizontal: 18, justifyContent: "center" } }, h(Text, { style: { fontSize: 16, color: color.minor } }, words.skip)),
       h(
         Pressable,
-        { onPress: () => answer && onNext(answer), disabled: !answer, accessibilityRole: "button", accessibilityState: { disabled: !answer }, style: { flexGrow: 1, minHeight: 46, paddingHorizontal: 18, borderRadius: 10, backgroundColor: color.area, opacity: answer ? 1 : 0.45, alignItems: "center", justifyContent: "center" } },
+        // Android would pale the text twice otherwise.
+        { onPress: () => answer && onNext(answer), disabled: !answer, needsOffscreenAlphaCompositing: !answer, accessibilityRole: "button", accessibilityState: { disabled: !answer }, style: { flexGrow: 1, minHeight: 46, paddingHorizontal: 18, borderRadius: 10, backgroundColor: color.area, opacity: answer ? 1 : 0.45, alignItems: "center", justifyContent: "center" } },
         h(Text, { style: { fontSize: 16, fontWeight: "600", color: color.ink } }, last ? words.send : words.next),
       ),
     ),
