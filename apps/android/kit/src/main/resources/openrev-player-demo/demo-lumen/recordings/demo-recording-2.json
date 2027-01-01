@@ -1,0 +1,46 @@
+{
+  "status": "success",
+  "data": {
+    "recording": {
+      "id": "demo-recording-2",
+      "started_at": -10020000,
+      "ended_at": -9938000,
+      "entry_page": "/features",
+      "parts": 2,
+      "bytes": 11879,
+      "pages": 2,
+      "clicks": 3,
+      "errors": 0,
+      "rage_clicks": 0,
+      "dead_clicks": 0,
+      "goals": 0,
+      "checkout": false,
+      "paid": false,
+      "visitor_id": "demo-visitor-2",
+      "source": "Newsletter",
+      "channel": "Email",
+      "country": "US",
+      "city": "Austin",
+      "device": "mobile",
+      "browser": "Chrome",
+      "os": "Android"
+    },
+    "events": [
+      {
+        "ts": -10020000,
+        "type": "pageview",
+        "name": null,
+        "path": "/features"
+      },
+      {
+        "ts": -9982000,
+        "type": "pageview",
+        "name": null,
+        "path": "/pricing"
+      }
+    ],
+    "payments": [],
+    "others": []
+  },
+  "currency": "USD"
+}
