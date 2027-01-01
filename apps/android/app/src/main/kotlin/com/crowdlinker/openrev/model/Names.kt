@@ -268,6 +268,15 @@ val LoadProblem.title: String
         LoadProblem.Unreadable -> "Unexpected answer"
     }
 
+/** The server's own words for what went wrong. */
+val LoadProblem.words: String?
+    get() = when (this) {
+        is LoadProblem.NotAllowed -> text
+        is LoadProblem.NotFound -> text
+        is LoadProblem.Server -> text
+        else -> null
+    }
+
 val LoadProblem.advice: String
     get() = when (this) {
         LoadProblem.Offline -> "Check your connection and try again."

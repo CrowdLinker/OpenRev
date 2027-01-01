@@ -88,6 +88,7 @@ import com.crowdlinker.openrev.model.Route
 import com.crowdlinker.openrev.model.advice
 import com.crowdlinker.openrev.model.keep
 import com.crowdlinker.openrev.model.title
+import com.crowdlinker.openrev.model.words
 import com.crowdlinker.openrev.views.AppSheet
 import com.crowdlinker.openrev.views.Badge
 import com.crowdlinker.openrev.views.BarButton
@@ -379,15 +380,6 @@ private fun ActionBlock(action: SectionAction, answered: (Said) -> Unit) {
     if (isAsking) AskFirst(action, { isAsking = false }) { press(emptyMap()) }
     if (isFilling) FieldsSheet(action, { isFilling = false }, ::press)
 }
-
-/** The server's own words for what went wrong. */
-private val LoadProblem.words: String?
-    get() = when (this) {
-        is LoadProblem.NotAllowed -> text
-        is LoadProblem.NotFound -> text
-        is LoadProblem.Server -> text
-        else -> null
-    }
 
 /** The question before a button does something. */
 @Composable

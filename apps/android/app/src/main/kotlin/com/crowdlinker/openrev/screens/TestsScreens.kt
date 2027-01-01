@@ -60,6 +60,7 @@ import com.crowdlinker.openrev.model.icon
 import com.crowdlinker.openrev.model.keep
 import com.crowdlinker.openrev.model.text
 import com.crowdlinker.openrev.model.title
+import com.crowdlinker.openrev.model.words
 import com.crowdlinker.openrev.views.Badge
 import com.crowdlinker.openrev.views.Card
 import com.crowdlinker.openrev.views.CardContent
@@ -417,7 +418,7 @@ private fun ChangeButton(test: WebsiteTest, action: TestAction, question: TestDe
                 .heightIn(min = 50.dp).padding(horizontal = 20.dp),
             Alignment.Center,
         ) { if (isBusy) Spinner(size = 22.dp) else Text(question.title, color = color, style = Type.headline) }
-        problem?.let { Footnote("${it.title}. ${it.advice}", Modifier.testTag("change-problem")) }
+        problem?.let { Footnote(it.words ?: "${it.title}. ${it.advice}", Modifier.testTag("change-problem")) }
     }
     if (isAsking) Question(question.title, question.text, question.button, color, { isAsking = false }, ::make)
 }
