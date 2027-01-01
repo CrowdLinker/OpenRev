@@ -2,9 +2,10 @@ import type { Runtime } from "../context";
 import { queriesLeft } from "../db/query-budget";
 import type { SqlValue, Statement } from "../db/types";
 import { fromMinor } from "../lib/currency";
+import { ours, say } from "../lib/plain";
 import { formatLocalDate } from "../lib/time";
 import { failedReason } from "../../shared/failed-reasons";
-import { dashboardUrl, money, reserveSend, siteAlerts, trigger, type Message } from "./alerts";
+import { buyerLine, dashboardUrl, money, reserveSend, siteAlerts, sourceLine, trigger, type Message } from "./alerts";
 import { getSite, type Site } from "./sites";
 
 /**
@@ -86,7 +87,7 @@ export async function sendFailedAlerts(rt: Runtime, now: number, until: number):
       written = next;
       const slot = await reserveSend(rt, alert, Date.now(), msg.title, 3_600_000, FAILED_ALERTS_PER_HOUR);
       if (!slot) continue;
-      const last = `⏸ ${FAILED_ALERTS_PER_HOUR} alerts about unpaid bills in the last hour. Until the hour is up, no more are sent, and those bills get none later. The Revenue page has all of them.`;
+      const last = say`⏸ ${FAILED_ALERTS_PER_HOUR} alerts about unpaid bills in the last hour. Until the hour is up, no more are sent, and those bills get none later. The Revenue page has all of them.`;
       // Members who can't see revenue get none. An error is in the log of deliveries.
       await trigger(rt, alert, site, slot.last ? { ...msg, lines: [...msg.lines, last] } : msg, null, slot.id).catch(() => {});
     }
@@ -127,13 +128,13 @@ export async function failedMessage(rt: Runtime, site: Site, b: Bill): Promise<M
     ? await rt.db.first<{ name: string | null; email: string | null }>("SELECT name, email FROM payments WHERE site_id = ? AND customer_id = ? AND provider = ? ORDER BY ts DESC LIMIT 1", [site.id, b.customer_id, b.provider])
     : null;
   return {
-    title: `⚠️ Bill still unpaid: ${amount}${original}`,
+    title: say`⚠️ Bill still unpaid: ${ours(amount + original)}`,
     lines: [
-      `❓ Why: ${failedReason(b.reason)}`,
-      `🔁 ${tries > 1 ? `Tried ${tries} times since ${since}` : `Tried once, on ${since}`}. No further try is planned.`,
-      b.channel ? `📣 Source: ${b.source ?? "Direct"} (${b.channel})${b.campaign ? ` · campaign "${b.campaign}"` : ""}` : "📣 Source: unattributed (no visitor id found)",
-      ...(who?.name || who?.email ? [`👤 ${[who.name, who.email].filter(Boolean).join(" · ")}`] : []),
-      `💳 ${b.provider}`,
+      say`❓ Why: ${failedReason(b.reason)}`,
+      say`🔁 ${tries > 1 ? `Tried ${tries} times since ${since}` : `Tried once, on ${since}`}. No further try is planned.`,
+      b.channel ? sourceLine(b.source, b.channel, b.campaign) : say`📣 Source: unattributed (no visitor id found)`,
+      ...(who?.name || who?.email ? [buyerLine(who)] : []),
+      say`💳 ${b.provider}`,
     ],
     url: dashboardUrl(rt, site, b.visitor_id ? `/visitors/${b.visitor_id}` : "/revenue"),
     event: "payment.failed",

@@ -1,6 +1,8 @@
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../context";
 import { withoutRevenue } from "../lib/revenue";
+import { holdsPersonal, isPersonal } from "../lib/link-privacy";
+import { withoutEmails } from "../lib/plain";
 import { retentionGroup, retentionReport } from "../services/customer-retention";
 import { mrrBreakdown, mrrGroup, mrrReport } from "../services/mrr";
 import { tracedRevenue } from "../services/traced";
@@ -22,7 +24,7 @@ import { healthReport } from "../services/health";
 import { replaySettings } from "../services/replay";
 import { speedReport } from "../services/speed-report";
 import * as stats from "../services/stats";
-import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, statsQuery, testSizeAnswer } from "./helpers";
+import { fail, hidesPeople, rangeInfo, readJson, requireRevenue, REVENUE_DIMENSIONS, statsQuery, testSizeAnswer } from "./helpers";
 
 // Hidden on public share links: personal data, plus identifiers that would let a viewer follow one
 // visitor or customer across responses (row ids stay, they're random and only used as list keys).
@@ -77,6 +79,28 @@ function shared(c: Context<AppEnv>, ...tabs: ShareSection[]) {
   if (!tabs.some((t) => open.includes(t))) fail(403, "This public dashboard doesn't share this.");
 }
 
+/** A name that someone asks for: on a share link without email addresses, as they can't have read one there. */
+const asShown = (c: Context<AppEnv>, v: string | undefined) => (v && hidesPeople(c) ? withoutEmails(v) : v);
+
+const goalsShown = (c: Context<AppEnv>, goals: string[]) => (hidesPeople(c) ? [...new Set(goals.map(withoutEmails))] : goals);
+
+/** Goal properties for a share link: without the ones about a person, and values that only differ in an email address as one. */
+function impersonal(properties: Awaited<ReturnType<typeof stats.goalProperties>>) {
+  return properties
+    .filter((p) => !isPersonal(p.key))
+    .map(({ key, values }) => {
+      const merged = new Map<string, (typeof values)[number]>();
+      for (const v of values) {
+        if (holdsPersonal(v.value)) continue;
+        const value = withoutEmails(v.value);
+        const m = merged.get(value);
+        merged.set(value, { ...v, value, completions: v.completions + (m?.completions ?? 0), visitors: v.visitors + (m?.visitors ?? 0) });
+      }
+      return { key, values: [...merged.values()].sort((a, b) => b.visitors - a.visitors) };
+    })
+    .filter((p) => p.values.length);
+}
+
 /** Costs, and all that's worked out from them: for viewers who see revenue, and on share links only when they're shared. */
 const showsCosts = (c: Context<AppEnv>) => c.get("canSeeRevenue") && (!c.get("isPublic") || !!c.get("site").settings.shareCosts);
 
@@ -126,12 +150,12 @@ export function statsRoutes() {
 
   app.get("/breakdown/:dimension", async (c) => {
     const dim = c.req.param("dimension");
-    // Goals are on the Dashboard tab only; the Revenue tab breaks revenue down by where visitors came from.
-    shared(c, ...(dim === "goal" ? (["dashboard"] as const) : (["dashboard", "revenue"] as const)));
+    // The Revenue tab breaks revenue down by where visitors came from. The rest is on the Dashboard tab only.
+    shared(c, ...(REVENUE_DIMENSIONS.some((d) => d === dim) ? (["dashboard", "revenue"] as const) : (["dashboard"] as const)));
     if (!stats.isDimension(dim)) fail(400, `Unknown dimension "${dim}"`);
     const q = await statsQuery(c, c.get("site"));
     const sort = c.req.query("sort") as "visitors" | "revenue" | "conversion_rate" | "completions" | undefined;
-    const rows = await stats.breakdown(c.get("rt").db, q, dim, { limit: Number(c.req.query("limit") || 10), sort });
+    const rows = await stats.breakdown(c.get("rt").db, q, dim, { limit: Number(c.req.query("limit") || 10), sort, hideEmails: hidesPeople(c) });
     return send(c, { range: rangeInfo(q), currency: q.site.currency, dimension: dim, rows }, { purchaseConversion: dim !== "goal" });
   });
 
@@ -145,7 +169,8 @@ export function statsRoutes() {
   app.get("/goals/:goal/properties", async (c) => {
     shared(c, "dashboard");
     const q = await statsQuery(c, c.get("site"));
-    return c.json({ range: rangeInfo(q), properties: await stats.goalProperties(c.get("rt").db, q, c.req.param("goal")) });
+    const properties = await stats.goalProperties(c.get("rt").db, q, asShown(c, c.req.param("goal")) ?? "");
+    return c.json({ range: rangeInfo(q), properties: hidesPeople(c) ? impersonal(properties) : properties });
   });
 
   /** Lightweight "visitors online" counter for the dashboard header. */
@@ -322,7 +347,7 @@ export function statsRoutes() {
   app.get("/retention", async (c) => {
     shared(c, "mrr");
     requireRevenue(c);
-    const q = await buildStatsQuery(c.get("rt").db, c.get("site"), { period: "all", ...c.req.query() }, { revenue: true });
+    const q = await statsQuery(c, c.get("site"), { period: "all", ...c.req.query() });
     const report = await retentionReport(c.get("rt").db, q, retentionGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined, costs: showsCosts(c) });
     return c.json({ range: rangeInfo(q, "payments"), currency: q.site.currency, ...report });
   });
@@ -356,8 +381,9 @@ export function statsRoutes() {
     return send(c, { range: rangeInfo(q, "visits"), currency: site.currency, funnel: { id: row.id, name: row.name, steps }, results: await stats.funnelResults(c.get("rt").db, q, steps) });
   });
 
+  /** For who builds a funnel. Its steps can ask about any page and goal, so share links don't have it. */
   app.post("/funnels/preview", async (c) => {
-    shared(c, "funnels");
+    if (c.get("isPublic")) fail(403, "This public dashboard doesn't share this.");
     const body = await readJson<{ steps?: stats.FunnelStep[] }>(c);
     const q = await statsQuery(c, c.get("site"));
     return send(c, { range: rangeInfo(q, "visits"), results: await stats.funnelResults(c.get("rt").db, q, Array.isArray(body.steps) ? body.steps : []) });
@@ -366,7 +392,7 @@ export function statsRoutes() {
   /** Whether an A/B test would give an answer, and after how long. `goal`: without it, a purchase. */
   app.get("/test-size", async (c) => {
     shared(c, "funnels");
-    const ask = { goal: c.req.query("goal"), page: c.req.query("page"), improvement: c.req.query("improvement") };
+    const ask = { goal: asShown(c, c.req.query("goal")), page: asShown(c, c.req.query("page")), improvement: c.req.query("improvement") };
     return c.json(await testSizeAnswer(c.get("rt").db, c.get("site"), ask, { revenue: c.get("canSeeRevenue"), isPublic: c.get("isPublic") }));
   });
 
@@ -388,7 +414,7 @@ export function statsRoutes() {
   /** The goals of the last year, to pick from: in the visitor filter, funnels, alerts and the #1 KPI. */
   app.get("/goal-names", async (c) => {
     shared(c, "dashboard", "visitors");
-    return c.json({ goals: await stats.goalNames(c.get("rt").db, c.get("site")) });
+    return c.json({ goals: goalsShown(c, await stats.goalNames(c.get("rt").db, c.get("site"))) });
   });
 
   app.get("/meta", async (c) => {
@@ -426,7 +452,7 @@ export function statsRoutes() {
       canSeeRevenue: c.get("canSeeRevenue"),
       // Funnels and goal names (with the #1 KPI above) only go to share links that show them (the Dashboard, the Funnels tab, the visitor filter).
       funnels: has("dashboard", "funnels") ? funnels.map((f) => ({ id: f.id, name: f.name, steps: JSON.parse(f.steps) })) : [],
-      goals: has("dashboard", "visitors") ? goals : [],
+      goals: has("dashboard", "visitors") ? goalsShown(c, goals) : [],
       /** Completed history imports: the dashboard says when a chart includes them, or leaves them out under filters. */
       imports,
       /** Whether Google Search Console is connected, so the dashboard shows search keywords. */

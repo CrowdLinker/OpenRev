@@ -272,7 +272,8 @@ describe.each([
     await visit("z", 200, T - MIN, "/other");
     for (const [i, who] of ["a", "b", "c", "d"].entries()) await visit(who, 500, T + i);
     expect((await test()).status).toBe("live");
-    expect(sent.map((m) => m.subject)).toEqual([expect.stringContaining("Please look at /pricing-b")]);
+    // With a space nobody sees, so that it's no link (lib/plain.ts).
+    expect(sent.map((m) => m.subject.replaceAll("\u200b", ""))).toEqual([expect.stringContaining("Please look at /pricing-b")]);
     // It works for someone: that was no lasting problem. The next errors begin anew, without another email.
     await visit("e", 200, T + 10 * MIN);
     await visit("y", 200, T + 26 * MIN, "/other");

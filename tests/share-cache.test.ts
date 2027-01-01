@@ -168,13 +168,9 @@ describe("share-link stats cache", () => {
 
   it("doesn't cache errors or POST requests", async () => {
     expect((await get("/breakdown/nope?period=30d")).status).toBe(400);
-    const preview = await get("/funnels/preview?period=30d", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ steps: [{ type: "page", value: "/" }] }),
-    });
-    expect(preview.status).toBe(200);
-    expect(preview.cache).toBeNull();
+    const post = await get("/../open", { method: "POST" });
+    expect(post.status).toBe(200);
+    expect(post.cache).toBeNull();
     expect(mem.store.size).toBe(0);
   });
 

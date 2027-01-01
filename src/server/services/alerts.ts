@@ -8,7 +8,7 @@ import { digestHtml, digestText, footerHtml, footerText, type DigestView } from 
 import { publicHttpsUrl } from "../lib/net";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { uuid } from "../lib/ids";
-import { nameText, oneLine, unlinked } from "../lib/plain";
+import { address, cut, joined, nameText, oneLine, ours, say, type Said, type Value } from "../lib/plain";
 import { withoutRevenue } from "../lib/revenue";
 import { formatLocalDate, localParts, resolveRange, zonedTime } from "../lib/time";
 import { emailEnabled, escapeHtml, sendEmail, sendEmails, type Email } from "./email";
@@ -70,10 +70,11 @@ export interface AlertRow {
 }
 
 export interface Message {
-  title: string;
-  lines: string[];
+  /** Made with say`…` (lib/plain.ts), which makes plain text of what comes from outside. */
+  title: Said;
+  lines: Said[];
   url?: string;
-  /** Said before `lines`: what the numbers in them mean, and what to look at, each with its own link. */
+  /** Said before `lines`: what the numbers in them mean, and what to look at, each with its own link. lib/why.ts and weekly.ts make plain text of the names in them. */
   why?: string[];
   look?: Look[];
   /** An email's subject, instead of the title. It isn't logged: the log is there for people who don't see revenue too. */
@@ -593,23 +594,30 @@ export function dashboardUrl(rt: Runtime, site: Site, path = "") {
 // Payment alerts
 // ---------------------------------------------------------------------------
 
+export function sourceLine(source: Value, channel: Value, campaign?: Value): Said {
+  const from = say`📣 Source: ${source || "Direct"} (${channel || "Direct"})`;
+  return campaign ? say`${ours(from)} · campaign "${campaign}"` : from;
+}
+/** Who paid. The address is the one they gave at the checkout. */
+export const buyerLine = ({ name, email }: { name?: string | null; email?: string | null }): Said =>
+  name && email ? say`👤 ${name} · ${address(email)}` : say`👤 ${email ? address(email) : name}`;
+
 export async function paymentMessage(rt: Runtime, site: Site, p: PaymentRow): Promise<Message> {
   const isRefund = p.type === "refund";
   const session = p.touch_session_id
     ? await rt.db.first<Record<string, string | number | null>>("SELECT * FROM sessions WHERE id = ?", [p.touch_session_id])
     : null;
-  const lines: string[] = [];
-  const amount = money(Math.abs(Number(p.revenue)), site.currency);
+  const lines: Said[] = [];
   const original = p.currency !== site.currency ? ` (${money(Math.abs(Number(p.amount)), p.currency)})` : "";
-  if (p.description) lines.push(`🧾 ${p.description}`);
+  const amount = ours(`${money(Math.abs(Number(p.revenue)), site.currency)}${original}`);
+  if (p.description) lines.push(say`🧾 ${cut(p.description, 200)}`);
   if (session) {
-    const campaign = session.utm_campaign ? ` · campaign "${session.utm_campaign}"` : "";
-    lines.push(`📣 Source: ${session.source ?? "Direct"} (${session.channel})${campaign}`);
+    lines.push(sourceLine(session.source, session.channel, session.utm_campaign));
     // A source set by hand has no visit to tell about.
-    if (session.site_id === site.id) lines.push(`${flag(session.country as string)} ${[session.city, countryName(session.country as string)].filter(Boolean).join(", ")} · ${session.device ?? ""} · ${session.browser ?? ""}`);
-    if (session.entry_page) lines.push(`🛬 Landing page: ${session.entry_page}`);
+    if (session.site_id === site.id) lines.push(say`${flag(session.country as string)} ${joined([session.city, countryName(session.country as string)], ", ")} · ${session.device} · ${session.browser}`);
+    if (session.entry_page) lines.push(say`🛬 Landing page: ${session.entry_page}`);
   } else {
-    lines.push("📣 Source: unattributed (no visitor id found)");
+    lines.push(say`📣 Source: unattributed (no visitor id found)`);
   }
   if (p.visitor_id) {
     const j = await rt.db.first<{ sessions: number; first: number; pages: number }>(
@@ -618,13 +626,13 @@ export async function paymentMessage(rt: Runtime, site: Site, p: PaymentRow): Pr
     );
     if (j && Number(j.sessions) > 0) {
       const days = Math.max(0, Math.round((Number(p.ts) - Number(j.first)) / 86_400_000));
-      lines.push(`🧭 Journey: ${j.sessions} visit${Number(j.sessions) > 1 ? "s" : ""}, ${j.pages} pageviews, ${days === 0 ? "converted the same day" : `${days} day${days > 1 ? "s" : ""} to convert`}`);
+      lines.push(say`🧭 Journey: ${Number(j.sessions)} visit${Number(j.sessions) > 1 ? "s" : ""}, ${Number(j.pages)} pageviews, ${days === 0 ? "converted the same day" : `${days} day${days > 1 ? "s" : ""} to convert`}`);
     }
   }
-  if (p.email || p.name) lines.push(`👤 ${[p.name, p.email].filter(Boolean).join(" · ")}`);
-  lines.push(`💳 ${p.provider}${p.type === "renewal" ? " · renewal" : ""}`);
+  if (p.email || p.name) lines.push(buyerLine(p));
+  lines.push(say`💳 ${joined([p.provider, p.type === "renewal" ? "renewal" : null], " · ")}`);
   return {
-    title: isRefund ? `↩️ Refund: -${amount}${original}` : `💰 New ${p.type === "renewal" ? "renewal" : "sale"}: ${amount}${original}`,
+    title: isRefund ? say`↩️ Refund: -${amount}` : say`💰 New ${p.type === "renewal" ? "renewal" : "sale"}: ${amount}`,
     lines,
     url: p.visitor_id ? dashboardUrl(rt, site, `/visitors/${p.visitor_id}`) : dashboardUrl(rt, site, "/revenue"),
     event: isRefund ? "payment.refunded" : "payment.created",
@@ -716,7 +724,7 @@ export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorI
   const matching = (await siteAlerts(rt, site.id)).filter((a) => a.type === "goal" && (JSON.parse(a.config || "{}") as AlertConfig).goal === goal);
   if (!matching.length) return;
   const now = Date.now();
-  const title = `🎯 Goal completed: ${goal}`;
+  const title = say`🎯 Goal completed: ${goal}`;
   const reserved = new Map<string, { id: string; last: boolean }>();
   let s: Record<string, string | null> | null;
   let v: { name: string | null; email: string | null } | null;
@@ -738,16 +746,16 @@ export async function notifyGoal(rt: Runtime, site: Site, goal: string, visitorI
   const msg: Message = {
     title,
     lines: [
-      `📣 Source: ${s?.source ?? "Direct"} (${s?.channel ?? "Direct"})`,
-      `${flag(s?.country)} ${[s?.city, countryName(s?.country)].filter(Boolean).join(", ")}`,
+      sourceLine(s?.source, s?.channel),
+      say`${flag(s?.country)} ${joined([s?.city, countryName(s?.country)], ", ")}`,
       // Usually set by the tracker's identify(), from the visitor's browser: anyone can claim any name or address there.
-      ...(v?.name || v?.email ? [`👤 ${[v.name, v.email].filter(Boolean).join(" · ")} (not verified)`] : []),
+      ...(v?.name || v?.email ? [say`👤 ${joined([v.name, v.email], " · ")} (not verified)`] : []),
     ],
     url: dashboardUrl(rt, site, `/visitors/${visitorId}`),
     event: "goal.completed",
     data: { goal, visitor_id: visitorId, source: s?.source ?? null, channel: s?.channel ?? null, country: s?.country ?? null },
   };
-  const last = `⏸ ${ALERTS_PER_HOUR} alerts for this goal in the last hour: more are paused until the hour is up. The dashboard still counts every completion.`;
+  const last = say`⏸ ${ALERTS_PER_HOUR} alerts for this goal in the last hour: more are paused until the hour is up. The dashboard still counts every completion.`;
   await Promise.allSettled(
     alerts.map((a) => {
       const slot = reserved.get(a.id)!;
@@ -812,13 +820,15 @@ export type HealthNews = { statement: Statement; send: () => Promise<boolean> };
 export async function healthAlerts(rt: Runtime, site: Site, key: string, problems: { kind: string; target: string; level: string; visits: number; title: string; text: string; fix: string }[]): Promise<HealthNews | null> {
   const alerts = (await siteAlerts(rt, site.id)).filter((a) => a.type === "health");
   if (!alerts.length) return null;
-  // Chat and mail apps make links of addresses, also of bare names: the ones in here can come from anyone's browser.
   const listed = problems.slice(0, MAX_HEALTH_LINES);
-  const shown = listed.map((p) => ({ ...p, title: unlinked(p.title), text: unlinked(p.text) }));
-  const more = problems.length - shown.length;
+  const more = problems.length - listed.length;
   const msg: Message = {
-    title: problems.length === 1 ? `🩺 New problem: ${shown[0].title}`.slice(0, 300) : `🩺 ${problems.length} new problems on ${site.domain}`,
-    lines: [...shown.flatMap((p) => (problems.length === 1 ? [p.text, p.fix] : [`• ${p.title}. ${p.text}`])).map((l) => l.slice(0, 500)), ...(more > 0 ? [`And ${more} more.`] : [])],
+    title: problems.length === 1 ? say`🩺 New problem: ${cut(problems[0].title, 280)}` : say`🩺 ${problems.length} new problems on ${ours(site.domain)}`,
+    lines: [
+      // These have names from anyone's browser in the middle.
+      ...listed.flatMap((p) => (problems.length === 1 ? [say`${cut(p.text, 500)}`, say`${cut(p.fix, 500)}`] : [say`• ${cut(`${p.title}. ${p.text}`, 500)}`])),
+      ...(more > 0 ? [say`And ${more} more.`] : []),
+    ],
     url: dashboardUrl(rt, site, "/health"),
     event: "health.problems",
     data: { problems: listed.map(({ kind, target, level, visits, title, text, fix }) => ({ kind, target, level, visits, title, text, fix })), total: problems.length },
@@ -831,8 +841,8 @@ export async function backAlert(rt: Runtime, site: Site, key: string, outage: { 
   const alerts = (await siteAlerts(rt, site.id)).filter((a) => a.type === "health");
   if (!alerts.length) return null;
   return healthMessage(rt, site, key, alerts, {
-    title: "✅ Your website is up again",
-    lines: [`It was down for about ${outage.lasted}.`, "OpenRev looks every few minutes, so this can be off by that much."],
+    title: say`✅ Your website is up again`,
+    lines: [say`It was down for about ${outage.lasted}.`, say`OpenRev looks every few minutes, so this can be off by that much.`],
     url: dashboardUrl(rt, site, "/health"),
     event: "health.recovered",
     data: { kind: "offline", started_at: outage.began, ended_at: outage.at },
@@ -878,10 +888,10 @@ async function findTrafficSpike(rt: Runtime, alert: AlertRow, site: Site, now: n
         const claimed = await rt.db.run("UPDATE alerts SET last_triggered_at = ? WHERE id = ? AND (last_triggered_at IS NULL OR last_triggered_at < ?)", [now, alert.id, hourEnd - 60_000]);
         if (!claimed.changes) return false;
         return trigger(rt, alert, site, {
-          title: `🚀 Traffic spike from ${r.source}`,
+          title: say`🚀 Traffic spike from ${r.source}`,
           lines: [
-            `${recent} visitors in the last hour (usually ~${avgHourly < 1 ? "<1" : Math.round(avgHourly)}/hour, ${(recent / Math.max(avgHourly, 1)).toFixed(1)}×)`,
-            ...(r.landing ? [`🛬 Landing page: ${r.landing}`] : []),
+            say`${recent} visitors in the last hour (usually ~${avgHourly < 1 ? "<1" : Math.round(avgHourly)}/hour, ${ours((recent / Math.max(avgHourly, 1)).toFixed(1))}×)`,
+            ...(r.landing ? [say`🛬 Landing page: ${r.landing}`] : []),
           ],
           url: dashboardUrl(rt, site, `?filters=${encodeURIComponent(JSON.stringify([{ dim: "source", op: "is", values: [r.source] }]))}`),
           event: "traffic.spike",
@@ -914,12 +924,12 @@ export async function digestMessage(rt: Runtime, site: Site, frequency: "daily" 
     .filter((s) => s.visitors || (revenue && s.revenue))
     .map((s) => ({ name: sourceName(s), detail: revenue ? `${visitors(s.visitors)}, ${money(s.revenue, site.currency)}` : visitors(s.visitors) }));
   const lines = [
-    `👀 Visitors: ${current.visitors} ${change}`,
+    say`👀 Visitors: ${current.visitors} ${change}`,
     ...(revenue
-      ? [`💰 Revenue: ${earned.value} ${earned.change} · ${payments}`, `📈 Conversion rate: ${rates.conversion} · Revenue/visitor: ${rates.visitor}`]
+      ? [say`💰 Revenue: ${ours(earned.value)} ${earned.change} · ${payments}`, say`📈 Conversion rate: ${ours(rates.conversion)} · Revenue/visitor: ${ours(rates.visitor)}`]
       : []),
-    "Top sources:",
-    ...top.map((s) => `  • ${s.name}: ${s.detail}`),
+    say`Top sources:`,
+    ...top.map((s) => say`  • ${s.name}: ${ours(s.detail)}`),
   ];
   const period = why ? `Last week, ${weekLabel(range)}` : `Yesterday, ${range.fromDate}`;
   // The website in its own dashboard, on the days the message is about.
@@ -927,7 +937,7 @@ export async function digestMessage(rt: Runtime, site: Site, frequency: "daily" 
   const data = { frequency, from: range.from, to: range.to, ...current, top_sources: sources, ...(why ? { explanation: why.sentences, look_at: why.look } : {}) };
   const name = oneLine(site.name, 100);
   return {
-    title: why ? `📊 ${name} — Last week (${weekLabel(range)})` : `📊 ${site.name} — Yesterday (${formatLocalDate(site.timezone, range.from)})`,
+    title: why ? say`📊 ${ours(name)} — Last week (${ours(weekLabel(range))})` : say`📊 ${ours(name)} — Yesterday (${formatLocalDate(site.timezone, range.from)})`,
     ...(why ? { why: why.sentences, look: why.look, subject: `${name}: ${why.fact}${/last week|your week/.test(why.fact) ? "" : " last week"}` } : {}),
     lines,
     url,
@@ -1114,7 +1124,7 @@ export async function runScheduledAlerts(rt: Runtime, now = Date.now()) {
  */
 export async function sendTestAlert(rt: Runtime, alert: AlertRow, site: Site, limit: number, windowMs: number): Promise<boolean> {
   const now = Date.now();
-  const title = "✅ OpenRev test alert";
+  const title = say`✅ OpenRev test alert`;
   const slot = await reserveSend(rt, alert, now, title, windowMs, limit);
   if (!slot) return false;
   let sent: boolean;
@@ -1133,7 +1143,7 @@ export async function sendTestAlert(rt: Runtime, alert: AlertRow, site: Site, li
   } else {
     const msg: Message = {
       title,
-      lines: [`Your ${alert.type === "answer" ? "new answer" : alert.type.replace("_", " ")} alert for ${site.domain} is set up correctly.`],
+      lines: [say`Your ${alert.type === "answer" ? "new answer" : alert.type.replace("_", " ")} alert for ${ours(site.domain)} is set up correctly.`],
       url: dashboardUrl(rt, site),
       event: "test",
       data: { alert_id: alert.id, type: alert.type },

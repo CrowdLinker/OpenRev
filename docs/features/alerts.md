@@ -173,4 +173,6 @@ Anyone who has a Slack, Discord or webhook URL or a Telegram bot token can post 
 
 Text that comes from visitors (names, sources, pages…) is escaped in Slack and Discord messages, so it can't add formatting or masked links, and it can't ping the channel: Slack's `<!channel>` syntax is escaped and Discord mentions are disabled.
 
+On every channel, such text is short, stays on its line, and isn't a link, even when it's an address: a source called `news.example` is only its name. OpenRev puts invisible spaces (U+200B) in it for that, which you may notice when you copy one. What stays a link is the button to your dashboard, and a buyer's email address in payment alerts can be copied as it is. In a webhook, `title` and `text` are like that too. The fields in `data` are exactly what was sent, for your program to compare: treat them as text from strangers if you show them to people.
+
 Set `PUBLIC_URL` so messages link to your dashboard.
