@@ -175,7 +175,7 @@ once per page load, so a page with 10 different ones uses 10 of the 2,000. What'
 Turning it off deletes what was collected. If you load OpenRev through [a proxy of your own](../tracking/proxy.md), it also
 has to forward `/js/script.errors.js`.
 
-**Personal data:** a message can have a visitor's data in it. The browser takes out emails, long numbers, ids, quoted data
+**Personal data:** an email in the address of a page is shown as `[email]`, in every kind of problem. A message can have a visitor's data in it too. The browser takes out emails, long numbers, ids, quoted data
 and what follows a `?` or `#` in addresses before it sends anything, and the server does so again. A name in a sentence
 can't be recognized, so [who sees the texts](#who-sees-it) is limited too. How long it's kept, and what consent and Do Not Track do:
 [Privacy](../tracking/privacy-and-cookies.md#errors-on-pages).
