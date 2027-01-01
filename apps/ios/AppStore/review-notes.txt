@@ -1,0 +1,33 @@
+OpenRev is web analytics for website owners. This app shows the reports of an OpenRev that its user already has. It has no account of its own.
+
+HOW TO TEST WITHOUT AN ACCOUNT
+On the first screen, tap "Look around in the demo". Everything works in it, offline too. Its websites, people and payments are made up.
+1. Today: revenue, who is online, the latest sales. A card at the top tells about an A/B test that is decided. Tap it to see the result.
+2. Tap a sale under "Latest sales" to see that visitor's journey.
+3. Reports and Revenue: change the period at the top, drag across a chart, tap "See all" on a card.
+4. More (on iPad: the sidebar): Health, Speed, Tests, Funnels, Forms, Searches, Social, Crawlers.
+5. More, Tests: open "Shorter signup" and stop it, or turn a feature flag on or off. The app asks first. These are the only two things the app can change.
+
+HOW TO TEST WITH A REAL OPENREV
+On the first screen, tap "Connect your OpenRev" and enter:
+Address: <address>
+Token: <token>
+It has made-up data only, and the token can only read.
+
+PERMISSIONS
+Camera: only to scan the code that connects the app to an OpenRev. Nothing is recorded. Typing an address and a token works instead.
+Local network: some people run OpenRev on their own network. iOS asks only when someone enters such an address. Plain HTTP works for local addresses only.
+The app asks for nothing else: no location, no notifications, no tracking.
+
+WIDGETS AND SIRI
+Add the "Today" widget from the home or lock screen. In the demo, open the app once a day so that the widget has today's figures. Shortcuts has the same figures under OpenRev.
+
+SIGNING IN
+Users enter the address of their OpenRev and a token they make there, or scan a code it shows. The app creates no accounts, so there is none to delete in it. Disconnecting an OpenRev in Settings deletes its key and saved reports from the device.
+
+PAYMENTS
+The app is free and sells nothing. It shows no prices or plans, unlocks nothing, and has no button or text that leads to a purchase. The payments in it are sales on the user's own website.
+<how people get an OpenRev>
+
+PERSONAL DATA
+The app shows people the analytics of their own websites, as their OpenRev recorded them. It collects nothing about anyone itself.

@@ -29,6 +29,8 @@ jobs:
         with:
           node-version: 24
       - run: npm ci && npm run build
+      - name: The App Store's texts and pictures fit
+        run: node apps/ios/scripts/store-texts.mjs
       # A green run must have run the tests against the server, not skipped them.
       - run: |
           swift build --package-path apps/ios/OpenRevKit --build-tests

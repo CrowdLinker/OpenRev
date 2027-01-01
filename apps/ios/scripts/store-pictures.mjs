@@ -11,22 +11,62 @@ import { join, resolve } from "node:path";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 const [from, device, to = join(import.meta.dirname, "../AppStore/screenshots"), only] = process.argv.slice(2);
-const sizes = { iphone: { width: 1320, height: 2868, name: "iphone-6.9" }, ipad: { width: 2752, height: 2064, name: "ipad-13" } };
+const sizes = {
+  iphone: { width: 1320, height: 2868, name: "iphone-6.9" },
+  ipad: { width: 2752, height: 2064, name: "ipad-13" },
+};
 const size = sizes[device];
 if (!from || !size) throw new Error("Usage: store-pictures.mjs <folder> <iphone|ipad> [<where to write>] [<only this number>]");
 
 // The strongest three first: search results show no more. Short enough to be read there.
 const pictures = [
-  { shot: "store-1-today", name: "today", title: "Today’s revenue,<br>at a glance" },
-  { shot: "store-2-journey", name: "journey", title: "See where each<br>sale came from" },
+  {
+    shot: "store-1-today",
+    name: "today",
+    title: "Today’s revenue,<br>at a glance",
+  },
+  {
+    shot: "store-2-journey",
+    name: "journey",
+    title: "See where each<br>sale came from",
+  },
   { shot: "store-3-test", name: "test", title: "Know which<br>version won" },
-  { shot: "store-4-revenue", name: "revenue", title: "Revenue and MRR,<br>day by day" },
-  { shot: "store-5-profit", name: "profit", title: "What your ads<br>really earn" },
-  { shot: "store-6-reports", name: "reports", title: "Every report,<br>made for touch" },
-  { shot: "store-7-visitors", name: "visitors", title: "Who’s on your<br>website right now" },
-  { shot: "store-8-health", name: "health", title: "Hear about problems<br>before customers do" },
-  { shot: "store-9-forms", name: "forms", title: "Ask your visitors,<br>read the answers" },
-  { shot: "store-10-dark", name: "dark", title: "At home<br>in the dark", dark: true },
+  {
+    shot: "store-4-revenue",
+    name: "revenue",
+    title: "Revenue and MRR,<br>day by day",
+  },
+  {
+    shot: "store-5-profit",
+    name: "profit",
+    title: "What your ads<br>really earn",
+  },
+  {
+    shot: "store-6-reports",
+    name: "reports",
+    title: "Every report,<br>made for touch",
+  },
+  {
+    shot: "store-7-visitors",
+    name: "visitors",
+    title: "Who’s on your<br>website right now",
+  },
+  {
+    shot: "store-8-health",
+    name: "health",
+    title: "Hear about problems<br>before customers do",
+  },
+  {
+    shot: "store-9-forms",
+    name: "forms",
+    title: "Ask your visitors,<br>read the answers",
+  },
+  {
+    shot: "store-10-dark",
+    name: "dark",
+    title: "At home<br>in the dark",
+    dark: true,
+  },
 ];
 
 const image = (file) => `data:image/jpeg;base64,${readFileSync(file).toString("base64")}`;
@@ -54,7 +94,9 @@ function page({ title, dark }, picture) {
 mkdirSync(to, { recursive: true });
 const files = readdirSync(from);
 const browser = await chromium.launch();
-const tab = await browser.newPage({ viewport: { width: size.width, height: size.height } });
+const tab = await browser.newPage({
+  viewport: { width: size.width, height: size.height },
+});
 const made = [];
 for (const [index, picture] of pictures.entries()) {
   if (only && Number(only) !== index + 1) continue;
@@ -72,8 +114,13 @@ for (const [index, picture] of pictures.entries()) {
 }
 // On a phone, search results show a portrait picture about 110 points wide.
 const small = device === "iphone" ? 110 : 340;
-await tab.setViewportSize({ width: Math.min(5, made.length) * (small + 8) + 8, height: 400 });
-await tab.setContent(`<body style="margin:8px;display:flex;flex-wrap:wrap;gap:8px">${made.map((f) => `<img src="${image(f)}" width="${small}" style="border-radius:12px">`).join("")}`);
+await tab.setViewportSize({
+  width: Math.min(5, made.length) * (small + 8) + 8,
+  height: 400,
+});
+await tab.setContent(
+  `<body style="margin:8px;display:flex;flex-wrap:wrap;gap:8px">${made.map((f) => `<img src="${image(f)}" width="${small}" style="border-radius:12px">`).join("")}`,
+);
 await tab.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
 writeFileSync(join(to, "..", `sheet-${size.name}.png`), await tab.screenshot({ fullPage: true }));
 await browser.close();

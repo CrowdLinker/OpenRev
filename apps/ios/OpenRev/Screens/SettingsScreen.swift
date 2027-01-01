@@ -25,7 +25,7 @@ struct SettingsScreen: View {
                 Section {
                     LabeledContent("Version", value: version)
                     Link("Privacy policy", destination: URL(string: "https://openrev.si/privacy/app")!)
-                    Link("OpenRev on GitHub", destination: URL(string: "https://github.com/CrowdLinker/OpenRev")!)
+                    Link("Write to us", destination: URL(string: "mailto:hello@crowdlinker.com?subject=OpenRev%20app")!)
                 } header: {
                     Text("About")
                 } footer: {

@@ -41,7 +41,7 @@ The same again for `com.crowdlinker.openrev.widgets`, named `OpenRev Widgets App
 
 ## 4. The app in App Store Connect
 
-In [Apps](https://appstoreconnect.apple.com/apps): **+**, New App. iOS, the name from [listing.md](listing.md), English (U.S.), bundle id `com.crowdlinker.openrev`, SKU `openrev-ios`. No key can do this step for you.
+In [Apps](https://appstoreconnect.apple.com/apps): **+**, New App. iOS, the name from [submit.md](submit.md), English (U.S.), bundle id `com.crowdlinker.openrev`, SKU `openrev-ios`. No key can do this step for you.
 
 ## 5. The key
 

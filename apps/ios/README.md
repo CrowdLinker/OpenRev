@@ -36,7 +36,7 @@ To reach an OpenRev on your computer from a phone on the same network, enter `ht
 | `Tests/` | tests that run inside the app: the actions for Shortcuts, what widgets hide on a locked phone, what the app forgets |
 | `UITests/` | goes through the app against a real OpenRev, and takes pictures |
 | `Config/` | build settings, Info.plist, entitlements |
-| `AppStore/` | texts and steps for the App Store |
+| `AppStore/` | texts, pictures and steps for the App Store. Start with [submit.md](AppStore/submit.md) |
 | `scripts/test-server.mjs` | a local OpenRev with a year of made-up visits |
 
 Files added to a folder are part of the project; there's no list to update.
