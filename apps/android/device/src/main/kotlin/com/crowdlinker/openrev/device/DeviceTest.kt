@@ -120,6 +120,19 @@ abstract class DeviceTest {
         assertTrue("$white of $all are white", all > 0 && white < all * 0.3)
     }
 
+    /**
+     * Text of the page in the player. It's what TalkBack reads too. Once, the page was on the screen and its text wasn't in Android's
+     * list, so this says whether moving the page brings it back.
+     */
+    protected fun waitInPlayer(text: String) {
+        if (until(40) { device.wait(Until.findObject(By.textContains(text)), 5_000) } != null) return
+        shot("player-without-text")
+        val player = wait("player").visibleBounds
+        device.swipe(player.centerX(), player.top + player.height() / 2, player.centerX(), player.top + player.height() / 4, 20)
+        val isBack = until(15) { device.wait(Until.findObject(By.textContains(text)), 5_000) } != null
+        error("\"$text\" wasn't in the list of what's on the screen. After moving the page it ${if (isBack) "was" else "still wasn't"}.")
+    }
+
     /** The player's last row isn't cut off. What is ends exactly where the player does. */
     protected fun fits(text: String) {
         lookAnew()
@@ -220,7 +233,11 @@ abstract class DeviceTest {
         signIn(token)
         wait("today", 60)
         settle()
-        if (has(tag("websites"))) tap("websites")
+        // Right after the device has started, a tap can get lost.
+        if (!isTablet) checkNotNull(until(60) {
+            if (!has(tag("website-list"))) device.findObject(tag("websites"))?.click()
+            device.wait(Until.findObject(tag("website-list")), 5_000)
+        }) { "The list of websites didn't open" }
         scrollTo(tag("website-$website"), within = "sidebar").click()
         // On a phone the website's name is what the button above says, on a tablet it's a row that's chosen.
         if (!isTablet) wait(By.desc("Website: $name"))
