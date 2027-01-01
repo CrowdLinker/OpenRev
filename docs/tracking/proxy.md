@@ -44,7 +44,7 @@ These are off until you turn them on for a website. If your proxy forwards only 
 | [Heatmaps](../features/heatmaps.md) | `GET /js/script.heatmap.js` and `POST /api/heat`. For the pictures of your pages, with recordings on or off, also `GET /js/script.replay.js`, `POST /api/replay` and `POST /api/heat/*` |
 | [Errors on pages](../features/site-health.md#errors-on-your-pages) | `GET /js/script.errors.js` |
 | Forms | `GET /js/script.forms.js`, and `GET` and `POST /api/forms` with its query string |
-| A/B tests and feature flags | `GET /js/script.tests.js`, and `GET /api/tests/*` with its query string |
+| [A/B tests and feature flags](../features/tests.md) | `GET /js/script.tests.js`, and `GET /api/tests/*` with its query string |
 | Tests in the browser | `GET /js/script.tests-head.js` and `GET /api/tests/*` with its query string. For whoever changes a test on the page also `GET /js/script.tests-edit.js` and `POST /api/tests/*` |
 
 - The files come from the same folder as `script.js` and can be cached for as long. The addresses under `/api/` come from the same place as `/api/events`, so with `data-api-url="/_or/api/events"` they're under `/_or/api/`.

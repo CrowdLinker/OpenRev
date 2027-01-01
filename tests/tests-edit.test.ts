@@ -36,6 +36,10 @@ async function newOwner(browser: Browser, files: Record<string, string>) {
     asked: [] as string[],
     bodies: {} as Record<string, string>,
     csp: "",
+    /** The pages that the line knows. */
+    line: ["/"],
+    /** A line from before it said whether it knows the page. */
+    old: false,
     /** How long the server takes for the editor, and for the tests of a page. */
     slow: { edit: 0, tests: 0 },
     /** Other tests on the website. */
@@ -54,7 +58,7 @@ async function newOwner(browser: Browser, files: Record<string, string>) {
         o.said.push(said);
         if (said.key !== KEY) return json({ error: "This link is over. Open the page again from the test in OpenRev" }, 403);
         if (said.changes !== undefined) [o.saved, o.checked] = [said.changes && cleanChanges(said.changes), false];
-        if (said.checked) o.checked = true;
+        if (said.checked) o.checked = JSON.stringify(said.checked) === JSON.stringify(o.saved);
         return json({ name: "Bigger <b>promise</b>", preview: `promise:new:${SECRET}`, changes: o.saved, checked: o.checked } satisfies EditAnswer, 200, o.slow.edit);
       }
       if (url.pathname === "/api/tests/site") {
@@ -64,7 +68,7 @@ async function newOwner(browser: Browser, files: Record<string, string>) {
       if (url.pathname.startsWith("/api/")) return json({ ok: true });
       if (files[url.pathname]) return void res.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "max-age=60" }).end(files[url.pathname]);
       if (url.pathname.endsWith(".png")) return void res.writeHead(404).end();
-      const line = testsLine("", "site", ["/"]).replace("<script>", '<script nonce="abc">');
+      const line = testsLine("", "site", o.line).replace("<script>", '<script nonce="abc">').replace(/^ *waits: .*\n/m, (waits) => (o.old ? "" : waits));
       res.writeHead(200, { "Content-Type": "text/html", ...(o.csp ? { "Content-Security-Policy": o.csp } : {}) });
       res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Shop</title><meta name="viewport" content="width=device-width"><script defer src="/js/script.js" data-website-id="site" data-allow-localhost="true"></script>${line}</head><body>${o.bodies[url.pathname] ?? PAGE}</body></html>`);
     });
@@ -132,6 +136,32 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     // The name of the test is text.
     await until(() => o.bar().textContent(), (text) => expect(text).toContain("Changing: Bigger <b>promise</b>"));
     expect(o.errors).toEqual([]);
+  });
+
+  test.concurrent.for(["another page", "older, and doesn't say"])("says when the line in the head doesn't know the page yet: visitors would never see the change (%s)", async (which, { o }) => {
+    o.line = ["/old"];
+    o.old = which !== "another page";
+    await o.open(`openrev_edit=${KEY}`);
+    await until(() => o.bar().textContent(), (text) => expect(text).toMatch(/Changing.*Copy the line again/));
+    await o.page.locator("h1").click();
+    await o.page.locator("openrev-editor textarea").fill("New");
+    await o.button("Change").click();
+    await o.button(/^Phone/).click();
+    await until(() => o.bar().textContent(), (text) => expect(text).toContain("Copy the line again"));
+    expect(o.context.pages()).toHaveLength(1);
+    expect(o.checked).toBe(false);
+  });
+
+  test.concurrent("keeps the page that a website has after the #", async ({ o }) => {
+    await o.open(`/pricing&openrev_edit=${KEY}`);
+    await until(() => o.bar().textContent(), (text) => expect(text).toContain("Changing"));
+    expect(o.page.url()).toBe(`${o.base}/#/pricing`);
+    await o.page.locator("h1").click();
+    await o.page.locator("openrev-editor textarea").fill("New");
+    await o.button("Change").click();
+    const win = await o.window("Phone");
+    await win.locator("h1").getByText("New", { exact: true }).waitFor();
+    expect(win.url()).toBe(`${o.base}/#/pricing`);
   });
 
   test.concurrent("a link that's over changes nothing", async ({ o }) => {

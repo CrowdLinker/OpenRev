@@ -39,7 +39,9 @@ describe.each([
   const site = async () => (await getSite(db, "one"))!;
   const test = async (now = START) => (await getTest(db, "one", id, now))!;
   const call = async (path: string, method = "POST") => {
-    const res = await app.request(`http://openrev.test/api/sites/one/tests${path}`, { method, headers: { Origin: "http://openrev.test", Cookie: cookie } });
+    // The start says which version of the test was on the screen.
+    const seen = path.endsWith("/start") ? { body: JSON.stringify({ updated_at: (await test()).updated_at }) } : {};
+    const res = await app.request(`http://openrev.test/api/sites/one/tests${path}`, { method, headers: { Origin: "http://openrev.test", Cookie: cookie }, ...seen });
     return { status: res.status, json: (await res.json()) as any };
   };
   const draft = async (input: Record<string, unknown> = {}, now = START) => {

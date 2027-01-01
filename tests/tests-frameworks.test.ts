@@ -164,6 +164,8 @@ async function newPage(name: Name) {
   /** The framework has started, and then a moment for what would still go wrong. */
   const started = async () => {
     await until(state, (got) => expect(got.started || got.problems.length > 0).toBe(true));
+    // A browser that has just started can take seconds for its first picture.
+    await until(state, (got) => expect(got.texts).not.toEqual([]));
     await o.page.waitForTimeout(500);
     return state();
   };
