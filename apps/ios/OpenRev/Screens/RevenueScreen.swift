@@ -29,7 +29,31 @@ struct RevenueScreen: View {
 
     private var scope: Scope { site.scope(settings.period, settings.filters) }
 
+    // In parts, because the compiler gives up on all of it at once.
     var body: some View {
+        sales
+            .reading(recurringBy, hasSubscriptions ? .mrrBreakdown(scope, by: recurringGroup) : nil)
+            .reading(profit, .profit(scope, by: .channel, limit: 1))
+            .reading(retention, hasSubscriptions ? .retention(site.scope(.allTime, settings.filters), by: .channel) : nil)
+            .reading(traced, isAtEnd ? .traced(site.scope(settings.period)) : nil)
+            .reading(failed, isAtEnd ? .failedPayments(scope, by: .channel) : nil)
+            .reading(lifetime, settings.filters.isEmpty ? .lifetimeValue(scope, by: group) : nil)
+            .accessibilityIdentifier("revenue")
+    }
+
+    private var sales: some View {
+        page
+            .reading(overview, .overview(scope))
+            .reading(series, .timeseries(scope, by: settings.granularity))
+            .reading(mrr, .mrr(scope))
+            .reading(payments, .payments(scope, limit: 6))
+            .onChange(of: overview.value) { _, value in if let value { app.learned(value, about: site) } }
+            .onChange(of: series.value?.items) { selection = nil }
+            .onChange(of: series.loaded?.date, initial: true) { settings.shown = series.loaded?.report.range?.interval }
+            .onChange(of: mrr.value?.timeseries) { mrrSelection = nil }
+    }
+
+    private var page: some View {
         ScrollView {
             VStack(spacing: 16) {
                 StatusBanner(reading: overview, saysEstimated: false)
@@ -40,15 +64,8 @@ struct RevenueScreen: View {
                         revenue
                         if !profit.isUnknown { ProfitCard(reading: profit) }
                         recurring
-                        if hasSubscriptions {
-                            recurringSources
-                            if !retention.isUnknown { RetentionCard(reading: retention) }
-                        }
-                        BreakdownCard(title: "Revenue by source", dimensions: [.source, .channel, .campaign], filters: [], sort: .revenue).onNear { isAtEnd = true }
-                        // The server doesn't filter this one, and it would look as if it did.
-                        if settings.filters.isEmpty { value }
-                        if !traced.isUnknown { TracedCard(reading: traced) }
-                        if !failed.isUnknown { FailedPaymentsCard(reading: failed) }
+                        if hasSubscriptions { subscribers }
+                        sources
                         latest
                     }
                 }
@@ -57,21 +74,19 @@ struct RevenueScreen: View {
         }
         .background(Color.page)
         .refreshable { await window.pulled() }
-        .reading(overview, .overview(scope))
-        .reading(series, .timeseries(scope, by: settings.granularity))
-        .reading(mrr, .mrr(scope))
-        .reading(recurringBy, hasSubscriptions ? .mrrBreakdown(scope, by: recurringGroup) : nil)
-        .reading(profit, .profit(scope, by: .channel, limit: 1))
-        .reading(retention, hasSubscriptions ? .retention(site.scope(.allTime, settings.filters), by: .channel) : nil)
-        .reading(traced, isAtEnd ? .traced(site.scope(settings.period)) : nil)
-        .reading(failed, isAtEnd ? .failedPayments(scope, by: .channel) : nil)
-        .reading(payments, .payments(scope, limit: 6))
-        .reading(lifetime, settings.filters.isEmpty ? .lifetimeValue(scope, by: group) : nil)
-        .onChange(of: overview.value) { _, value in if let value { app.learned(value, about: site) } }
-        .onChange(of: series.value?.items) { selection = nil }
-        .onChange(of: series.loaded?.date, initial: true) { settings.shown = series.loaded?.report.range?.interval }
-        .onChange(of: mrr.value?.timeseries) { mrrSelection = nil }
-        .accessibilityIdentifier("revenue")
+    }
+
+    @ViewBuilder private var subscribers: some View {
+        recurringSources
+        if !retention.isUnknown { RetentionCard(reading: retention) }
+    }
+
+    @ViewBuilder private var sources: some View {
+        BreakdownCard(title: "Revenue by source", dimensions: [.source, .channel, .campaign], filters: [], sort: .revenue).onNear { isAtEnd = true }
+        // The server doesn't filter this one, and it would look as if it did.
+        if settings.filters.isEmpty { value }
+        if !traced.isUnknown { TracedCard(reading: traced) }
+        if !failed.isUnknown { FailedPaymentsCard(reading: failed) }
     }
 
     private var hasSubscriptions: Bool { mrr.value.map { $0.summary.mrr > 0 || $0.summary.mrrStart > 0 } ?? false }
