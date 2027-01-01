@@ -5,10 +5,17 @@ import { Tick } from "../components/TestPermission";
 import { Badge, Button, Card, Empty, ErrorBox, Loading, Modal } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { useSite } from "../lib/context";
-import { day, pagesText, share, type TestItem } from "../lib/tests";
+import { day, decides, pagesText, share, type SharedTest, type TestItem } from "../lib/tests";
 import type { TestStatus } from "../../shared/test-rules";
 
-type Listed = TestItem & { outcome: string | null };
+type Listed = SharedTest & Partial<Pick<TestItem, "app">> & { outcome: string | null };
+interface Answer {
+  tests: Listed[];
+  /** Left out on a share link. */
+  canEdit?: boolean;
+  limits?: { name: number };
+  assistants?: { allowed: number; personLooks: boolean };
+}
 
 export function TestBadge({ test }: { test: Pick<TestItem, "kind" | "status"> }) {
   if (test.kind === "flag") return <Badge color={test.status === "live" ? "green" : "zinc"}>{test.status === "live" ? "On" : "Off"}</Badge>;
@@ -18,10 +25,10 @@ export function TestBadge({ test }: { test: Pick<TestItem, "kind" | "status"> })
 }
 
 export function TestsPage() {
-  const { site } = useSite();
-  const { data, loading, error, reload } = useApi<{ tests: Listed[]; canEdit: boolean; limits: { name: number }; assistants: { allowed: number; personLooks: boolean } }>(site ? `/api/sites/${site.id}/tests` : null);
+  const { site, meta, isPublic, statsBase } = useSite();
+  const { data, loading, error, reload } = useApi<Answer>(isPublic ? `${statsBase}/tests` : site ? `/api/sites/${site.id}/tests` : null);
   const [adding, setAdding] = useState(false);
-  if (!site || (loading && !data)) return <Loading />;
+  if (loading && !data) return <Loading />;
   if (!data) return <ErrorBox error={error} />;
   const parts: [string, string, Listed[]][] = [
     ["A/B tests", "Half of your visitors see a new version. After a few weeks, you know which one is better.", data.tests.filter((t) => t.kind === "test")],
@@ -54,27 +61,29 @@ export function TestsPage() {
           </div>
           <Card className="divide-y divide-zinc-100 dark:divide-zinc-800">
             {tests.map((t) => (
-              <Row key={t.id} test={t} tz={site.timezone} />
+              <Row key={t.id} test={t} tz={site?.timezone ?? meta?.site.timezone} />
             ))}
             {!tests.length && (
               <Empty title={i ? "No flags yet" : "No tests yet"} icon={i ? <ToggleRight className="h-6 w-6" /> : <FlaskConical className="h-6 w-6" />}>
-                {i ? "Flags are for developers: your code asks whether to show something." : "Try another headline or picture. You change it by pointing at it on your page, without a developer."}
+                {isPublic ? null : i ? "Flags are for developers: your code asks whether to show something." : "Try another headline or picture. You change it by pointing at it on your page, without a developer."}
               </Empty>
             )}
           </Card>
         </section>
       ))}
-      {data.canEdit && <ByAssistants siteId={site.id} {...data.assistants} running={data.tests.filter((t) => t.kind === "test" && t.status === "live" && t.app).length} onDone={reload} />}
-      <Modal open={adding} onClose={() => setAdding(false)} title="New flag">
-        <NewFlag siteId={site.id} max={data.limits.name} />
-      </Modal>
+      {site && data.canEdit && data.assistants && <ByAssistants siteId={site.id} {...data.assistants} running={data.tests.filter((t) => t.kind === "test" && t.status === "live" && t.app).length} onDone={reload} />}
+      {site && data.limits && (
+        <Modal open={adding} onClose={() => setAdding(false)} title="New flag">
+          <NewFlag siteId={site.id} max={data.limits.name} />
+        </Modal>
+      )}
     </div>
   );
 }
 
-function Row({ test, tz }: { test: Listed; tz: string }) {
+function Row({ test, tz }: { test: Listed; tz?: string }) {
   const { config, kind, status } = test;
-  const what = kind === "flag" ? `${share(config.share)} of visitors` : `${pagesText(config)} · ${config.goal ? `Goal: ${config.goal}` : "Purchases"}`;
+  const what = kind === "flag" ? `${share(config.share)} of visitors` : `${pagesText(config)} · ${decides(config)}`;
   const when = kind === "flag" ? null : status === "live" ? `Until ${day(test.ends_at!, tz)}` : status === "draft" ? `${config.weeks} weeks` : `Ended ${day(test.ended_at!, tz)}`;
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-4">

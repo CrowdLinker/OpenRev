@@ -95,7 +95,7 @@ export function liveTestRoutes() {
   return app;
 }
 
-/** Tests and flags, under /api/sites/:siteId/tests. Members see them, owners and admins change them. Never on share links. */
+/** Tests and flags, under /api/sites/:siteId/tests. Members see them, owners and admins change them. Share links have their own view (services/test-share.ts). */
 export function testRoutes() {
   const app = new Hono<AppEnv>();
 

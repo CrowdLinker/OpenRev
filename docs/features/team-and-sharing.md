@@ -62,8 +62,8 @@ keywords, social posts and AI visits.
 
 ### What the link shows
 
-Under **What the link shows**, pick the tabs the link has: Dashboard, Realtime, Revenue, MRR, Funnels, Social and
-Crawlers (and on a [demo instance](#demo-instances) also Visitors, Recordings, Heatmaps, Speed and Health). All of them are on until you change it. For example, share your traffic
+Under **What the link shows**, pick the tabs the link has: Dashboard, Realtime, Revenue, MRR, Funnels, Tests, Social and
+Crawlers (and on a [demo instance](#demo-instances) also Visitors, Recordings, Heatmaps, Speed and Health). All of them are on until you change it, except Tests: you turn that on yourself, also for links you already have. For example, share your traffic
 but not your MRR by leaving MRR out.
 
 A tab you leave out disappears from the link, and the server refuses its data, so it isn't one request away either.
@@ -75,6 +75,7 @@ A few reports appear on more than one tab, and stay available while any of those
 | Chart, goals, search keywords, notes, the visitors-online counter, new and returning visitors, and when people come and buy | Dashboard |
 | Funnel results | Funnels or Dashboard (the dashboard shows a funnel) |
 | Whether an A/B test would give an answer (about purchases only if revenue is shared) | Funnels |
+| [A/B tests and flags](tests.md#on-a-share-link) that are or were on | Tests. The result of a test on a goal only if the link also shows the Dashboard, and that of a test on purchases only if it shows revenue |
 | Realtime feed | Realtime |
 | Payments and lifetime value | Revenue |
 | MRR | MRR, and whether customers stay (with what they cost only if costs are shared too) |

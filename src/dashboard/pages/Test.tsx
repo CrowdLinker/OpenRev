@@ -6,7 +6,7 @@ import { Button, Card, CopyButton, cx, ErrorBox, Loading, Modal } from "../compo
 import { api, ApiError, useApi } from "../lib/api";
 import { useSite } from "../lib/context";
 import { money, num, pct } from "../lib/format";
-import { day, mayKeep, pagesText, share, type Difference, type TestItem, type TestReport } from "../lib/tests";
+import { day, decides, mayKeep, pagesText, share, type Difference, type SharedTest, type TestItem, type TestReport } from "../lib/tests";
 import { WHOLE } from "../../shared/tests";
 import { TestBadge } from "./Tests";
 
@@ -88,9 +88,7 @@ export function TestPage({ id }: { id: string }) {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
-        <Link href="/tests" className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="Back to all tests and flags">
-          <ArrowLeft className="h-4 w-4" />
-        </Link>
+        <BackLink />
         <h1 className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">{test.name}</h1>
         <TestBadge test={test} />
         <span className="flex-1" />
@@ -147,6 +145,59 @@ export function TestPage({ id }: { id: string }) {
   );
 }
 
+/** A test or flag on a share link: what came of it, and nothing to do. */
+export function SharedTestPage({ id }: { id: string }) {
+  const { statsBase, meta } = useSite();
+  const { data, loading, error } = useApi<{ test: SharedTest; report: TestReport | null }>(`${statsBase}/tests/${encodeURIComponent(id)}`);
+  if (loading && !data) return <Loading />;
+  if (!data) return <ErrorBox error={error} />;
+  const { test, report } = data;
+  const { config } = test;
+  const tz = meta?.site.timezone;
+  const rows: [string, string][] =
+    test.kind === "flag"
+      ? [["Visitors who have it", share(config.share)]]
+      : [
+          ["Pages", pagesText(config)],
+          ["What decides", decides(config)],
+          ["Length", `${config.weeks} weeks`],
+          ["Started", day(test.started_at!, tz)],
+          ...(test.ended_at ? [["Ended", day(test.ended_at, tz)] as [string, string]] : []),
+          ...(test.status === "kept" && test.kept_at ? [["For everyone since", day(test.kept_at, tz)] as [string, string]] : []),
+        ];
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center gap-3">
+        <BackLink />
+        <h1 className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">{test.name}</h1>
+        <TestBadge test={test} />
+      </div>
+      <ErrorBox error={error} />
+      {report && <Result report={report} test={test} tz={tz} />}
+      <Card className="p-5">
+        <Facts rows={rows} />
+      </Card>
+    </div>
+  );
+}
+
+const BackLink = () => (
+  <Link href="/tests" className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="Back to all tests and flags">
+    <ArrowLeft className="h-4 w-4" />
+  </Link>
+);
+
+const Facts = ({ rows }: { rows: [string, ReactNode][] }) => (
+  <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+    {rows.map(([label, value]) => (
+      <div key={label} className="flex justify-between gap-3 sm:justify-start">
+        <dt className="shrink-0 text-zinc-500 sm:w-36">{label}</dt>
+        <dd className="min-w-0 text-right [overflow-wrap:anywhere] sm:text-left">{value}</dd>
+      </div>
+    ))}
+  </dl>
+);
+
 const Note = ({ children }: { children: ReactNode }) => (
   <div className="flex gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
     <Info className="mt-0.5 h-4 w-4 shrink-0" />
@@ -165,7 +216,7 @@ function Kept({ since, tz }: { since: number; tz: string }) {
 
 const signed = (v: number) => `${v > 0 ? "+" : ""}${Math.round(v * 100)}%`;
 
-function Result({ report, test, tz }: { report: TestReport; test: TestItem; tz: string }) {
+function Result({ report, test, tz }: { report: TestReport; test: Pick<TestItem, "started_at" | "ends_at" | "ended_at">; tz?: string }) {
   const { state, versions, counts, goal } = report;
   const sold = versions.some((v) => v.money);
   const did = goal === null ? "Bought" : `Reached “${goal}”`;
@@ -332,7 +383,7 @@ function About({ test, domain, tz }: { test: TestItem; domain: string; tz: strin
       ? []
       : ([
           ["Pages", pagesText(config)],
-          ["What decides", config.goal ? `Goal: ${config.goal}` : "Purchases"],
+          ["What decides", decides(config)],
           ["Length", `${config.weeks} weeks`],
           ...(test.config.checked ? [["Changes checked", `${day(test.config.checked, tz)}${test.app?.looked ? `, by ${test.app.name}` : ""}`]] : []),
           ...(test.started_at ? [["Started", `${day(test.started_at, tz)}${test.app ? `, by ${test.app.name}` : ""}`]] : test.app ? [["Made by", test.app.name]] : []),
@@ -342,14 +393,7 @@ function About({ test, domain, tz }: { test: TestItem; domain: string; tz: strin
   return (
     <Card className="space-y-4 p-5">
       {config.about && <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{config.about}</p>}
-      <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
-        {rows.map(([label, value]) => (
-          <div key={label} className="flex justify-between gap-3 sm:justify-start">
-            <dt className="shrink-0 text-zinc-500 sm:w-36">{label}</dt>
-            <dd className="min-w-0 text-right sm:text-left">{value}</dd>
-          </div>
-        ))}
-      </dl>
+      <Facts rows={rows} />
       {status !== "ended" && (
         <div>
           <h2 className="text-sm font-medium">See a version yourself</h2>

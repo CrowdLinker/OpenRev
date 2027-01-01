@@ -57,10 +57,16 @@ export const day = (ts: number, tz?: string) => new Date(ts).toLocaleDateString(
 
 export const share = (parts: number) => `${parts / 100}%`;
 
-export function pagesText({ pages, not }: TestConfig): string {
+export function pagesText({ pages, not = [] }: Pick<TestConfig, "pages"> & Partial<Pick<TestConfig, "not">>): string {
   const on = !pages.length ? "Every page" : pages.length > 2 ? `${pages[0]} and ${pages.length - 1} more` : pages.join(" and ");
   return not.length ? `${on}, with exceptions` : on;
 }
+
+/** What decides a test. An empty goal is one that a share link doesn't name. */
+export const decides = ({ goal }: Pick<TestConfig, "goal">) => (goal === null ? "Purchases" : goal ? `Goal: ${goal}` : "A goal");
+
+/** What a share link gets of a test (services/test-share.ts). */
+export type SharedTest = Pick<TestItem, "id" | "name" | "kind" | "status" | "started_at" | "ends_at" | "ended_at" | "kept_at"> & { config: Pick<TestConfig, "pages" | "goal" | "weeks" | "share"> };
 
 /** A page of a test to begin with. For a pattern, what's before its first *. */
 export const startPage = (domain: string, { pages }: Pick<TestConfig, "pages">): string => {

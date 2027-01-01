@@ -64,6 +64,9 @@ const ENDPOINTS: [string, string[], { body?: unknown }?][] = [
   ["stats/mrr/breakdown?period=today", ["mrr"]],
   ["stats/retention?period=today", ["mrr"]],
   ["stats/funnels/preview?period=today", ["funnels"], { body: { steps: [{ type: "page", value: "/pricing" }] } }],
+  ["stats/tests", ["tests"]],
+  ["stats/tests/test-goal-won", ["tests"]],
+  ["stats/tests/test-running", ["tests"]],
   ["stats/social?period=today", ["social"]],
   ["stats/crawlers?period=today", ["crawlers"]],
   ["stats/crawlers/pages?period=today", ["crawlers"]],
@@ -74,11 +77,39 @@ const ENDPOINTS: [string, string[], { body?: unknown }?][] = [
   ["stats/installs?period=today", []],
   ["stats/speed?period=today", []],
   ["stats/health", []],
+  // A draft, and a test by its key
+  ["stats/tests/test-draft", []],
+  ["stats/tests/the-key-goal-won", []],
+  ["tests", []],
   ["replay/recordings", []],
   ["heatmaps", []],
   ["forms", []],
 ];
-const TABS = ["dashboard", "realtime", "revenue", "mrr", "funnels", "social", "crawlers"];
+const TABS = ["dashboard", "realtime", "revenue", "mrr", "funnels", "tests", "social", "crawlers"];
+/** Off for the public dashboard until someone picks it. */
+const LATER = ["tests"];
+
+const DAY = 86_400_000;
+const side = (visitors: number, conversions: number, buyers: number, money: number) => ({ visitors, conversions, buyers, money, squares: money * 4900 });
+/** One of each kind, with everything that the link mustn't say. */
+async function addTests(db: Database, siteId: string) {
+  const now = Date.now();
+  const won = { decided: { at: now - 5 * DAY, verdict: "new" }, final: { original: side(2000, 100, 40, 196000), new: side(2000, 180, 60, 294000), currency: "USD" }, cleared: true };
+  const harm = { harm: { original: side(900, 90, 90, 441000), new: side(900, 20, 20, 98000), currency: "USD", at: now - 30 * DAY } };
+  const rows: [id: string, name: string, kind: string, status: string, goal: string | null, more: Record<string, unknown>][] = [
+    ["test-goal-won", "New headline", "test", "ended", "signup", { started_at: now - 40 * DAY, ends_at: now - 26 * DAY, ended_at: now - 26 * DAY, end_reason: "time", result: JSON.stringify(won) }],
+    ["test-harm", "Shorter checkout", "test", "ended", null, { started_at: now - 50 * DAY, ends_at: now - 29 * DAY, ended_at: now - 30 * DAY, end_reason: "harm", result: JSON.stringify(harm) }],
+    ["test-running", "Yearly first", "test", "live", null, { started_at: now - 3 * DAY, ends_at: now + 11 * DAY }],
+    ["test-draft", "Secret plan", "test", "draft", null, {}],
+    ["flag-on", "New search", "flag", "live", null, {}],
+    ["flag-off", "Secret flag", "flag", "draft", null, {}],
+  ];
+  for (const [id, name, kind, status, goal, more] of rows) {
+    const config = { about: "Our private thoughts", pages: ["/pricing"], not: ["/hidden-page"], goal, weeks: 2, improvement: 20, share: kind === "flag" ? 2000 : 0, changes: null, checked: null };
+    const row = { id, site_id: siteId, key: `the-key-${id.slice(5)}`, name, kind, status, config: JSON.stringify(config), preview: "preview-secret-0001", app: JSON.stringify({ client: "c", user: "u", name: "Aunt Helper" }), created_at: now, updated_at: now, ...more };
+    await db.run(`INSERT INTO tests (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?").join(", ")})`, Object.values(row) as never);
+  }
+}
 
 describe.each([
   ["sqlite", testDb],
@@ -124,6 +155,7 @@ describe.each([
     await ingestEvent(rt, { type: "goal", name: "signup", ...at }, geo);
     await recordPayment(rt, site, { provider: "stripe", transactionId: "pi_link_1", type: "new", amount: 4900, currency: "USD", visitorId: "visitor-link-0001", email: "buyer@customer.example", name: "Bea Buyer" });
     await db.run("INSERT INTO notes (id, site_id, ts, text, created_at) VALUES ('note-link-0001', ?, ?, 'Launch', 0)", [siteId, Date.now()]);
+    await addTests(db, siteId);
     own = (await owner(`/api/sites/${siteId}/share`, { body: { enabled: true } })).json.share_token;
   }, 60_000);
   beforeEach(() => clearBadgeCache());
@@ -140,7 +172,7 @@ describe.each([
         else expect([403, 404], `${tab}: ${path} ${r.status}`).toContain(r.status);
       }
     }
-    for (const [path, tabs, init] of ENDPOINTS) if (tabs.length) expect((await visit(own, path, init)).status, path).toBe(200);
+    for (const [path, tabs, init] of ENDPOINTS) if (tabs.length) expect((await visit(own, path, init)).status, path).toBe(tabs.every((t) => LATER.includes(t)) ? 403 : 200);
   });
 
   it("shows revenue only when the link does, whatever the public dashboard does", async () => {
@@ -175,6 +207,41 @@ describe.each([
     expect((await visit(without.token, "stats/overview?period=today")).json.current.revenue).toBeUndefined();
   });
 
+  it("shows tests with their results, but of goals and sales only what the link shows elsewhere", async () => {
+    const link = await make({ sections: ["tests"] });
+    const list = async () => Object.fromEntries((await visit(link.token, "stats/tests")).json.tests.map((t: Json) => [t.id, t]));
+    const report = async (id: string) => (await visit(link.token, `stats/tests/${id}`)).json.report;
+
+    // Neither goals nor revenue: that there are tests, and how many visitors saw them.
+    let tests = await list();
+    expect(Object.keys(tests).sort()).toEqual(["flag-on", "test-goal-won", "test-harm", "test-running"]);
+    expect(Object.keys(tests["test-goal-won"]).sort()).toEqual(["config", "ended_at", "ends_at", "id", "kept_at", "kind", "name", "outcome", "started_at", "status"]);
+    expect([tests["test-goal-won"].outcome, tests["test-goal-won"].config.goal, tests["test-harm"].outcome, tests["test-harm"].config.goal]).toEqual([null, "", null, null]);
+    expect(tests["flag-on"].config.share).toBe(2000);
+    for (const id of ["test-goal-won", "test-harm"]) {
+      const { text, json } = await visit(link.token, `stats/tests/${id}`);
+      expect(json.report).toMatchObject({ hidden: true, verdict: null });
+      expect(json.report.versions.map((v: Json) => Object.keys(v))).toEqual([["name", "visitors"], ["name", "visitors"]]);
+      expect(text).not.toMatch(/signup|conversions|money|difference|"harm"|precaution|currency/);
+    }
+
+    // The Dashboard shows goals, so their tests have a result. Still no money.
+    await change(link.id, { sections: ["dashboard", "tests"] });
+    tests = await list();
+    expect([tests["test-goal-won"].outcome, tests["test-goal-won"].config.goal, tests["test-harm"].outcome]).toEqual(["The new version won", "signup", null]);
+    expect(await report("test-goal-won")).toMatchObject({ state: "decided", verdict: "new", versions: [{ conversions: 100 }, { conversions: 180 }] });
+    expect(JSON.stringify(await report("test-goal-won"))).not.toMatch(/money|currency|USD/);
+    expect(await report("test-harm")).toMatchObject({ hidden: true, state: "stopped" });
+    expect(JSON.stringify(await report("test-running"))).not.toMatch(/conversions/);
+
+    await change(link.id, { revenue: true });
+    expect((await list())["test-harm"].outcome).toBe("Stopped as a precaution");
+    expect(await report("test-harm")).toMatchObject({ state: "harm", currency: "USD", versions: [{ conversions: 90, money: 441000 }, { conversions: 20, money: 98000 }] });
+    expect(await report("test-running")).toMatchObject({ state: "running", conversions: 0 });
+    expect((await visit(link.token, "stats/tests/flag-on")).json).toMatchObject({ test: { kind: "flag", status: "live" }, report: null });
+    for (const [path, method] of [["stats/tests", "POST"], ["stats/tests/flag-on", "PATCH"], ["stats/tests/flag-on", "DELETE"], ["stats/tests/test-running/stop", "POST"]]) expect((await visit(link.token, path, { method })).status, `${method} ${path}`).toBe(404);
+  });
+
   it("shows costs only when the link does, and never without revenue", async () => {
     const today = new Date().toISOString().slice(0, 10);
     expect((await owner(`/api/sites/${siteId}/costs`, { body: { amount: 7, date: today, source: "google" } })).status).toBeLessThan(300);
@@ -199,7 +266,7 @@ describe.each([
     const link = await make({ name: "Client: Secret Holdings", sections: TABS, revenue: true });
     for (const [path, , init] of [["stats/meta", []] as (typeof ENDPOINTS)[number], ...ENDPOINTS]) {
       const { text } = await visit(link.token, path, init);
-      expect(text, path).not.toMatch(/Secret Holdings|buyer@customer|Bea Buyer|visitor-link-0001|session-link-0001|pi_link_1/);
+      expect(text, path).not.toMatch(/Secret Holdings|buyer@customer|Bea Buyer|visitor-link-0001|session-link-0001|pi_link_1|Secret (plan|flag)|private thoughts|hidden-page|preview-secret|the-key|Aunt Helper/);
       expect(text, path).not.toContain(own);
     }
   });
