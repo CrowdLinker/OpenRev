@@ -133,6 +133,7 @@ export function BreakdownList({
               <span className="relative flex min-w-0 flex-1 items-center gap-2">
                 <RowIcon dim={dim} row={row} />
                 <span className="truncate group-hover:underline">{rowLabel(dim, row)}</span>
+                {!row.visitors && !!row.goal_visitors && <span className="shrink-0 text-xs text-zinc-500">{num(row.goal_visitors)} saw it earlier</span>}
                 {domain && ["page", "entry_page", "exit_page"].includes(dim) && row.value.startsWith("/") && !row.value.includes("[email]") && (
                   <a
                     href={`https://${domain}${row.value}`}
