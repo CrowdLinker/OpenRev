@@ -18,7 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.net.URL
 import java.util.UUID
-import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -135,18 +135,19 @@ class IntegrationTest {
         val folder = app.noBackupFilesDir.resolve("openrev-" + UUID.randomUUID())
         val http = HttpTransport(endpointOf(base)!!, site, "openrev-android/test")
         fun launch() = Client(AppInfo(site, APP_ID, "1.0", "android", "14", "phone", "en"), Store { folder }, http, ThreadLoop { e -> throw e }).also { it.start() }
-        fun show(client: Client): FormToShow {
-            val shown = CompletableFuture<FormToShow>()
-            client.showForm(id) { shown.complete(it) }
-            return shown.get(20, TimeUnit.SECONDS)
+        // Android 6 has no CompletableFuture.
+        fun <T : Any> answerOf(call: ((T) -> Unit) -> Unit): T {
+            val answer = ArrayBlockingQueue<T>(1)
+            call { answer.offer(it) }
+            return checkNotNull(answer.poll(20, TimeUnit.SECONDS)) { "no answer in 20 seconds" }
         }
+        fun show(client: Client): FormToShow = answerOf { done -> client.showForm(id) { done(it) } }
         val client = launch()
         val form = show(client).form!!
         assertEquals(listOf(FormQuestion.Type.ONE, FormQuestion.Type.STARS), form.questions.map { it.type })
         Thread.sleep(1000) // OpenRev refuses what no person can do
-        val taken = CompletableFuture<Boolean>()
-        client.answer(id, listOf(FormAnswer.choices(form.questions[0].id, listOf("other"), "A bus"), FormAnswer.score(form.questions[1].id, 4)), true) { taken.complete(it) }
-        assertTrue(taken.get(20, TimeUnit.SECONDS))
+        val answers = listOf(FormAnswer.choices(form.questions[0].id, listOf("other"), "A bus"), FormAnswer.score(form.questions[1].id, 4))
+        assertTrue(answerOf { done -> client.answer(id, answers, true) { done(it) } })
         var after = before
         for (i in 0 until 50) {
             after = JSONObject(get("form"))
