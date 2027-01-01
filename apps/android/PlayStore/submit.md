@@ -28,7 +28,7 @@ Then, in this order:
 3. **Account type: Organization.** It can't be changed later. Only [personal accounts](https://support.google.com/googleplay/android-developer/answer/14151465) from after November 13, 2023 need a closed test with 12 testers for 14 days first. An organization doesn't.
 4. **Payments profile:** choose the company's, or make one of the type Organization with the D-U-N-S number.
 5. **Documents:** upload what the Play Console's home page asks for. Google says that checking them may take a few days, and writes an email when it's done.
-6. **Website:** in **Manage account**, **Account details**, send the request to confirm it.
+6. **Website:** in **Manage account**, **Account details**, send the request to confirm it. Google [asks this of new organization accounts](https://support.google.com/googleplay/android-developer/answer/10841920) since February 2024.
 7. **Phone numbers:** they can be confirmed [only after the documents and the website](https://support.google.com/googleplay/android-developer/answer/10841920). A code comes by text message or call.
 
 **What everybody can see on Google Play afterwards:** the developer name, which you choose, and the company's legal name, address, D-U-N-S number, developer email and developer phone number. In the EU and the UK also whether you're a trader.
