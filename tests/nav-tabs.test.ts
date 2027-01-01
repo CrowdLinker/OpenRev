@@ -88,7 +88,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the tabs of a website", { timeout: 
   const more = (page: Page) => page.locator("nav").getByRole("button", { name: /^More/ });
   const menu = (page: Page) => page.locator("nav .card a");
   const overflow = (page: Page) => page.locator("nav").evaluate((nav) => nav.scrollWidth - nav.clientWidth);
-  const ALL = ["Dashboard", "Realtime", "Visitors", "Recordings", "Heatmaps", "Revenue", "MRR", "Funnels", "Forms", "Social", "Crawlers", "Speed", "Health"];
+  const ALL = ["Dashboard", "Realtime", "Visitors", "Recordings", "Heatmaps", "Revenue", "MRR", "Funnels", "Forms", "Tests", "Social", "Crawlers", "Speed", "Health"];
 
   it.each([768, 1024, 1280, 1920])("keeps Settings in sight, with the rest in More, in the same order (%i px)", async (width) => {
     const page = await open("/sites/s1", width);

@@ -21,6 +21,8 @@ export interface TestsHead {
   /** The tests this page showed, with the version: from then on they count. */
   seen?: [key: string, version: string][];
   saw?: (key: string, version: string) => void;
+  /** Whether the line knows this page. On others nobody waits, so a test there comes too late. */
+  waits?: boolean;
   /** Where OpenRev is, and the website's id, for the editor's file (tracker/tests-edit.ts). */
   base: string;
   website: string;
@@ -50,6 +52,7 @@ export function testsLine(base: string, websiteId: string, pages: string[]): str
   var link = /[#&]openrev_(edit|test)=([^&]+)/.exec(location.hash), page = location.pathname.replace(/(.)\\/$/, "$1"), look = d.documentElement.style, nonce = d.currentScript && d.currentScript.nonce;
   var t = (w.openrevTests = {
     base: openrev, website: website,
+    waits: pages.some(function (p) { return p === page || (p.slice(-1) === "*" && page.indexOf(p.slice(0, -1)) === 0); }),
     show: function (late) {
       clearTimeout(t.timer);
       look.removeProperty("opacity");
@@ -94,7 +97,7 @@ export function testsLine(base: string, websiteId: string, pages: string[]): str
     script("tests-edit");
     if (t.key) return;
   }
-  if (t.preview || pages.some(function (p) { return p === page || (p.slice(-1) === "*" && page.indexOf(p.slice(0, -1)) === 0); })) {
+  if (t.preview || t.waits) {
     load();
     look.setProperty("opacity", "0", "important");
     t.timer = setTimeout(function () { t.show(true); }, t.preview ? 5000 : ${WAIT_MS});

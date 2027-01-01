@@ -6,8 +6,8 @@ export interface EditRequest {
   key: string;
   /** Saves them. Null takes all of them away. */
   changes?: Changes | null;
-  /** Both windows found every change, and it stayed. For the changes that are saved now. */
-  checked?: true;
+  /** Both windows found every one of these changes, and they stayed. Another tab may have saved others since: those aren't checked. */
+  checked?: Changes;
 }
 
 export interface EditAnswer {
@@ -17,6 +17,13 @@ export interface EditAnswer {
   changes: Changes | null;
   checked: boolean;
 }
+
+/** Adds the editor's or a preview's part to an address. Single-page websites can have their page after the # too. */
+export const withLink = (url: URL, link: string): string => {
+  const next = new URL(url);
+  next.hash = next.hash ? `${next.hash.slice(1)}&${link}` : link;
+  return next.href;
+};
 
 /** What a preview window says to the editor, over a channel of this name that only pages of the same website share. */
 export const CHANNEL = "openrev-tests";

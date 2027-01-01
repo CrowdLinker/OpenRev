@@ -6,7 +6,7 @@
  * It's drawn in a part of the page of its own, and everything from the page is put in as text.
  */
 import { cleanChanges, isPlace, MAX_PLACES, mayChange, pictureAddress, squash, START, type Changes, type PartChange } from "../shared/test-changes";
-import { CHANNEL, SIZES, type Checked, type EditAnswer, type EditRequest, type Size } from "../shared/tests-edit";
+import { CHANNEL, SIZES, withLink, type Checked, type EditAnswer, type EditRequest, type Size } from "../shared/tests-edit";
 import type { TestsHead } from "../shared/tests-line";
 import { change, changing, dataOf, find, isReact, startOf, takeBack, textsOf, watch } from "./changes";
 
@@ -42,6 +42,7 @@ li span{flex:1;overflow-wrap:anywhere}
 const STAY_MS = 5000;
 /** React says it with a number in what websites ship: the page wasn't what it had drawn on the server. */
 const MINDS = /#4(?:18|23|25)\b|hydrat/i;
+const OLD_LINE = "The line for tests in the head of your website doesn't know this page yet, so visitors would never see the change here. Copy the line again from the test in OpenRev, put it in place of the old one, and load this page again.";
 const SMALL_WINDOW = "The window has another size than asked for. Allow this website to open windows, or make it bigger, and try again.";
 
 (function () {
@@ -106,13 +107,12 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
     const [key, version, secret] = preview.split(":");
     const start = sessionStorage.openrev_preview_at || location.href;
     const open = (next: string) => {
-      const url = new URL(start);
-      url.hash = `openrev_test=${[key, next, secret].filter(Boolean).join(":")}`;
+      const href = withLink(new URL(start), `openrev_test=${[key, next, secret].filter(Boolean).join(":")}`);
       // The same address but for what's after the # doesn't load the page again.
-      if (url.href.split("#")[0] === location.href.split("#")[0]) {
-        history.replaceState(history.state, "", url.href);
+      if (href.split("#")[0] === location.href.split("#")[0]) {
+        history.replaceState(history.state, "", href);
         location.reload();
-      } else location.href = url.href;
+      } else location.href = href;
     };
     const close = () => {
       ["openrev_preview", "openrev_preview_at", "openrev_jumps", "openrev_tries"].forEach((name) => sessionStorage.removeItem(name));
@@ -238,6 +238,10 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
     }
 
     async function open(size: Size) {
+      if (!t!.waits) {
+        [message, bad] = [OLD_LINE, true];
+        return draw();
+      }
       const { width, height } = SIZES[size];
       // Right at the click, or the browser doesn't allow the window. The page comes once it's saved.
       const win = w.open("about:blank", `openrev-${size}`, `popup,width=${width},height=${height}`);
@@ -247,9 +251,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
       }
       if (!(await save()) || !saved) return win.close();
       checks[size] = undefined;
-      const url = new URL(location.href);
-      url.hash = `openrev_test=${saved.preview}`;
-      win.location.href = url.href;
+      win.location.href = withLink(new URL(location.href), `openrev_test=${saved.preview}`);
       message = `Checking in the ${size} window…`;
       draw();
     }
@@ -259,7 +261,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
       [message, bad] = [e.data.problem ?? e.data.note ?? "", !!e.data.problem];
       if (!checks.phone || !checks.laptop || checks.phone.problem || checks.laptop.problem) return draw();
       const before = edits;
-      call({ checked: true })
+      call({ checked: saved.changes! })
         .then((answer) => {
           if (edits !== before) return;
           saved = answer;
@@ -498,7 +500,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
         saved = answer;
         if (answer.changes && "page" in answer.changes) page = answer.changes.page;
         else parts = answer.changes?.parts ?? [];
-        message = "";
+        [message, bad] = !t!.waits ? [OLD_LINE, true] : ["", false];
         show();
         watch(() => change(run), true);
       })

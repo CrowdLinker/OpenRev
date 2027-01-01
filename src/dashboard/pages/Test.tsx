@@ -1,8 +1,9 @@
 import { ArrowLeft, Info, Pencil, Trash2 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
+import { ChangesList, TestChanges } from "../components/TestChanges";
 import { Button, Card, CopyButton, cx, ErrorBox, Loading, Modal } from "../components/ui";
-import { api, useApi } from "../lib/api";
+import { api, ApiError, useApi } from "../lib/api";
 import { useSite } from "../lib/context";
 import { money, num, pct } from "../lib/format";
 import { day, mayKeep, pagesText, share, type Difference, type TestItem, type TestReport } from "../lib/tests";
@@ -17,6 +18,8 @@ const REMIND = 14 * DAY;
 interface Answer {
   test: TestItem;
   report: TestReport | null;
+  /** The pages that the website's line for tests has to know. None: every page. */
+  line: string[] | null;
   canEdit: boolean;
 }
 type Ask = "start" | "stop" | "keep" | "delete";
@@ -29,9 +32,23 @@ export function TestPage({ id }: { id: string }) {
   const [asking, setAsking] = useState<Ask | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<unknown>(null);
+  // They come back from their own page, where they changed something.
+  useEffect(() => {
+    const look = () => document.visibilityState === "visible" && reload();
+    document.addEventListener("visibilitychange", look);
+    // With two windows side by side, this one was visible all the time.
+    window.addEventListener("focus", look);
+    return () => {
+      document.removeEventListener("visibilitychange", look);
+      window.removeEventListener("focus", look);
+    };
+  }, [reload]);
+  // What's in the dialog must be what they've read, so it closes when the test has changed.
+  const version = data?.test.updated_at;
+  useEffect(() => setAsking(null), [version]);
   if (!site || !base || (loading && !data)) return <Loading />;
   if (!data) return <ErrorBox error={error} />;
-  const { test, report, canEdit } = data;
+  const { test, report, line, canEdit } = data;
   const { kind, status, config } = test;
   const flag = kind === "flag";
   const tz = site.timezone;
@@ -41,12 +58,14 @@ export function TestPage({ id }: { id: string }) {
     setBusy(true);
     setProblem(null);
     try {
-      await api(what === "delete" ? base : `${base}/${what}`, { method: what === "delete" ? "DELETE" : "POST" });
+      await api(what === "delete" ? base : `${base}/${what}`, { method: what === "delete" ? "DELETE" : "POST", ...(what === "start" ? { body: { updated_at: test.updated_at } } : {}) });
       if (what === "delete") return navigate("/tests");
       setAsking(null);
       reload();
     } catch (err) {
       setProblem(err);
+      // Someone else saved it. Show what it is now.
+      if (err instanceof ApiError && err.status === 409) reload();
     }
     setBusy(false);
   };
@@ -106,11 +125,13 @@ export function TestPage({ id }: { id: string }) {
       {status === "kept" && <Kept since={test.kept_at ?? test.updated_at} tz={tz} />}
       {report && <Result report={report} test={test} tz={tz} />}
       {flag && <Share key={config.share} test={test} path={base} canEdit={canEdit} onDone={reload} />}
+      <TestChanges test={test} report={report} line={line} path={base} canEdit={canEdit} />
       <About test={test} domain={site.domain} tz={tz} />
       <Modal open={asking !== null} onClose={() => !busy && setAsking(null)} title={asking && words[asking].title}>
         {asking && (
           <div className="space-y-4">
             <p className="text-sm text-zinc-600 dark:text-zinc-400">{words[asking].text}</p>
+            {asking === "start" && config.changes && <ChangesList changes={config.changes} />}
             <ErrorBox error={problem} />
             <div className="flex justify-end gap-2">
               <Button onClick={() => setAsking(null)} disabled={busy}>

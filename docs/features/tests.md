@@ -26,6 +26,37 @@ Safari often forgets a website's visitors after 7 days, and after one day when t
 
 On a website [without cookies](../tracking/privacy-and-cookies.md), a version holds for one visit only. Whoever comes back may see the other one. Test what people decide in one visit.
 
+## Change the page without a developer
+
+You can change texts and pictures, hide or show a part, or send visitors to a second page. It works on any website where you can add code to the head, such as one made with Webflow, Framer, WordPress or Shopify, and also on websites made with React or Vue. The draft's page takes you through it:
+
+1. **Add the line.** Copy it from **Changes on the page** and put it in the head of your website, right after OpenRev's tracking script. The line names the pages of your tests. When you add a test on another page, copy it again and replace the old one.
+2. **Choose "Open the page".** Your own page opens with a bar at the bottom. Click a text or a picture and say what should be there. To close a cookie banner or open a menu, choose **Use the page** first.
+3. **Look at it in both sizes.** **Phone** and **Laptop** open the new version in a window of that size, and check for 5 seconds that the change is there and stays.
+4. **Go back and start.** The draft's page shows everything that's saved: the old and the new text, the picture's address, and where it is. A test only starts with what you've seen there.
+
+Everything you enter is text. OpenRev never puts code or HTML on your website, so nobody can do that with a stolen login either.
+
+### What it costs
+
+On the pages of a test, the browser waits until it knows the version, for half a second at most. Otherwise, visitors would see the old text for a moment. The answer is kept for a minute, so the next page hardly waits. Other pages don't wait.
+
+If it takes longer, the visitor sees the original and doesn't count. The test's page shows how often that happened. If OpenRev can't be reached, or a browser blocks it, everyone sees the original.
+
+When you have no more tests like this, take the line out.
+
+### What it can't do
+
+- **Parts in a frame,** such as an embedded video or a booking form, and parts made with web components (shadow DOM).
+- **A text that the page keeps changing itself,** such as a countdown. The check says that the change didn't stay.
+- **Headlines that a script animates,** for example letter by letter. On websites made with React or Vue, the old text can come back, and the check doesn't always see it. Use a second page for these, or change another part.
+- **Pages with a strict content policy** need the line's address in it, and its nonce if the policy asks for one. Ask your developer.
+- **It hasn't been tried on a real iPhone yet.** It's tested with the engines of Chrome, Safari and Firefox.
+
+On a website made with Vue, the browser's console may say once that the page "contains mismatches". Visitors don't notice.
+
+For anything larger, use a second page. Give it a canonical link to the first one, so that search engines don't show both.
+
 ## While it runs
 
 The page shows how many visitors saw each version, and how many bought in both together. It doesn't say which version is ahead. In the first days, one version is nearly always ahead by chance. Whoever stops on a good day picks a winner that isn't one.

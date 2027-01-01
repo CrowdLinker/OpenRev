@@ -293,6 +293,119 @@ describe.each([
     for (const id of ["nobody", "x".repeat(200)]) expect((await open("", id)).json).toEqual({ v: 1, domain: "", visits: false, tests: [] });
   });
 
+  describe("changes made on the page", () => {
+    const text = (to: string) => ({ parts: [{ is: "text", at: ["#top"], was: "Old", to }] });
+    /** What the editor on the page asks: from another website, without a cookie. */
+    const edit = async (body: unknown, site = "site") => {
+      const res = await app.request(`http://openrev.test/api/tests/${site}/edit`, { method: "POST", headers: { Origin: "https://site.com", "Content-Type": "text/plain" }, body: typeof body === "string" ? body : JSON.stringify(body) });
+      return { status: res.status, json: (await res.json()) as any, cors: res.headers.get("access-control-allow-origin"), cache: res.headers.get("cache-control") };
+    };
+    const keyFor = async (id: string, as = "owner") => (await call(as, "POST", `/${id}/edit`)).json.key as string;
+    const startAt = (id: string, updated_at?: number) => call("owner", "POST", `/${id}/start`, { updated_at });
+
+    it("are saved and looked at with the key from the dashboard", async () => {
+      const { id } = await make({ pages: ["/pricing"] });
+      const key = await keyFor(id);
+      const now = await edit({ key });
+      expect(now).toMatchObject({ status: 200, json: { name: "Pricing", changes: null, checked: false }, cors: "*", cache: "no-store" });
+      expect(now.json.preview).toMatch(/^pricing:new:[\w-]{16,}$/);
+      expect((await edit({ key, changes: text("New") })).json).toMatchObject({ changes: text("New"), checked: false });
+      // Another tab has saved something else since.
+      expect((await edit({ key, checked: text("Other") })).status).toBe(409);
+      expect((await edit({ key, checked: text("New") })).json).toMatchObject({ checked: true });
+      expect((await edit({ key, changes: null })).json).toMatchObject({ changes: null, checked: false });
+    });
+
+    it("are only changes: nothing else about the test, no code, and why something isn't possible", async () => {
+      const { id } = await make({ pages: ["/pricing"] });
+      const key = await keyFor(id);
+      await edit({ key, changes: text("<img src=x onerror=alert(1)>"), name: "Mine", pages: [], status: "live", weeks: 8 });
+      const { test } = (await call("owner", "GET", `/${id}`)).json;
+      // Text stays text.
+      expect(test).toMatchObject({ name: "Pricing", status: "draft", config: { pages: ["/pricing"], weeks: 2, changes: text("<img src=x onerror=alert(1)>") } });
+      for (const changes of [{ html: "<b>" }, { parts: [{ is: "text", at: ["h1"], was: "a", to: "b" }] }, { page: "https://elsewhere.com" }]) {
+        const { status, json } = await edit({ key, changes });
+        expect([status, typeof json.error]).toEqual([400, "string"]);
+      }
+      for (const body of ["", "no", "null", "[]", "7", JSON.stringify({ key, changes: text("a\u0000b") }), "x".repeat(300_000)]) expect((await edit(body)).status, body.slice(0, 20)).toBeGreaterThanOrEqual(400);
+    });
+
+    it("need a key for this draft, and only owners and admins get one", async () => {
+      const { id } = await make({ pages: ["/pricing"] });
+      const other = await make({ name: "Other", pages: ["/other"] });
+      const key = await keyFor(id);
+      for (const wrong of [undefined, "", "x", key.replace(id, other.id)]) expect(await edit({ key: wrong, changes: text("New") })).toMatchObject({ status: 403, json: { error: expect.stringContaining("This link is over") }, cors: "*" });
+      expect((await edit({ key, changes: text("New") }, "another")).status).toBe(403);
+      expect((await call("viewer", "POST", `/${id}/edit`)).status).toBe(403);
+      expect((await call("", "POST", `/${id}/edit`)).status).toBe(401);
+      expect((await call("owner", "POST", "/nothing/edit")).status).toBe(404);
+      const flag = (await call("owner", "POST", "", { name: "Flag", kind: "flag" })).json.test;
+      expect((await call("owner", "POST", `/${flag.id}/edit`)).status).toBe(400);
+      // The goal of a test on purchases is only for who sees revenue. Its changes aren't about that.
+      expect(typeof (await keyFor(id, "admin"))).toBe("string");
+      await call("owner", "DELETE", `/${id}`);
+      expect((await edit({ key })).status).toBe(403);
+    });
+
+    it("start only as the dashboard has shown them, and stay as they are after that", async () => {
+      const { id } = await make({ pages: ["/pricing"] });
+      const key = await keyFor(id);
+      await edit({ key, changes: text("New") });
+      await edit({ key, checked: text("New") });
+      const seen = (await call("owner", "GET", `/${id}`)).json.test.updated_at;
+      // Another script on the page takes the key, saves its own text, and says that somebody looked at it.
+      await edit({ key, changes: text("Evil") });
+      expect((await edit({ key, checked: text("Evil") })).json.checked).toBe(true);
+      expect(await startAt(id, seen)).toMatchObject({ status: 409, json: { error: expect.stringContaining("changed meanwhile") } });
+      expect((await startAt(id)).status).toBe(409);
+      expect(await live()).toEqual([]);
+      await edit({ key, changes: text("New") });
+      await edit({ key, checked: text("New") });
+      expect((await startAt(id, (await call("owner", "GET", `/${id}`)).json.test.updated_at)).json.test.status).toBe("live");
+      expect((await live())[0].changes).toEqual(text("New"));
+      expect(await edit({ key, changes: text("Evil") })).toMatchObject({ status: 400, json: { error: expect.stringContaining("has started") } });
+      expect((await call("owner", "POST", `/${id}/edit`)).status).toBe(400);
+      expect((await live())[0].changes).toEqual(text("New"));
+    });
+
+    it("can't slip in while a test without changes starts", async () => {
+      const { id } = await make({ pages: ["/pricing"] });
+      const key = await keyFor(id);
+      const first = db.first.bind(db);
+      let saved = false;
+      const spy = vi.spyOn(db, "first").mockImplementation((async (sql: string, params?: unknown[]) => {
+        const row = await first(sql, params as never);
+        // Right after the start has read the test for the first time.
+        if (!saved && sql.includes("FROM tests WHERE") && (row as { id?: string } | null)?.id === id) {
+          saved = true;
+          await edit({ key, changes: text("Evil") });
+          await edit({ key, checked: text("Evil") });
+        }
+        return row;
+      }) as typeof db.first);
+      const { status } = await startAt(id);
+      spy.mockRestore();
+      expect([saved, status]).toEqual([true, 409]);
+      const { test } = (await call("owner", "GET", `/${id}`)).json;
+      expect(test).toMatchObject({ status: "draft", config: { changes: text("Evil"), checked: expect.any(Number) } });
+      expect(await live()).toEqual([]);
+    });
+
+    it("need a line that knows the pages of all such tests", async () => {
+      const line = async (id: string) => (await call("owner", "GET", `/${id}`)).json.line;
+      const a = await make({ name: "A", pages: ["/b", "/a"] });
+      const b = await make({ name: "B", pages: ["/c"], changes: text("New") });
+      // One that a developer builds doesn't need it.
+      await make({ name: "C", pages: ["/d"] });
+      expect(await line(a.id)).toEqual(["/a", "/b", "/c"]);
+      expect(await line(b.id)).toEqual(["/c"]);
+      await make({ name: "D", changes: text("New") });
+      expect(await line(a.id)).toEqual([]);
+      const flag = (await call("owner", "POST", "", { name: "Flag", kind: "flag" })).json.test;
+      expect(await line(flag.id)).toBeNull();
+    });
+  });
+
   it("are read once for everyone near, where the platform has a cache", async () => {
     const kept = new Map<string, Response>();
     const cache: ResponseCache = { match: async (key) => kept.get(key)?.clone(), put: async (key, res) => void kept.set(key, res) };
