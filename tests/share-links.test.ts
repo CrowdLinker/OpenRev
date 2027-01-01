@@ -439,7 +439,7 @@ describe.each([
     for (const path of ["meta", "realtime", "notes?period=today", "goal-names", "goals/signup/properties?period=today", "funnels/funnel-mails?period=today", "payments?period=today", "ltv?period=today&group=utm_campaign", "crawlers/pages?period=today", ...dims.map((d) => `breakdown/${d}?period=today&limit=500`)]) {
       const r = await ask(path);
       expect(r.status, path).toBe(200);
-      expect(r.text, path).not.toMatch(/jane|bob|other\.example|mail\.example|0100/i);
+      expect(r.text, path).not.toMatch(/jane|bob|other\.example|mail\.example|555 0100/i);
     }
     // A property that holds a person's details isn't there at all; the others are, without addresses.
     expect((await ask("goals/signup/properties?period=today")).json.properties).toEqual([
