@@ -557,6 +557,7 @@ One of them, by its key or `id`, as `test`. `report` is what its page in the das
 - While it runs, `versions` only have their `visitors`, and `conversions` is of both together: a version that leads early
   often isn't better in the end. Later each version has its `conversions`, `rate`, `money` and `money_per_visitor`.
 - `difference` is the change in the share who converted (`0.25` is 25% more) with the range it's likely in, `low` to `high`.
+  `money_difference` is the same for money, as an amount per visitor instead of a share. It's `null` with too few buyers.
 - `counts` is `visits` on a website without cookies.
 - `early` means that refunds can still change it, until `final_at`.
 
