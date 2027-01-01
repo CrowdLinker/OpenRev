@@ -226,6 +226,16 @@ export function v1Routes() {
 
   app.get("/openapi.json", (c) => c.json(openApiSpec(publicUrl(c))));
 
+  /** Whose token it is, for apps and for what stands in front of OpenRev. Only ids: a name or an email isn't needed to tell people apart. */
+  app.get("/account", async (c) => {
+    const apiKey = c.get("apiKey")!;
+    if (apiKey.siteId) fail(403, "This is a website's key. Only account tokens belong to a person.");
+    const user = await c.get("rt").db.first<{ id: string; external_id: string | null }>("SELECT id, external_id FROM users WHERE id = ?", [apiKey.userId]);
+    if (!user) fail(401, "The account of this token doesn't exist anymore");
+    // What a token may do beyond reading reports. There's nothing of that kind yet.
+    return ok(c, { id: user.id, external_id: user.external_id, rights: [] });
+  });
+
   app.get("/websites", async (c) => {
     const apiKey = c.get("apiKey")!;
     const db = c.get("rt").db;

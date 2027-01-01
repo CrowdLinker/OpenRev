@@ -58,6 +58,21 @@ minutes, and a new one replaces it. Any app or script can use it:
   `data.token`, listed under **Account tokens** with the device's name, or `400` when the code can't be used.
 - `DELETE /pair` deletes the account token that makes the call, to sign the app out.
 
+### Whose token it is
+
+`GET /account` says whose account token makes the call. It has no name and no email. Website keys get `403`.
+
+```json
+{ "status": "success", "data": { "id": "5f0c…", "external_id": null, "rights": [] } }
+```
+
+- `id`: the person's id in this OpenRev. It stays the same for all their tokens.
+- `external_id`: the id your [sign-in proxy](../self-hosting/proxy-sign-in.md) gave for them (`sub`), or `null` if they never
+  came through one.
+- `rights`: what the token may do beyond what every account token of this person may. It's empty for now.
+
+For their role on each website, use [`GET /websites`](#websites).
+
 ## Keys without revenue
 
 Keys also follow their user's **Can see revenue** on each website

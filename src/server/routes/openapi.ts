@@ -112,6 +112,14 @@ export function openApiSpec(base: string) {
     },
     paths: {
       "/websites": { get: { summary: "List websites accessible with this key", responses: ok("Websites") } },
+      "/account": {
+        get: {
+          summary: "Whose account token this is",
+          description:
+            "`id` is the person's id in this OpenRev. `external_id` is the id that the sign-in proxy gave for them (`sub`), and `null` for someone who never came through one. `rights` lists what the token may do beyond reading reports and what its user's role allows: empty for now. There's no name and no email. Website keys get a 403.",
+          responses: { ...ok("The token's owner"), 403: { description: "A website key, which belongs to no person" } },
+        },
+      },
       "/pair": {
         post: {
           summary: "Exchange a one-time code from the dashboard (Account → Phone app) for an account token. Needs no key.",
