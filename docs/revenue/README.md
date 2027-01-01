@@ -16,7 +16,7 @@ An id from the checkout (steps 1 and 2) only counts when the tracker has seen th
 
 Payments that can't be linked still count toward totals and show as **Unattributed**. In the list of payments, members see the reason instead.
 
-OpenRev keeps which of these found the visitor, as `match_method` in the [API](../api/README.md#get-payments): `checkout` (1 and 2), `success_page`, `refund`, `customer`, `earlier_sale` (an earlier payment with the same email) or `email`, and `chosen` or `by_hand` for [what you set yourself](#set-a-source-by-hand). `unknown` means the payment was linked before OpenRev kept this.
+OpenRev keeps which of these found the visitor, as `match_method` in the [API](../api/README.md#get-payments): `checkout` (1 and 2), `success_page`, `refund`, `customer`, `earlier_sale` (an earlier payment with the same email), `user_id` (the user id in your app, with RevenueCat) or `email`, and `chosen` or `by_hand` for [what you set yourself](#set-a-source-by-hand). `unknown` means the payment was linked before OpenRev kept this.
 
 ## Why a payment has no source
 
@@ -68,16 +68,57 @@ Some sales don't say how well your set-up works, so the share leaves them out an
 
 Members who can't see revenue don't see it, and neither do share links.
 
+## Several products in one account
+
+One account at your payment provider can sell for several websites, two apps for example. Each website that's connected to it then gets the sales of both. **Products to count** tells a website which products are its own. It works with [Stripe](stripe.md#products-to-count), [Polar](polar.md#several-products-in-one-organization), [Paddle](paddle.md#products-to-count), [Dodo Payments](dodo.md#products-to-count), [Creem](creem.md#products-to-count) and [RevenueCat](revenuecat.md#products-to-count).
+
+Connect each website, and set its products under **Settings → Revenue**, while you connect or later with **Edit**. If OpenRev has a key, click **Pick from your products** and choose them by name. You can also paste their ids, one per line or separated by commas. List every product of the website, up to 50: monthly and yearly plans, one-time offers, add-ons. Leave the list empty to count everything.
+
+With a list set:
+
+- **A sale counts when one of its products is listed, and then in full.** OpenRev doesn't split a sale, because its tax, discounts and refunds belong to all of it. So if one checkout sells a product of each of your websites, both count the whole amount.
+- **A renewal goes by its own product.** When a subscription moves to a product of another website, it ends here, also in [MRR](../features/mrr.md), and starts there. Stripe reports the move at once, and so does Creem if your webhook has the `subscription.update` event. The others report it with the first payment for the new product. If the change itself costs nothing, that's the next renewal.
+- **A refund follows its sale.** If the sale is stored here, so is its refund, even if you changed the list since. If it isn't, the refund goes by its product.
+- **A sale without a product** counts only if something else shows that it's yours: it carries the visitor id of someone who has visited this website, or it belongs to a subscription with a payment here. With [cross-domain tracking](../tracking/cross-domain.md), one visitor has the same id on both websites, and both count such a sale.
+- **Import history** follows the same rules. It reads the whole account, so the number it says it left out includes the payments of your other products.
+
+**When you change the list**, it counts from then on. Sales that are stored already stay as they are. To add past sales of a product you added, click **Import history**.
+
+**Nothing is left out without a word.** **Settings → Revenue** shows the last sale that was left out, with a button that adds its product to the list. Only people who can see revenue see it. For each sale, OpenRev's answer to the webhook gives the reason, such as `payment for product prod_…, which isn't in Products to count`. Your provider shows it in its list of webhook deliveries.
+
 ## Test payments
 
 Payments made in your payment provider's test mode aren't revenue, so they stay out of every report, and so do test trials and subscriptions. They still show whether your checkout works: **Settings → Revenue** says for each connection whether its last test payment was linked to a visit, and if not, why. Test payments are kept for 30 days, without the amount, the name or the email. So if you link buyers by email alone, a real sale can be linked where a test isn't.
 
-- **Stripe, Lemon Squeezy, Creem, Shopify, Gumroad and Paystack** say which payments are tests. When they don't say, the payment counts.
-- **Paddle, Polar, Dodo Payments, Razorpay, WooCommerce and custom webhooks** don't. For a test or sandbox account, make a separate connection and turn on **This is a test or sandbox account**.
+- **Stripe, Lemon Squeezy, Creem, Shopify, Gumroad, Paystack and RevenueCat** say which payments are tests. When they don't say, the payment counts.
+- **Paddle, Polar, Dodo Payments, Razorpay, WooCommerce and custom webhooks** don't. For a test or sandbox account, make a separate connection and turn on **This is a test or sandbox account**. Connected with one key, OpenRev sees it from the key and does this itself.
 
 For a staging website, turn on **Count test payments as revenue** in **Settings → General**.
 
 Test payments recorded before OpenRev told them apart stay in your reports, and a later refund of one still counts.
+
+## Failed payments and refunds
+
+The **Revenue** page has a card with the payments that failed, by channel, source or campaign. They come from [Stripe](stripe.md#failed-payments) and [Paddle](paddle.md#failed-payments).
+
+No other provider is supported for this yet. For these four, their docs say why it isn't simple:
+
+| Provider | Why not |
+| --- | --- |
+| **Polar** | Its events say that a subscription is past due, but not for which order |
+| **Creem** | Its events say that a subscription is past due, but not how much is open |
+| **Razorpay** | Its events say that a subscription is pending or halted, but not how much is open |
+| **Dodo Payments** | Every try is a new payment, so OpenRev can't tell a retry from a second problem |
+
+| Column | What it says |
+| --- | --- |
+| **Bill failed** | People with a bill of a subscription that failed and wasn't paid within an hour. Someone whose card failed five times is one person |
+| **Paid later** | Of those people, the ones who have paid every bill that failed |
+| **Still open** | What people owe for those bills |
+| **First purchase failed** | People who didn't get through their first purchase, and how many of them bought after all. They owe nothing, so they're never added to the bills |
+| **Refunded** | Refunds ÷ sales in the period. A refund counts on the day it was made, so one of an older sale is in here too |
+
+The most common reason is in plain words, from what the provider says. Failed payments are never part of revenue, MRR or customers. The period is about when a payment failed first. Share links with the Revenue tab show the card too: it has totals, and nobody's name.
 
 ## Attribution models
 
@@ -96,35 +137,49 @@ The **Customer lifetime value** report always groups customers by their first to
 ## Money
 
 - Amounts are stored in the original currency and converted to the website currency with daily exchange rates (European Central Bank via frankfurter.dev, with fallbacks).
-- Revenue is the gross amount paid by the customer (including tax), consistently across providers.
+- Revenue is the gross amount paid by the customer (including tax), consistently across providers. What a provider or an app store keeps isn't taken off. Only [RevenueCat](revenuecat.md#what-counts-as-revenue) has a setting for it.
 - **New** = first purchases and first subscription payments; **Renewals** = recurring charges; **Refunds** are subtracted from net revenue and inherit the original payment's attribution.
 - Every provider event is idempotent: retries and duplicate webhooks are recorded once.
 
 ## Providers
 
-| Provider | Guide | Events | Import history |
-|---|---|---|---|
-| Stripe | [stripe.md](stripe.md) | Checkout, Payment Links, subscriptions, PaymentIntents, refunds | ✅ |
-| Lemon Squeezy | [lemonsqueezy.md](lemonsqueezy.md) | Orders, subscription renewals, refunds | ✅ |
-| Polar | [polar.md](polar.md) | Orders, renewals, refunds | ✅ (beta) |
-| Paddle (Billing) | [paddle.md](paddle.md) | Transactions, renewals, refunds/chargebacks | ✅ |
-| Shopify | [shopify.md](shopify.md) | Paid orders, refunds | |
-| Dodo Payments | [dodo.md](dodo.md) | Payments, renewals, refunds | ✅ (beta) |
-| Creem | [creem.md](creem.md) | Checkouts, subscription payments, refunds | |
-| Gumroad | [gumroad.md](gumroad.md) | Sales, memberships, refunds | |
-| Paystack | [paystack.md](paystack.md) | Charges, refunds | ✅ (beta) |
-| Razorpay | [razorpay.md](razorpay.md) | Payments, subscriptions, invoices, refunds | |
-| WooCommerce | [woocommerce.md](woocommerce.md) | Orders, refunds | |
-| **Any other system** | [custom-provider.md](custom-provider.md) | Configure JSON paths + signature for any webhook | |
-| **Your backend** | [Payments API](../api/README.md#payments) | `POST /api/v1/payments` | |
+| Provider | Guide | Events | One key | Import history |
+|---|---|---|---|---|
+| Stripe | [stripe.md](stripe.md) | Checkout, Payment Links, subscriptions, PaymentIntents, refunds | ✅ | ✅ |
+| Lemon Squeezy | [lemonsqueezy.md](lemonsqueezy.md) | Orders, subscription renewals, refunds | | ✅ |
+| Polar | [polar.md](polar.md) | Orders, renewals, refunds | ✅ | ✅ (beta) |
+| Paddle (Billing) | [paddle.md](paddle.md) | Transactions, renewals, refunds/chargebacks | ✅ | ✅ |
+| Shopify | [shopify.md](shopify.md) | Paid orders, refunds | | |
+| Dodo Payments | [dodo.md](dodo.md) | Payments, renewals, refunds | ✅ | ✅ (beta) |
+| Creem | [creem.md](creem.md) | Checkouts, subscription payments, refunds | | |
+| Gumroad | [gumroad.md](gumroad.md) | Sales, memberships, refunds | | |
+| Paystack | [paystack.md](paystack.md) | Charges, refunds | | ✅ (beta) |
+| Razorpay | [razorpay.md](razorpay.md) | Payments, subscriptions, invoices, refunds | | |
+| WooCommerce | [woocommerce.md](woocommerce.md) | Orders, refunds | | |
+| RevenueCat (beta) | [revenuecat.md](revenuecat.md) | App subscriptions, renewals, one-time purchases, refunds | | |
+| **Any other system** | [custom-provider.md](custom-provider.md) | Configure JSON paths + signature for any webhook | | |
+| **Your backend** | [Payments API](../api/README.md#payments) | `POST /api/v1/payments` | | |
 
 You can connect several providers to the same website.
 
-## Setup in 3 steps
+## Set it up
+
+**With one key** (Stripe, Polar, Paddle, Dodo Payments):
+
+1. **Settings → Revenue → Connect**, choose your provider and paste a key with the permissions listed there. OpenRev makes the webhook itself.
+2. Pass the visitor id at checkout (see each guide).
+
+**By hand** (every provider):
 
 1. **Settings → Revenue → Connect** and choose your provider. The signing secret can be added after the webhook exists.
 2. Copy the **webhook URL** into your provider's dashboard and subscribe to the listed events, then paste the signing secret into OpenRev.
-3. Pass the visitor id at checkout (see each guide). Read it server-side from the `openrev_visitor_id` cookie, or client-side with `window.openrev.visitorId()`.
+3. Pass the visitor id at checkout (see each guide).
+
+Both ways work equally well.
+
+Disconnect your payment provider before you delete OpenRev itself, or delete the webhook there. Otherwise your provider keeps sending to an address that's gone.
+
+Read the visitor id server-side from the `openrev_visitor_id` cookie, or client-side with `window.openrev.visitorId()`.
 
 The integration shows its status (**Receiving events**, or the last error such as an invalid signature) so you can verify the setup immediately. The Dashboard's [checklist](../guides/check-your-setup.md) shows whether your checkout passes the visitor id. Get notified of every sale on Slack, Discord, Telegram or email with **Settings → Alerts**.
 

@@ -2,12 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import { explainOldPayments } from "../src/server/services/match";
-import { limitQueries, queriesPerRunFromEnv, queriesLeft, writeTogether } from "../src/server/db/query-budget";
+import { limitQueries, paidPlanFromEnv, queriesPerRunFromEnv, queriesLeft, writeTogether } from "../src/server/db/query-budget";
 import type { Database, Statement } from "../src/server/db/types";
 import { runScheduledAlerts } from "../src/server/services/alerts";
 import { runScheduled } from "../src/server/services/scheduler";
 import { testDb, testRuntime } from "./helpers";
 import { giveWork } from "./job-work";
+import { makeWeeks, MONDAY } from "./weekly-data";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -34,7 +35,7 @@ function counted(db: Database) {
 }
 
 async function fill(db: Database, websites: number) {
-  const settings = JSON.stringify({ speed: true, replay: { enabled: true }, siteCheck: true });
+  const settings = JSON.stringify({ speed: true, replay: { enabled: true }, siteCheck: true, uptime: true, errors: true });
   for (let i = 0; i < websites; i++) {
     const s = `s${i}`;
     const rows: Statement[] = [
@@ -52,6 +53,8 @@ async function fill(db: Database, websites: number) {
         { sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, path, status, hostname) VALUES (?, ?, ?, ?, ?, 'pageview', ?, ?, ?)", params: [id, s, id, `v${k}`, at, `/p${k % 6}`, k % 6 < 2 ? 404 : 200, `shop${i}.test`] },
         { sql: "INSERT INTO payments (id, site_id, provider, transaction_id, ts, type, amount, currency, revenue, revenue_currency, created_at) VALUES (?, ?, 'stripe', ?, ?, 'new', 100, 'USD', 100, 'USD', 0)", params: [id, s, id, T - HOUR] },
       );
+      // An error that all of them had lately: then there are enough for Site Health to compare who bought.
+      rows.push({ sql: "INSERT INTO error_visits (site_id, error, session_id, page, visitor_id, ts) VALUES (?, 'e', ?, '/p1', ?, ?)", params: [s, id, `v${k}`, T - 3 * HOUR] });
       rows.push({ sql: "INSERT INTO heat_views (session_id, view_id, site_id, visitor_id, path, device, day, ts, data) VALUES (?, 'view-1', ?, ?, ?, 'desktop', ?, ?, '{\"depth\":3}')", params: [id, s, `v${k}`, `/p${k}`, Math.floor(at / DAY) * DAY, at] });
       // A success page that said who paid, after the payment came in.
       if (k % 10 === 1) {
@@ -59,6 +62,7 @@ async function fill(db: Database, websites: number) {
         rows.push({ sql: "UPDATE payments SET ref = ? WHERE id = ?", params: [`ref-${id}`, id] });
       }
     }
+    rows.push({ sql: "INSERT INTO error_days (site_id, day, error, page, browser, kind, message, file, loads, left_out, different, shared) VALUES (?, ?, 'e', '/p1', '', 'error', 'x', '', 15, 0, 0, 1)", params: [s, new Date(T).toISOString().slice(0, 10)] });
     await db.batch(rows);
   }
 }
@@ -101,7 +105,7 @@ describe("the scheduled jobs within D1's limit of queries", () => {
       const hours = websites === 1 ? 2 : 5;
       for (let i = 0; i < hours * 6; i++) await start(T + i * 10 * MIN);
       expect([...ran].sort()).toEqual(
-        ["ads", "alert-secrets", "alerts", "checkout-hints", "cleanup", "explain-payments", "fx-rates", "health", "heatmaps", "installs", "replay", "retention", "search-console", "site-check", "social", "speed-rates"].sort(),
+        ["ads", "alert-secrets", "alerts", "checkout-hints", "cleanup", "crawler-lists", "errors", "explain-payments", "fx-rates", "health", "heatmaps", "installs", "replay", "retention", "search-console", "site-check", "social", "speed-rates", "uptime"].sort(),
       );
       for (let i = hours * 6; i < 144; i++) await start(T + i * 10 * MIN);
       expect(Math.max(...counts)).toBeLessThanOrEqual(50);
@@ -112,7 +116,9 @@ describe("the scheduled jobs within D1's limit of queries", () => {
       expect(await left(`SELECT COUNT(*) AS n FROM sessions WHERE started_at < ${T - 30 * DAY}`)).toBe(0);
       expect(await left(`SELECT COUNT(*) AS n FROM events WHERE ts < ${T - 30 * DAY}`)).toBe(0);
       expect(await left(`SELECT COUNT(*) AS n FROM heat_views WHERE ts < ${T - 30 * DAY}`)).toBe(0);
-      expect(await left("SELECT COUNT(*) AS n FROM health_runs WHERE result IS NOT NULL")).toBe(2 * websites + 2);
+      expect(await left("SELECT COUNT(*) AS n FROM health_runs WHERE result IS NOT NULL")).toBe(3 * websites + 3);
+      // The one with the most queries of Site Health is among them: `with` is there once visitors were compared.
+      expect(await left(`SELECT COUNT(*) AS n FROM health_problems WHERE kind = 'script_error' AND detail LIKE '%"with":%'`)).toBe(websites);
       expect(errors.mock.calls.filter(([m]) => String(m).startsWith("[openrev] scheduled job"))).toEqual([]);
       await base.close?.();
     }, 120_000);
@@ -157,6 +163,27 @@ describe("the scheduled jobs within D1's limit of queries", () => {
     expect(new Set(sent.map((r) => r.alert_id).filter((id) => id.startsWith("t"))).size).toBe(20);
     await base.close?.();
   }, 120_000);
+
+  it("takes no more for the costliest weekly digest than the job keeps for one", async () => {
+    offline();
+    const base = await testDb();
+    // A week that sold more than the one before, so that the source's earlier weeks are looked up too.
+    const sale = { source: "Google", amount: 5000 };
+    const site = await makeWeeks(base, { sales: [{ ...sale, week: 0, n: 12 }, { ...sale, week: 1, n: 5 }, ...[2, 3, 4, 5].map((week) => ({ ...sale, week, n: 3 })), { week: 0, source: null, n: 2, amount: 100 }], visits: [{ week: 0, source: "Google", n: 60 }, { week: 1, source: "Google", n: 60 }] });
+    await base.run("UPDATE sites SET settings = ? WHERE id = ?", [JSON.stringify({ kpiGoal: "signup" }), site.id]);
+    for (const [id, revenue] of [["a", 1], ["b", 0]] as const) {
+      await base.run("INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)", [id, `${id}@shop.test`]);
+      await base.run("INSERT INTO site_members (site_id, user_id, role, can_see_revenue, created_at) VALUES (?, ?, 'viewer', ?, 0)", [site.id, id, revenue]);
+    }
+    await base.run("INSERT INTO alerts (id, site_id, type, channel, config, enabled, created_at) VALUES ('w', ?, 'digest', 'email', ?, 1, 0)", [site.id, JSON.stringify({ email: "a@shop.test,b@shop.test", hour: 8, frequency: "weekly" })]);
+    const { db, seen } = counted(base);
+    await runScheduledAlerts(await cloudflare(db, 50, { resendApiKey: "re_x", emailFrom: "openrev@shop.test" }), MONDAY);
+    const sent = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("https://api.resend.com/")).map(([, init]) => String(init?.body));
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toContain("best week for Google in");
+    expect(seen.n).toBeLessThanOrEqual(34);
+    await base.close?.();
+  });
 
   it("sends evening digests after midnight if need be, about the day they're for, and once", async () => {
     offline();
@@ -325,9 +352,10 @@ describe("the scheduled jobs within D1's limit of queries", () => {
       await runScheduled(await cloudflare(db, 50), T + i * 10 * MIN);
       if (i >= 144) trips.push(seen.n);
     }
-    // The second day: the digest, four health checks, the daily look, the clean-up.
+    // The second day: the digest, four health checks, the daily look, the clean-up. Asking whether the website is up is in
+    // each run, with a few queries.
     expect(Math.max(...trips)).toBeLessThanOrEqual(16);
-    expect(trips.filter((n) => n > 10).length).toBeLessThanOrEqual(12);
+    expect(trips.filter((n) => n > 10).length).toBeLessThanOrEqual(14);
     await base.close?.();
   }, 60_000);
 
@@ -426,6 +454,7 @@ describe("the scheduled jobs within D1's limit of queries", () => {
 
   it("reads the limit from D1_QUERIES_PER_RUN", () => {
     expect(queriesPerRunFromEnv(undefined)).toBe(50);
+    expect([paidPlanFromEnv(undefined), paidPlanFromEnv("50"), paidPlanFromEnv("1000"), paidPlanFromEnv("", 5)]).toEqual([false, false, true, true]);
     expect(queriesPerRunFromEnv("")).toBe(50);
     expect(queriesPerRunFromEnv("many")).toBe(50);
     // Fewer than Cloudflare ever gives would stop jobs for good.

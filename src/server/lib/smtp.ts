@@ -53,6 +53,8 @@ export interface SmtpMessage {
   subject: string;
   text?: string;
   html?: string;
+  /** Extra headers, in plain ASCII. */
+  headers?: Record<string, string>;
 }
 
 export interface SmtpSendOptions {
@@ -189,6 +191,13 @@ function randomHex(bytes: number): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** A header of the caller's own. Its value is sent as it is, since links can't be cut or encoded. */
+function extraHeader(name: string, value: string): string {
+  assertHeaderValue(value, "header");
+  if (!/^[A-Za-z][A-Za-z-]*$/.test(name) || !/^[\x20-\x7e]*$/.test(value) || name.length + value.length > 990) throw new SmtpError(`The email header ${name} can't be sent`);
+  return `${name}: ${value}`;
+}
+
 /** RFC 5322 date, e.g. "Sat, 28 Nov 2026 16:03:03 +0000". */
 function formatDate(date: Date): string {
   return date.toUTCString().replace(/GMT$/, "+0000");
@@ -217,6 +226,7 @@ export function buildMessage(message: SmtpMessage, options: { date?: Date } = {}
     `To: ${message.to.join("," + CRLF + " ")}`,
     `Subject: ${headerText("Subject", message.subject)}`,
     `Message-ID: <${randomHex(16)}.${Date.now().toString(36)}@${domain}>`,
+    ...Object.entries(message.headers ?? {}).map(([name, value]) => extraHeader(name, value)),
     "MIME-Version: 1.0",
   ];
   const textPart = (text: string) => ["Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: quoted-printable", "", quotedPrintable(text)];

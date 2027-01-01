@@ -2,12 +2,13 @@ import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { RangeNote } from "../components/RangeNote";
+import { TestSizeCard } from "../components/TestSize";
 import { Button, Card, Empty, ErrorBox, Field, Modal, Spinner } from "../components/ui";
 import { api, useApi } from "../lib/api";
-import { canEdit, useSite } from "../lib/context";
+import { canEdit, useGoalNames, useSite } from "../lib/context";
 import { toSearch, useDashQuery } from "../lib/query";
 import type { Funnel, FunnelResult, FunnelStep, RangeInfo } from "../lib/types";
-import { FunnelBars, PaymentStepsHidden } from "./Dashboard";
+import { FunnelBars, FunnelWait, PaymentStepsHidden } from "./Dashboard";
 
 function FunnelCard({ funnel, onEdit, onDelete }: { funnel: Funnel; onEdit?: () => void; onDelete?: () => void }) {
   const { statsBase, meta, canSeeRevenue } = useSite();
@@ -40,6 +41,7 @@ function FunnelCard({ funnel, onEdit, onDelete }: { funnel: Funnel; onEdit?: () 
         </div>
       </div>
       <ErrorBox error={error} />
+      {!data && loading && <FunnelWait steps={funnel.steps} />}
       {data && <FunnelBars results={data.results} currency={meta?.site.currency ?? "USD"} showRevenue={canSeeRevenue} funnelId={funnel.id} />}
       <RangeNote range={data?.range} what="The funnel" />
       {data && <PaymentStepsHidden steps={funnel.steps} />}
@@ -49,6 +51,7 @@ function FunnelCard({ funnel, onEdit, onDelete }: { funnel: Funnel; onEdit?: () 
 
 function FunnelEditor({ funnel, onClose, onSaved }: { funnel: Funnel | null; onClose: () => void; onSaved: () => void }) {
   const { site, statsBase, meta, canSeeRevenue } = useSite();
+  const goals = useGoalNames();
   const [q] = useDashQuery();
   const [name, setName] = useState(funnel?.name ?? "");
   const [steps, setSteps] = useState<FunnelStep[]>(funnel?.steps ?? [{ type: "page", value: "/", match: "equals" }, { type: "payment" }]);
@@ -121,7 +124,7 @@ function FunnelEditor({ funnel, onClose, onSaved }: { funnel: Funnel | null; onC
               </div>
             ))}
             <datalist id="goal-names">
-              {meta?.goals.map((g) => (
+              {goals.map((g) => (
                 <option key={g} value={g} />
               ))}
             </datalist>
@@ -199,6 +202,7 @@ export function FunnelsPage() {
           ))}
         </div>
       )}
+      <TestSizeCard />
       {editing && <FunnelEditor funnel={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={reloadMeta} />}
     </div>
   );

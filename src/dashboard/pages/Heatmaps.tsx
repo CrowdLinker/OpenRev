@@ -1,7 +1,9 @@
 import { Flame } from "lucide-react";
-import { lazy, Suspense, useCallback, useState } from "react";
+import { lazy, useCallback, useState } from "react";
 import { useLocation, useSearch } from "wouter";
+import { Later } from "../components/Boundary";
 import { PeriodPicker } from "../components/Filters";
+import { PictureWait } from "../components/PictureWait";
 import { useReplay, WatchLink } from "../components/RecordingsLink";
 import { Card, cx, DeviceIcon, Empty, ErrorBox, Loading, Spinner, Tabs } from "../components/ui";
 import { api, useApi } from "../lib/api";
@@ -33,7 +35,7 @@ interface Answer {
 }
 
 export function HeatmapsPage() {
-  const { site, meta, role, canSeeRevenue } = useSite();
+  const { apiBase, meta, role, canSeeRevenue } = useSite();
   const { heatmaps, watch } = useReplay();
   const [q] = useDashQuery();
   const [, navigate] = useLocation();
@@ -44,7 +46,7 @@ export function HeatmapsPage() {
   const [failed, setFailed] = useState<Error | null>(null);
   const [found, setFound] = useState<{ spots: Spot[]; elsewhere: number } | null>(null);
   const onSpots = useCallback((f: { spots: Spot[]; elsewhere: number } | null) => setFound(f), []);
-  const base = site && watch ? `/api/sites/${site.id}/heatmaps` : null;
+  const base = apiBase && meta && watch ? `${apiBase}/heatmaps` : null;
   const pages = useApi<{ pages: { path: string; views: number }[] }>(base && `${base}?${toSearch({ ...q, filters: [] })}`);
   const path = asked.get("path") || pages.data?.pages[0]?.path || "";
   const wanted = asked.get("device") as Device | null;
@@ -53,7 +55,7 @@ export function HeatmapsPage() {
   // Until the answer for another page or device is there, the last one is still here.
   const data = last?.path === path.slice(0, 2048) && last.device === device ? last : undefined;
 
-  if (!site) return <Loading />;
+  if (!meta) return <Loading />;
   if (!watch) return <Empty title="Only owners and admins can see heatmaps" icon={<Flame className="h-6 w-6" />}>An owner or admin can let viewers in under Settings → Session replay.</Empty>;
   const removePicture = async (id: string) => {
     if (!confirm("Delete this picture? The next visitor who opens this page makes a new one. The numbers stay.")) return;
@@ -71,7 +73,7 @@ export function HeatmapsPage() {
     return (
       <div className="space-y-4">
         <div className="flex justify-end">
-          <PeriodPicker storageKey={site.id} />
+          <PeriodPicker storageKey={meta.site.id} />
         </div>
         <Empty title={heatmaps ? "No heatmaps yet" : "Heatmaps are off"} icon={<Flame className="h-6 w-6" />}>
           {heatmaps ? "They fill up as people visit your pages, from now on." : canEdit(role) ? "Turn them on in Settings → Session replay." : "An owner or admin can turn them on in Settings → Session replay."}
@@ -101,7 +103,7 @@ export function HeatmapsPage() {
             </option>
           ))}
         </select>
-        <PeriodPicker storageKey={site.id} />
+        <PeriodPicker storageKey={meta.site.id} />
       </div>
       <Card className="p-3 sm:p-4">
         <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -141,17 +143,22 @@ export function HeatmapsPage() {
           <WatchLink find={{ page: path }} label="Watch visits to this page" className="ml-auto" />
         </div>
         <ErrorBox error={error ?? failed} />
+        {!data && !error && (
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] lg:gap-4">
+            <PictureWait device={device} />
+          </div>
+        )}
         {data && (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_300px]">
             <div className="min-w-0">
               {data.picture && base ? (
                 <>
-                  <Suspense fallback={<Loading />}>
-                    <Picture src={`${base}/pictures/${data.picture.id}`} places={data.places} depth={data.depth} map={map} who={who} selected={selected} onSpots={onSpots} />
-                  </Suspense>
+                  <Later fallback={<PictureWait device={device} />}>
+                    <Picture src={`${base}/pictures/${data.picture.id}`} places={data.places} depth={data.depth} map={map} who={who} selected={selected} onSpots={onSpots} wait={<PictureWait device={device} />} />
+                  </Later>
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
                     <span>
-                      The page as it was on {dateTime(data.picture.taken_at, meta?.site.timezone)}
+                      The page as it was on {dateTime(data.picture.taken_at, meta.site.timezone)}
                       {canEdit(role) && (
                         <button className="ml-2 underline hover:text-zinc-900 dark:hover:text-zinc-100" onClick={() => removePicture(data.picture!.id)}>
                           Delete picture

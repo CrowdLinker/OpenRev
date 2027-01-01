@@ -11,6 +11,7 @@ import { InstallGuide } from "./InstallGuide";
 import { TestCheckout } from "./TestCheckout";
 import { CheckoutCode } from "./Traced";
 import { Button, Card, cx } from "./ui";
+import { WeeklyEmail } from "./WeeklyEmail";
 
 interface Step {
   id: "script" | "visit" | "provider" | "checkout" | "sale";
@@ -18,6 +19,10 @@ interface Step {
   reason?: string;
   detail?: string;
   provider?: string;
+  /** Events for failed payments that its webhook may lack. */
+  addEvents?: string[];
+  /** OpenRev made the webhook itself. */
+  managed?: boolean;
   test?: boolean;
 }
 
@@ -85,6 +90,7 @@ function Checklist({ site }: { site: Site }) {
           </li>
         ))}
       </ol>
+      {steps.some((s) => s.id === "visit" && s.state === "done") && <WeeklyEmail site={site} hideWhenOn />}
     </Card>
   );
 }
@@ -115,7 +121,23 @@ function help(s: Step, steps: Step[], site: { id: string; domain: string; settin
       if (s.state === "problem") return <Refused reason={s.reason} host={s.detail} domain={site.domain} />;
       return <p>Open your website in a new tab. The visit shows here within a few seconds. An ad blocker can stop it: try a private window, or your phone.</p>;
     case "provider":
-      if (s.state === "done") return <p>{provider} sends OpenRev your payments.</p>;
+      if (s.state === "done")
+        return (
+          <>
+            <p>{provider} sends OpenRev your payments.</p>
+            {s.addEvents && (
+              <p>
+                To see failed payments too, add these events to your webhook in {provider}, if it doesn't have them yet:{" "}
+                {s.addEvents.map((e, i) => (
+                  <span key={e}>
+                    {i > 0 && ", "}
+                    <code className="code">{e}</code>
+                  </span>
+                ))}
+              </p>
+            )}
+          </>
+        );
       return <Provider s={s} name={provider} />;
     case "checkout":
       if (!s.provider) return <p>Connect your payment provider first.</p>;
@@ -179,8 +201,12 @@ function Provider({ s, name }: { s: Step; name: string }) {
       {text}
     </Link>
   );
+  if (s.state === "waiting" && s.managed) return <p>{name} is connected, and OpenRev made the webhook. Nothing has come in yet: the next payment, or one in its test mode if you connected that, shows here.</p>;
   if (s.state === "waiting") return <p>{name} is added, but hasn't sent anything yet. Check that you added the webhook in {name}, with the address from {settings("Settings → Revenue")}. The next payment, or one in its test mode, shows here.</p>;
   if (s.reason === "paused") return <p>The connection to {name} is paused. {settings("Resume it")}.</p>;
+  if (s.reason === "unfinished") return <p>The set-up of {name} stopped halfway. {settings("Finish it")}.</p>;
+  if (s.reason === "switched_off") return <p>{name} switched the webhook off, so sales don't come in. {settings("Turn it on again")}.</p>;
+  if (s.reason === "deleted") return <p>The webhook that OpenRev made was deleted in {name}, so sales don't come in. {settings("Make it again")}.</p>;
   if (s.reason === "missing") return <p>One thing is missing for {name}: {s.detail}. {settings("Add it")}.</p>;
   if (s.reason === "error")
     return (

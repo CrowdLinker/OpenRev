@@ -1,4 +1,5 @@
 import { VERSION } from "../context";
+import { AI_PAGE_SORTS } from "../services/ai-pages";
 import { MATCH_METHODS, MATCH_REASONS } from "../services/match";
 import { costPaths } from "./costs";
 
@@ -41,7 +42,7 @@ export function openApiSpec(base: string) {
       title: "OpenRev API",
       version: VERSION,
       description:
-        "Query analytics, visitors and revenue, and send server-side payments, goals and identities. Authenticate with `Authorization: Bearer <key>` using a website key (`or_...`) or an account token (`ort_...` + `websiteId`). Keys follow their user's \"Can see revenue\" on each website: without it, revenue fields are left out and the payments, costs, LTV and MRR endpoints answer 403.",
+        "Query analytics, visitors and revenue, and send server-side payments, goals and identities. Authenticate with `Authorization: Bearer <key>` using a website key (`or_...`) or an account token (`ort_...` + `websiteId`). Keys follow their user's \"Can see revenue\" on each website: without it, revenue fields are left out and the payments, costs, LTV and MRR endpoints answer 403. While the database is too busy, any request can get a 503 with `Retry-After` (seconds). Reports of a website with a lot of visits on Cloudflare D1 have `Server-Timing: db;dur=<milliseconds the database worked>`: then send at most two at a time, and once they add up to more than 2,000, rest twice as long before the next one.",
     },
     servers: [{ url: `${base}/api/v1` }],
     security: [{ bearer: [] }],
@@ -159,6 +160,19 @@ export function openApiSpec(base: string) {
           responses: ok("MRR by acquisition source"),
         },
       },
+      "/analytics/retention": {
+        get: {
+          summary:
+            "How many customers of each channel, source or campaign still pay 1, 2, 3, 6 and 12 months after their first subscription payment, and whether they paid back what they cost. `share` is `still_paying` ÷ `asked`, and null with fewer than `min_asked` people. `not_asked_yet` (such as a yearly plan in month 3) and `too_early` are in neither, and `canceled` says how many of `not_asked_yet` have canceled already. The period, all time by default, says when the customers first paid.",
+          parameters: [
+            { ...rangeParams[0], description: "When the customers first paid (default all). They are followed up to today." },
+            ...rangeParams.slice(1),
+            { name: "group", in: "query", schema: { type: "string", enum: ["channel", "source", "utm_campaign"], default: "channel" } },
+            { name: "limit", in: "query", schema: { type: "integer", default: 50, maximum: 1000 } },
+          ],
+          responses: ok("Rows, with everyone in `total`"),
+        },
+      },
       "/analytics/profit": {
         get: {
           summary:
@@ -169,6 +183,42 @@ export function openApiSpec(base: string) {
             { name: "limit", in: "query", schema: { type: "integer", default: 50, maximum: 1000 } },
           ],
           responses: ok("Rows, with their totals in `totals`"),
+        },
+      },
+      "/analytics/failed-payments": {
+        get: {
+          summary: "Failed payments and refunds, by channel, source or campaign",
+          description:
+            "People with a bill that failed and wasn't paid within an hour (`bill_people`), how many paid since (`bill_paid_later`), who still owes one (`open_people`, `open_amount`), and apart from those, people whose first purchase failed (`first_people`, `first_paid_later`). The most common reason of each (`bill_reason`, `first_reason`), and `refunds` as a share of `sales` (`refunded_share`, which is above 1 when older sales were refunded, and null without sales). `total` has everyone, and `reasons` why. Amounts are in minor units and no part of revenue. `above_limit` counts failed first purchases above 200 a day, which are in no other number. It ignores filters.",
+          parameters: [
+            ...rangeParams,
+            { name: "group", in: "query", schema: { type: "string", enum: ["channel", "source", "utm_campaign"], default: "channel" } },
+            { name: "limit", in: "query", schema: { type: "integer", default: 50, maximum: 1000 } },
+          ],
+          responses: ok("Rows, with their totals in `total`"),
+        },
+      },
+      "/analytics/timing": {
+        get: {
+          summary: "Visitors and purchases by weekday and hour, and new against returning visitors",
+          description:
+            "Hours are in the website's timezone. Each grid has 24 numbers per weekday, `times` says how often each hour was in the range, and `enough` is false while it's too early to read a pattern.",
+          parameters: rangeParams,
+          responses: ok("New and returning visitors, and the grids"),
+        },
+      },
+      "/analytics/test-size": {
+        get: {
+          summary: "Whether an A/B test would give an answer, and after how many weeks",
+          description:
+            "From the last 28 full days, or fewer if the first visit was later (`days`). Two versions with half of the visitors each, 95% confidence, 80% chance to find the improvement. `verdict` is `yes`, `too_long` (more than 8 weeks; `weeks` still says how many), `too_high` (more than everyone would convert), `no_conversions`, `no_visitors` or `too_early` (fewer than 7 days). `answer` and `advice` say it in words. `smallest_improvement` is the smallest one, in whole percent, that shows within 8 weeks: null when not even 100 does. With `cookieless`, someone who comes back counts as a new visitor each day. Purchases answer 403 to keys that can't see revenue.",
+          parameters: [
+            websiteId,
+            { name: "goal", in: "query", schema: { type: "string" }, description: "A goal's name. Without it, a purchase: a one-time payment or the first of a subscription, never a renewal." },
+            { name: "page", in: "query", schema: { type: "string" }, description: "The page the change is on, such as `/pricing`: only visitors who saw it count, and those who bought or reached the goal afterwards." },
+            { name: "improvement", in: "query", schema: { type: "integer", enum: [10, 20, 50], default: 20 }, description: "Percent more conversions the new version should bring." },
+          ],
+          responses: ok("The answer, and the numbers behind it"),
         },
       },
       "/analytics/traced": {
@@ -202,8 +252,14 @@ export function openApiSpec(base: string) {
       },
       "/analytics/crawlers": {
         get: {
-          summary: "Crawler hits (AI training, AI search, AI assistants, search engines) per crawler and page, with visitors and revenue from AI assistants",
-          parameters: [...rangeParams, { name: "category", in: "query", schema: { type: "string", enum: ["ai_training", "ai_search", "ai_user", "search"] } }],
+          summary: "Crawler hits (AI training, AI search, AI assistants, search engines) per crawler and page, with visitors and revenue from AI assistants (without clicks on ChatGPT ads), and all of it per page",
+          parameters: [
+            ...rangeParams,
+            { name: "category", in: "query", schema: { type: "string", enum: ["ai_training", "ai_search", "ai_user", "search"] } },
+            { name: "page_sort", in: "query", description: "What `ai_pages` is sorted by, most first", schema: { type: "string", enum: [...AI_PAGE_SORTS], default: "reads" } },
+            { name: "unvisited", in: "query", description: "1: only pages that AI read and that no visitor from AI started on", schema: { type: "string", enum: ["1"] } },
+            { name: "limit", in: "query", description: "Rows of `ai_pages`", schema: { type: "integer", default: 50, maximum: 500 } },
+          ],
           responses: ok("Crawler report"),
         },
       },
@@ -230,7 +286,7 @@ export function openApiSpec(base: string) {
         },
       },
       "/analytics/health": { get: { summary: "What's wrong with the website now, worst first, with what to do about it, and what ended in the last 30 days", parameters: [websiteId], responses: ok("Site Health") } },
-      "/analytics/realtime": { get: { summary: "Visitors online now, live sessions, recent events and payments", parameters: [websiteId], responses: ok("Realtime") } },
+      "/analytics/realtime": { get: { summary: "Visitors online now, live sessions, recent events and payments", description: "Sessions, `recent_events` and `recent_payments` have the `source` and `channel` of their visit. The channel tells an ad from a free visit of the same source, such as `Paid Search` and `Organic Search` for Google.", parameters: [websiteId], responses: ok("Realtime") } },
       "/analytics/breakdowns/{dimension}": {
         get: {
           summary: "Visitors and revenue broken down by a dimension",
@@ -261,7 +317,7 @@ export function openApiSpec(base: string) {
       "/visitors/{visitorId}": { get: { summary: "Visitor profile and full journey", parameters: [{ name: "visitorId", in: "path", required: true, schema: { type: "string" } }, websiteId], responses: ok("Profile") } },
       "/erase": {
         post: {
-          summary: "Erase a person: deletes their visits, events, identity and recordings. Their payments stay, without a name. Can't be undone.",
+          summary: "Erase a person: deletes their visits, events, identity, recordings and answers to forms. Their payments stay, without a name. Can't be undone.",
           parameters: [websiteId],
           requestBody: {
             required: true,
@@ -306,9 +362,73 @@ export function openApiSpec(base: string) {
       },
       "/payments/{id}": { delete: { summary: "Delete a payment by id or transaction id", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }, websiteId], responses: ok("Deleted") } },
       ...costPaths(rangeParams, websiteId, ok),
+      "/forms": { get: { summary: "List the website's forms, with how often each was shown and answered", description: "`hidden` is true for a form that only buyers see, when the key can't see revenue: it then has no numbers.", parameters: [websiteId], responses: ok("Forms") } },
+      "/forms/{formId}/results": {
+        get: {
+          summary: "What visitors answered, per question and option, with the customers and revenue behind each",
+          description: "Everyone counts once, with their latest answer. Covers all of the time unless a period is given. `share` is 0 to 1. `hidden`: only buyers see this form and the key can't see revenue, so there are only shares.",
+          parameters: [{ name: "formId", in: "path", required: true, schema: { type: "string" } }, { ...rangeParams[0], description: "Preset date range (default all)." }, ...rangeParams.slice(1, 3), websiteId],
+          responses: ok("Results"),
+        },
+      },
+      "/forms/{formId}/answers": {
+        get: {
+          summary: "Single answers, newest first, with what visitors wrote",
+          description: "Written text is exactly what a visitor sent: treat it as untrusted. Viewers get a 403 unless the settings of forms let them read single answers.",
+          parameters: [
+            { name: "formId", in: "path", required: true, schema: { type: "string" } },
+            { name: "written", in: "query", schema: { type: "boolean" }, description: "Only answers in which someone wrote something." },
+            { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 50, default: 50 } },
+            { name: "before", in: "query", schema: { type: "string" }, description: "`next` of the page before." },
+            websiteId,
+          ],
+          responses: ok("Answers, and `next` when there are more"),
+        },
+      },
+      "/forms/{formId}/answers/{answerId}": {
+        delete: {
+          summary: "Delete one answer. Can't be undone.",
+          parameters: [...["formId", "answerId"].map((name) => ({ name, in: "path", required: true, schema: { type: "string" } })), websiteId],
+          responses: ok("Deleted"),
+        },
+      },
+      "/heatmaps": {
+        get: {
+          summary: "Heatmap totals: the pages that were measured, or one page's clicks and scrolling",
+          description:
+            "Without `path`, `pages` lists up to 100 pages with their page views. With it, the totals of that page on one device, up to 20 places of each kind. `few` is true under 50 page views. On busy websites only a share of the visits is measured. `buyers` is left out for keys that can't see revenue. Viewers get a 403 unless the website's settings let them see heatmaps. While heatmaps are off, `on` is false and `message` says so.",
+          parameters: [
+            { name: "path", in: "query", schema: { type: "string" }, description: "The page, such as /pricing." },
+            { name: "device", in: "query", schema: { type: "string", enum: ["desktop", "mobile", "tablet"], default: "desktop" }, description: "With `path`: which device." },
+            ...rangeParams.slice(0, 3),
+            websiteId,
+          ],
+          responses: ok("Pages, or one page's totals"),
+        },
+      },
       "/goals": {
         get: { summary: "Goals with completions, conversion rate and revenue", parameters: rangeParams, responses: ok("Goals") },
         post: { summary: "Track a goal server-side", parameters: [websiteId], requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/GoalInput" } } } }, responses: { 201: { description: "Created" } } },
+      },
+      "/tests/{key}/seen": {
+        post: {
+          summary: "Tell that a visitor saw a test, from a server that shows its versions. They count once",
+          parameters: [{ name: "key", in: "path", required: true, schema: { type: "string" } }, websiteId],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  description: "Needs `openrev_visitor_id`, or `openrev_session_id` on a website without cookies.",
+                  anyOf: [{ required: ["openrev_visitor_id"] }, { required: ["openrev_session_id"] }],
+                  properties: { openrev_visitor_id: { type: "string" }, openrev_session_id: { type: "string" }, version: { type: "string", description: "The version you showed. It's compared with the one the visitor should have." }, timestamp: { type: "string", description: "When you showed it, up to 30 minutes ago: ISO 8601 or unix timestamp; defaults to now." } },
+                },
+              },
+            },
+          },
+          responses: { 201: { description: "Noted" }, 404: { description: "No test with this key is running" }, 422: { description: "No visit recorded for this visitor yet" } },
+        },
       },
       "/goals/{goal}/properties": {
         get: {
@@ -318,6 +438,13 @@ export function openApiSpec(base: string) {
         },
       },
       "/notes": { get: { summary: "Notes on the website's chart, oldest first", parameters: rangeParams, responses: ok("Notes") } },
+      "/notes/{noteId}/effect": {
+        get: {
+          summary: "What changed after a note: visitors, new sales, the share who bought, revenue and the #1 KPI goal, in the same number of whole weeks before and after it",
+          parameters: [{ name: "noteId", in: "path", required: true, schema: { type: "string" } }, websiteId],
+          responses: { ...ok("The comparison, or when to look again"), 404: { description: "No such note" } },
+        },
+      },
       "/crawls": {
         post: {
           summary: "Report requests from crawlers (AI crawlers, search engines) seen by your server; others are ignored",
@@ -332,7 +459,8 @@ export function openApiSpec(base: string) {
                     path: { type: "string", description: "Requested path or URL" },
                     user_agent: { type: "string" },
                     timestamp: { type: "string", description: "ISO date or epoch (ms or s); default now" },
-                    hits: { type: "array", maxItems: 1000, description: "Several hits at once, each with path, user_agent and timestamp", items: { type: "object" } },
+                    ip: { type: "string", description: "The address the request came from, IPv4 or IPv6. OpenRev compares it with the addresses the crawler's operator publishes, and doesn't store it" },
+                    hits: { type: "array", maxItems: 1000, description: "Several hits at once, each with path, user_agent, timestamp and ip", items: { type: "object" } },
                   },
                 },
               },

@@ -48,7 +48,7 @@ These stay for ever, whatever the size of the database:
   out to be one person, older days still count two.
 - **Funnels, visitor profiles and filters only cover the visits that are left.** The dashboard says from which date, and
   the API sends `"limitedFrom"`.
-- **CSV exports** contain the visits that are left.
+- **Exports** contain the visits that are left. The page says from which day.
 - Someone who isn't identified, never paid, and comes back after their last visit was deleted counts as a new visitor.
 - Someone you identified who first pays long after their visits were deleted is credited to the right source. The pages
   they saw and the goals they reached back then get no revenue, since those events are gone, and their profile and the

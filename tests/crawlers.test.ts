@@ -26,6 +26,18 @@ describe("crawler catalog", () => {
     expect(matchCrawler(UA.googlebot)).toMatchObject({ name: "Googlebot", category: "search" });
     expect(matchCrawler("Googlebot-Image/1.0")?.name).toBe("Googlebot");
     expect(matchCrawler("Mozilla/5.0 (Macintosh) Safari/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)")?.name).toBe("Applebot");
+    // As their operators write them.
+    const ua = (name: string) => `Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ${name})`;
+    for (const [agent, name, category] of [
+      [ua("MistralAI-User/1.0; +https://docs.mistral.ai/robots"), "MistralAI-User", "ai_user"],
+      [ua("MistralAI-Index/1.0; +https://docs.mistral.ai/robots"), "MistralAI-Index", "ai_search"],
+      [ua("MistralAI-Training/1.0; +https://docs.mistral.ai/robots"), "MistralAI-Training", "ai_training"],
+      [`${ua("Amazonbot/0.1")} Chrome/119.0.0.0 Safari/537.36`, "Amazonbot", "ai_training"],
+      [`${ua("Amzn-SearchBot/0.1")} Chrome/119.0.0.0 Safari/537.36`, "Amzn-SearchBot", "ai_search"],
+      [`${ua("Amzn-User/0.1")} Chrome/119.0.0.0 Safari/537.36`, "Amzn-User", "ai_user"],
+      ["meta-webindexer/1.1 (+/documentation/sharing/webmasters/web-crawlers)", "meta-webindexer", "ai_search"],
+    ])
+      expect(matchCrawler(agent), agent).toMatchObject({ name, category });
     expect(matchCrawler("NotGooglebot/1.0")).toBeNull();
     expect(matchCrawler(UA.chrome)).toBeNull();
     expect(new RegExp(CRAWLER_PATTERN, "i").test(UA.chatgptUser)).toBe(true);

@@ -4,8 +4,10 @@ import { Link } from "wouter";
 import { WatchLink } from "../components/RecordingsLink";
 import { BreakdownPanel, RowIcon, rowLabel } from "../components/Breakdown";
 import { SetByHand, type Sale } from "../components/ByHand";
+import { SaidLine, useSaid } from "../components/Said";
 import { ErasePerson } from "../components/ErasePerson";
 import { Costs } from "../components/Costs";
+import { FailedPayments } from "../components/FailedPayments";
 import { FilterBar, PeriodPicker } from "../components/Filters";
 import { RangeNote } from "../components/RangeNote";
 import { NoSource, TracedCard } from "../components/Traced";
@@ -44,7 +46,8 @@ export function RevenuePage() {
     payments.reload();
     ltv.reload();
   };
-  const saleOf = (pay: Row): Sale => ({ id: String(pay.id), match_set_by: (pay.match_set_by as string | null) ?? null });
+  const saleOf = (pay: Row): Sale => ({ id: String(pay.id), match_set_by: (pay.match_set_by as string | null) ?? null, visitor_id: (pay.visitor_id as string | null) ?? null });
+  const said = useSaid((payments.data?.payments ?? []).map((pay) => pay.visitor_id as string | null));
   const c = overview.data?.current;
   const p = overview.data?.previous;
   const cur = overview.data?.currency ?? meta?.site.currency ?? "USD";
@@ -104,7 +107,9 @@ export function RevenuePage() {
             />
           </div>
           {ltv.loading && !ltv.data ? (
-            <Spinner />
+            <div className="min-h-[340px]">
+              <Spinner />
+            </div>
           ) : !ltv.data?.rows.length ? (
             <Empty title="No customers in this period" />
           ) : (
@@ -143,6 +148,8 @@ export function RevenuePage() {
           )}
         </Card>
       </div>
+
+      <FailedPayments key={`failed-${version}`} />
 
       <Costs
         key={site?.id}
@@ -216,6 +223,7 @@ export function RevenuePage() {
                         ) : (
                           <NoSource reason={(pay.match_reason as string | null) ?? null} provider={String(pay.provider)} sale={saleOf(pay)} onChanged={changed} />
                         )}
+                        <SaidLine said={said[String(pay.visitor_id)]} />
                       </td>
                       <td className="py-2">
                         <Badge color={pay.type === "refund" ? "red" : pay.type === "renewal" ? "brand" : "green"}>{pay.type}</Badge>

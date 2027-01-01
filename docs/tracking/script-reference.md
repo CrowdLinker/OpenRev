@@ -54,6 +54,8 @@ The hash and cookieless variants are the same as `script.js` with `data-hash="tr
 | `/js/script.speed.js` | [Page speed](page-speed.md) is on for the website, and this visit is measured |
 | `/js/script.replay.js` | [Session replay](../features/session-replay.md) is on for the website, and this visit is recorded, or the page needs a new picture for its [heatmap](../features/heatmaps.md) |
 | `/js/script.heatmap.js` | [Heatmaps](../features/heatmaps.md) are on for the website, and this page view is measured |
+| `/js/script.errors.js` | [Errors on pages](../features/site-health.md#errors-on-your-pages) are collected for the website |
+| `/js/script.tests.js` | A page has an A/B test that's running. It tells which tests a visitor saw |
 
 You don't add these yourself. The answer to a pageview names the ones a visit needs (`{"ok":true,"load":["speed"]}`), and the script loads `script.<name>.js` from its own folder once the page has loaded. `openrev.send`, `openrev.pages`, `openrev.api` and the `openrev` event on `window` (a new page, a goal, a change of consent) are for these files; they can change at any time.
 
@@ -66,13 +68,14 @@ The script defines `window.openrev`. It also defines `window.datafast` with the 
 | `openrev("goal_name")` | Records a custom goal. See [Goals](goals.md). |
 | `openrev("goal_name", { key: "value" })` | Goal with up to 10 custom properties. |
 | `openrev("identify", { user_id, email, name, image, ...props })` | Attaches a user to the current visitor. See [Identify users](identify.md). |
-| `openrev("payment", { email })` | Tells OpenRev this visitor just paid with this email, so the payment can be matched when the provider reports it (a payment OpenRev already received is only linked if it's less than 2 hours old). Also accepts `ref`: the checkout reference your provider reports, such as a Stripe Checkout Session id. `transaction_id` is an alias, sent as `ref`. |
+| `openrev("payment", { email })` | Tells OpenRev this visitor just paid with this email, so the payment can be matched when the provider reports it (a payment OpenRev already received is only linked if it's less than 2 hours old). It also opens a [form for buyers](../features/forms.md#after-a-sale). Also accepts `ref`: the checkout reference your provider reports, such as a Stripe Checkout Session id. `transaction_id` is an alias, sent as `ref`. |
+| `openrev("showForm", "FORM_ID")` | Opens a [form](../features/forms.md) that's live. |
 | `openrev("pageview")` | Sends a pageview for the current URL, even if it was already counted. Only needed when your router doesn't use the History API. |
 | `openrev("consent", true)` | Consent build only: the visitor accepted cookies. `false` withdraws consent; `"granted"` and `"denied"` work too. In the other builds it's an ordinary goal named `consent`. See [Cookieless until consent](privacy-and-cookies.md#cookieless-until-consent). |
 | `openrev.visitorId()` | Returns the visitor id (also `openrev.getVisitorId()`). Returns `null` in cookieless mode. |
 | `openrev.sessionId()` | Returns the session id (also `openrev.getSessionId()`). |
 
-`identify`, `payment` and `pageview` are reserved, and `consent` in the consent build. Any other first argument is treated as a goal name.
+`identify`, `payment`, `pageview` and `showForm` are reserved, and `consent` in the consent build. Any other first argument is treated as a goal name.
 
 ### Calling the API before the script loads
 
@@ -94,7 +97,8 @@ export {};
 
 declare global {
   interface Window {
-    openrev?: ((event: string, data?: Record<string, unknown> | boolean | "granted" | "denied") => void) & {
+    openrev?: ((event: string, data?: Record<string, unknown> | boolean | "granted" | "denied") => void) &
+      ((event: "showForm", formId: string) => void) & {
       visitorId?: () => string | null;
       sessionId?: () => string;
     };
@@ -114,6 +118,20 @@ declare global {
 | `data-openrev-scroll-<key>="value"` | Adds a property to the scroll goal. |
 
 The DataFast equivalents `data-fast-goal`, `data-fast-goal-*`, `data-fast-scroll`, `data-fast-scroll-threshold`, `data-fast-scroll-delay` and `data-fast-scroll-*` work too. Examples are in [Goals](goals.md).
+
+## When a visit ends
+
+A visit ends after 30 minutes without activity. The next page view then begins a new one.
+
+A tab that stays open works the same way. When someone comes back to it after more than 30 minutes in the background, a new visit begins with a page view of the page they left:
+
+- It begins once they scroll, click or tap, or after 3 seconds. Someone who only goes through their tabs isn't counted.
+- Its source is **Direct**. The referrer and the tags in the address brought the first visit, so they don't count again. Neither does the app, in the browser inside a social app.
+- With cookies, if they were on your website in another tab in the meantime, the page view joins that visit. Without cookies, each tab has visits of its own.
+
+A page that stays in view keeps its visit, however long nothing happens. Someone who watches a video for an hour and then signs up is still in the visit that brought them.
+
+The rest is the same with and without cookies.
 
 ## Cookies and storage
 
@@ -170,7 +188,7 @@ The script sends `POST` requests to `/api/events` (`/api/event` is accepted as a
 | `type` | all | `pageview`, `goal`, `engagement`, `outbound`, `identify`, `payment`, `speed` or `consent` (the consent build, when the visitor accepts: it carries the new cookie `visitorId` and the current `sessionId`) |
 | `websiteId` | all | `data-website-id` |
 | `href` | all | Full page URL |
-| `referrer` | all | `document.referrer` |
+| `referrer` | all | `document.referrer`. On the second page of a [test in the browser](privacy-and-cookies.md#tests-in-the-browser), the one from before the redirect |
 | `visitorId`, `sessionId` | all | Ids from the cookies. In cookieless mode `visitorId` is `null` and `sessionId` comes from `sessionStorage` |
 | `status` | `pageview` | The HTTP status of the page that was loaded, when the browser tells it. For [Site Health](../features/site-health.md) |
 | `screenWidth`, `language` | all | Used for device type and language |

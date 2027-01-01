@@ -1,5 +1,15 @@
 # Changelog of openrev-react-native
 
+## 0.3.2
+
+- Google Play's install referrer, which can have a click's ids in it, is deleted from the phone once OpenRev has the
+  install. Where an older version left it, it's deleted at the next start.
+
+## 0.3.1
+
+- A link with `oppref`, from an ad in ChatGPT, starts a new visit, as one with `gclid` does. OpenRev 0.4.0 and later
+  count it as paid.
+
 ## 0.3.0
 
 Everything since 0.1.0. Version 0.2.0 wasn't published.

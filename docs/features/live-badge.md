@@ -64,6 +64,7 @@ minutes, so it updates less often than the script version.
   selected.
 
 Both numbers are already on your public dashboard, and the badge only works while that dashboard is shared, with the
-Dashboard or Realtime tab ([What the link shows](team-and-sharing.md#what-the-link-shows)). Its data
+Dashboard or Realtime tab ([What the link shows](team-and-sharing.md#what-the-link-shows)).
+[Links for clients](team-and-sharing.md#links-for-clients) can have a badge too, with their own token, unless they have a password. Its data
 comes from `GET /api/badge/<token>`, which returns `{ "online": 3, "today": 1297 }`. It's cached for 30 seconds and
 can be read from any site.

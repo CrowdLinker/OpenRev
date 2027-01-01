@@ -1,13 +1,18 @@
 import type { Runtime } from "../context";
 import { together } from "../db/query-budget";
+import { inBackground } from "../db/while-busy";
 import type { Database, SqlValue, Statement } from "../db/types";
+import { oneLine } from "../lib/plain";
 import { withoutRevenue } from "../lib/revenue";
 import type { SpeedMetric } from "../lib/speed";
-import { offsetAt, resolveRange } from "../lib/time";
+import { formatLocalDate, offsetAt, resolveRange } from "../lib/time";
 import { matchPath } from "../lib/validate";
 import { HEALTH_WAITING, healthAlerts, sendWaitingHealthAlerts, type HealthNews } from "./alerts";
+import { describeError, errorFor, errorProblems, recordingsLeft, type ErrorAccess, type ErrorDetail } from "./error-health";
 import type { MatchReason } from "./match";
+import { errorsTaken } from "./page-errors";
 import { parseSite, type Site } from "./sites";
+import { oldUptime, tellsUptime, uptimeReport, type UptimeState } from "./uptime-state";
 import { speedReport } from "./speed-report";
 import { tracedRevenue } from "./traced";
 
@@ -18,14 +23,16 @@ import { tracedRevenue } from "./traced";
  * problems here too.
  */
 
-const DATA_KINDS = ["script_quiet", "page_error", "not_found", "payments_untraced", "page_quiet", "slow_page"] as const;
+const DATA_KINDS = ["script_quiet", "page_error", "not_found", "payments_untraced", "page_quiet", "slow_page", "script_error"] as const;
 /** What the daily look at the website finds. */
 export const CHECK_KINDS = ["site_down", "certificate", "no_https", "robots_blocked", "broken_page", "tags_lost", "noindex", "no_script", "mixed_content", "canonical_away", "missing_tags", "no_sitemap"] as const;
-export const HEALTH_KINDS = [...DATA_KINDS, ...CHECK_KINDS] as const;
+/** From the look every few minutes (services/uptime.ts). */
+export const UPTIME_KINDS = ["offline"] as const;
+export const HEALTH_KINDS = [...DATA_KINDS, ...CHECK_KINDS, ...UPTIME_KINDS] as const;
 export type HealthKind = (typeof HEALTH_KINDS)[number];
 export type HealthLevel = "high" | "medium" | "low";
 
-/** A problem found now. `target` tells problems of one kind apart: a page's path, or a reason. */
+/** A problem found now. `target` tells problems of one kind apart: a page's path, a reason, or an error's id. */
 export interface Found {
   kind: HealthKind;
   target: string;
@@ -407,11 +414,14 @@ export function problemChanges(siteId: string, found: Found[], known: Awaited<Re
   return { statements, news };
 }
 
+/** A problem as alerts and emails tell it, which go to people who may not see an error's text, or revenue. */
+export const forAnyone = <T extends Found>(f: T): T => errorFor(f, { texts: false, watch: false, revenue: false });
+
 /** The alerts about new problems, if anyone gets them. Nothing about payments, nor an order that tells of revenue: they go to people who may not see it. */
 export async function tellNews(rt: Runtime, site: Site, news: Found[], from: keyof typeof HEALTH_WAITING): Promise<HealthNews | null> {
   const shown = news
     .filter((f) => f.kind !== "payments_untraced" && f.level !== "low")
-    .map((f) => ({ ...f, revenue: 0 }))
+    .map((f) => forAnyone({ ...f, revenue: 0 }))
     .sort(worstFirst);
   return shown.length ? healthAlerts(rt, site, HEALTH_WAITING[from], shown.map((f) => describe(f, site.timezone))) : null;
 }
@@ -422,6 +432,7 @@ export async function tellNews(rt: Runtime, site: Site, news: Found[], from: key
  */
 export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Promise<HealthNews | null> {
   const db = rt.db;
+  const calm = inBackground(db);
   const w = web(site);
   const [before, known, lastRow] = await Promise.all([
     db.first<{ result: string | null }>("SELECT result FROM health_runs WHERE site_id = ? AND kind = 'data'", [site.id]),
@@ -451,11 +462,12 @@ export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Prom
       () => paymentsUntraced(db, site, now),
       async () => (skipSpeed ? [] : slowPages(db, site, open, ignored, now)),
     );
+    const errors = await errorProblems(db, calm, site, open, ignored, now);
     result.views = q.views;
     result.known = q.known;
-    found.push(...script, ...broken, ...q.found, ...untraced, ...slow);
+    found.push(...script, ...broken, ...q.found, ...untraced, ...slow, ...errors);
     result.speed_at = skipSpeed ? old.speed_at : now;
-    await pageRevenue(db, site, found, now);
+    await pageRevenue(calm, site, found, now);
   }
 
   const kinds = DATA_KINDS.filter((k) => !(skipSpeed && k === "slow_page"));
@@ -465,7 +477,7 @@ export async function checkSite(rt: Runtime, site: Site, now = Date.now()): Prom
   // Nor what the daily look at the website already told.
   const told = new Set(open.filter((r) => r.kind === "broken_page" && r.ended_at === null).map((r) => r.target));
   const alerts = old.last_pageview ? await tellNews(rt, site, news.filter((f) => !((f.kind === "not_found" || f.kind === "page_error") && told.has(f.target))), "data") : null;
-  await db.batch([...statements, ...(alerts ? [alerts.statement] : [])]);
+  await calm.batch([...statements, ...(alerts ? [alerts.statement] : [])]);
   return alerts;
 }
 
@@ -510,6 +522,7 @@ export function deleteOldHealth(db: Database, now = Date.now()) {
     { sql: "DELETE FROM jobs WHERE name LIKE 'site-check:%' AND last_run_at < ?", params: [now - 2 * DAY] },
     // This one isn't a time: see readSpent.
     { sql: "DELETE FROM jobs WHERE name LIKE 'site-asked:%' AND last_run_at < ?", params: [Math.floor((now - 2 * DAY) / 1000) * 100] },
+    ...oldUptime(now),
   ]);
 }
 
@@ -518,7 +531,7 @@ export function deleteOldHealth(db: Database, now = Date.now()) {
 // ---------------------------------------------------------------------------
 
 function worstFirst(a: Found, b: Found): number {
-  const order = (f: Found) => (f.kind === "script_quiet" || f.kind === "site_down" ? 0 : f.level === "high" ? 1 : f.level === "medium" ? 2 : 3);
+  const order = (f: Found) => (f.kind === "script_quiet" || f.kind === "site_down" || f.kind === "offline" ? 0 : f.level === "high" ? 1 : f.level === "medium" ? 2 : 3);
   return order(a) - order(b) || b.revenue - a.revenue || b.visits - a.visits || a.target.localeCompare(b.target);
 }
 
@@ -531,13 +544,6 @@ const METRIC_NAMES: Record<SpeedMetric, string> = {
 };
 
 const count = (v: unknown, one: string, many = `${one}s`) => `${n(v).toLocaleString("en-US")} ${n(v) === 1 ? one : many}`;
-
-/** Text from visitors' browsers (paths, sources) on one line, so it can't pass for a line of ours in a message. */
-export const oneLine = (v: unknown, max = 200) =>
-  String(v ?? "")
-    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ")
-    .trim()
-    .slice(0, max);
 
 function hostOf(address: string): string {
   try {
@@ -599,6 +605,19 @@ export function describe<T extends Found>(f: T, timezone: string): T & { title: 
             ? "These subscriptions are made by your own server. Send the openrev_visitor_id cookie with them."
             : "Send the openrev_visitor_id cookie with your checkout, and put the tracking code on its success page.";
       return say("Payments aren't linked to visits", text, fix);
+    }
+    case "script_error": {
+      const e = describeError(d);
+      return say(e.title, e.text, e.fix);
+    }
+    case "offline": {
+      const since = new Intl.DateTimeFormat("en-US", { timeZone: timezone, month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }).format(n(d.since));
+      const why = d.reason === "certificate" ? "Its certificate isn't valid, so browsers warn visitors." : d.reason === "circles" ? "It redirects in circles." : typeof d.reason === "number" ? `It answers with an error (${d.reason}).` : "OpenRev got no answer.";
+      return say(
+        "Your website is down",
+        `${why} That's so since ${since}, seen at least twice, a few minutes apart.`,
+        d.reason === "certificate" ? "Renew the certificate at your host, and check that it covers your domain, also with www." : "Open your website from another network, such as your phone's. If it's down there too, ask your host. If not, your host may be turning OpenRev away.",
+      );
     }
     case "site_down":
       return d.status === "certificate"
@@ -674,28 +693,46 @@ function checkSummary(on: boolean, r: CheckState) {
   return { on, checked_at: on ? at : null, outcome: !on || !at ? null : r.noVisits ? ("no_visits" as const) : r.late ? ("slow" as const) : r.notAllowed ? ("not_allowed" as const) : r.refused ? ("refused" as const) : r.down !== undefined ? ("no_answer" as const) : ("ok" as const), pages: on && at ? (r.pages ?? []).filter((p) => p.at >= (r.full ?? at)).length : 0 };
 }
 
-/** What's wrong now, worst first, and what ended in the last 30 days. Without `revenue`, nothing in it tells of payments. */
-export async function healthReport(db: Database, site: Site, opts: { revenue: boolean; now?: number; checksOff?: boolean }) {
+/**
+ * What's wrong now, worst first, and what ended in the last 30 days. Without `revenue`, nothing in it tells of payments.
+ * Without `errors`, nothing tells of errors on the pages: that's for share links, but not a demo instance's.
+ * `shared`: for a share link, which doesn't say which page is watched.
+ */
+export async function healthReport(db: Database, site: Site, opts: { revenue: boolean; errors?: ErrorAccess; now?: number; checksOff?: boolean; jobsWait?: boolean; shared?: boolean }) {
   const now = opts.now ?? Date.now();
-  const visible = opts.revenue ? "" : " AND kind <> 'payments_untraced'";
-  const [runs, open, over] = await Promise.all([
+  // Turned off just while it was looking, the last check may have left some.
+  const errors = site.settings.errors ? opts.errors : undefined;
+  const visible = (opts.revenue ? "" : " AND kind <> 'payments_untraced'") + (errors ? "" : " AND kind <> 'script_error'");
+  // Counted back from today's date: when the clocks change, a day has 23 or 25 hours.
+  const today = Date.parse(formatLocalDate(site.timezone, now));
+  const week = Array.from({ length: 7 }, (_, i) => new Date(today - i * DAY).toISOString().slice(0, 10));
+  // The outages that ended are in `uptime`, each by itself.
+  const [taken, runs, open, over] = await Promise.all([
+    errors ? errorsTaken(db, site.id, week) : { collected: false, left_out: [] },
     db.all<{ kind: string; result: string | null }>("SELECT kind, result FROM health_runs WHERE site_id = ?", [site.id]),
     db.all<ProblemRow>(`SELECT * FROM health_problems WHERE site_id = ? AND ended_at IS NULL${visible}`, [site.id]),
-    db.all<ProblemRow>(`SELECT * FROM health_problems WHERE site_id = ? AND ended_at > ?${visible} ORDER BY ended_at DESC, started_at DESC, target LIMIT 50`, [site.id, now - 30 * DAY]),
+    db.all<ProblemRow>(`SELECT * FROM health_problems WHERE site_id = ? AND ended_at > ? AND kind <> 'offline'${visible} ORDER BY ended_at DESC, started_at DESC, target LIMIT 50`, [site.id, now - 30 * DAY]),
   ]);
   const resultOf = (kind: string) => JSON.parse(runs.find((r) => r.kind === kind)?.result ?? "{}");
   const result = resultOf("data") as RunResult;
+  const may = { ...(errors ?? { texts: false, watch: false }), revenue: opts.revenue };
+  const recorded = may.watch ? [...open, ...over].flatMap((r) => (r.kind === "script_error" ? ((parseDetail(r) as ErrorDetail).recording ?? []) : [])) : [];
+  const recordings = await recordingsLeft(db, site.id, [...new Set(recorded)].slice(0, 90));
   const problem = (r: ProblemRow): HealthProblem => ({
-    ...describe({ kind: r.kind, target: r.target, level: r.level, visits: n(r.visits), revenue: opts.revenue ? n(r.revenue) : 0, detail: JSON.parse(r.detail) }, site.timezone),
+    ...describe(errorFor({ kind: r.kind, target: r.target, level: r.level, visits: n(r.visits), revenue: opts.revenue ? n(r.revenue) : 0, detail: parseDetail(r) }, may, recordings), site.timezone),
     started_at: n(r.started_at),
     ended_at: r.ended_at === null ? null : n(r.ended_at),
     ignored: !!r.ignored,
   });
+  const watched = !!site.settings.uptime && !opts.checksOff;
+  const uptimeState = resultOf("uptime") as UptimeState;
+  const uptime = await uptimeReport(db, site, uptimeState, watched, now, { address: !!opts.errors && !opts.shared, jobsWait: opts.jobsWait });
+  const hidden = (kind: string) => (kind === "offline" ? !watched : kind === "site_down" && watched && tellsUptime(uptimeState, now));
   // Turned off just while it was looking, the last look may have left some.
   const looks = !!site.settings.siteCheck && !opts.checksOff;
   // And a broken page that visitors' browsers told of is listed once, as that.
   const told = new Set(open.filter((r) => r.kind === "not_found" || r.kind === "page_error").map((r) => r.target));
-  const current = open.filter((r) => (looks || !(CHECK_KINDS as readonly string[]).includes(r.kind)) && !(r.kind === "broken_page" && told.has(r.target))).map(problem).sort(worstFirst);
+  const current = open.filter((r) => (looks || !(CHECK_KINDS as readonly string[]).includes(r.kind)) && !(r.kind === "broken_page" && told.has(r.target)) && !hidden(r.kind)).map(problem).sort(worstFirst);
   const report = {
     checked_at: result.at ?? null,
     last_pageview: result.last_pageview ?? null,
@@ -707,6 +744,10 @@ export async function healthReport(db: Database, site: Site, opts: { revenue: bo
     status_share: result.views ? n(result.known) / result.views : null,
     /** The daily look at the website itself. */
     site_check: checkSummary(looks, resultOf("check") as CheckState),
+    /** Whether it's up, from a look every few minutes. */
+    uptime,
+    /** Whether errors on the pages are collected, whether any came in in the last 7 days, and how many the limits left out. */
+    ...(opts.errors ? { page_errors: { on: !!errors, ...taken } } : {}),
     problems: current.filter((p) => !p.ignored),
     ignored: current.filter((p) => p.ignored),
     ended: over.map(problem),

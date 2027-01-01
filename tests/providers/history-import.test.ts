@@ -3,6 +3,8 @@ import { dodo } from "../../src/server/providers/dodo";
 import { paddle } from "../../src/server/providers/paddle";
 import { paystack } from "../../src/server/providers/paystack";
 import { polar } from "../../src/server/providers/polar";
+import { onlyListed } from "../../src/server/services/products";
+import { testDb } from "../helpers";
 import { VISITOR } from "./_helpers";
 
 /** Records each request and answers with the first matching fixture. */
@@ -64,16 +66,15 @@ describe("polar.importHistory", () => {
       [
         /page=1&/,
         {
-          // Polar already filters by product; an order of another product that came back anyway is still left out.
+          // Polar isn't asked to filter, so that a refund of a stored sale still arrives after the list changed.
           items: [order("o1", { product_id: A }), order("o2", { product_id: B, status: "refunded", refunded_amount: 2900 }), order("o3", { product_id: A2, status: "partially_refunded", refunded_amount: 500 })],
           pagination: { total_count: 3, max_page: 1 },
         },
       ],
     ]);
-    const page = await polar.importHistory!({ accessToken: "polar_oat_x", productIds: `${A}\n${A2}` }, null);
-    expect(calls[0].url).toBe(
-      `https://api.polar.sh/v1/orders/?page=1&limit=100&sorting=created_at&status=paid&status=refunded&status=partially_refunded&product_id=${A}&product_id=${A2}`,
-    );
+    const config = { accessToken: "polar_oat_x", productIds: `${A}\n${A2}` };
+    const page = await onlyListed(await testDb(), "site", "polar", config, await polar.importHistory!(config, null));
+    expect(calls[0].url).toBe("https://api.polar.sh/v1/orders/?page=1&limit=100&sorting=created_at&status=paid&status=refunded&status=partially_refunded");
     expect(page.payments.map((p) => p.transactionId)).toEqual(["o1", "o3", "refund_o3"]);
     expect(page.nextCursor).toBeNull();
   });
@@ -145,18 +146,18 @@ describe("dodo.importHistory", () => {
   });
 
   it("pages through succeeded payments, then refunds", async () => {
-    const full = Array.from({ length: 100 }, (_, i) => payment(`pay_${i}`, i ? "renewal" : "new"));
+    const full = Array.from({ length: 40 }, (_, i) => payment(`pay_${i}`, i ? "renewal" : "new"));
     const calls = fakeApi([
       [/\/payments\?.*page_number=0/, { items: full }],
-      [/\/payments\?.*page_number=1/, { items: [payment("pay_100", "renewal")] }],
+      [/\/payments\?.*page_number=1/, { items: [payment("pay_40", "renewal")] }],
       [/\/subscriptions\/sub_9$/, { subscription_id: "sub_9", payment_frequency_interval: "Year", payment_frequency_count: 1 }],
       [/\/refunds\?/, { items: [{ refund_id: "ref_1", payment_id: "pay_0", amount: 1500, currency: "USD", status: "succeeded", created_at: "2026-05-02T00:00:00Z", is_partial: false }] }],
     ]);
     const first = await dodo.importHistory!({ apiKey: "dodo_key", environment: "test" }, null);
-    expect(calls[0].url).toBe("https://test.dodopayments.com/payments?page_size=100&page_number=0&status=succeeded");
-    expect(first.payments).toHaveLength(100);
+    expect(calls[0].url).toBe("https://test.dodopayments.com/payments?page_size=40&page_number=0&status=succeeded");
+    expect(first.payments).toHaveLength(40);
     expect(first.payments[0]).toMatchObject({ transactionId: "pay_0", type: "new", email: "linus@example.com", visitorId: VISITOR });
-    // The list has no billing interval: it comes from the subscription, read once for the page's 100 payments.
+    // The list has no billing interval: it comes from the subscription, read once for the page's 40 payments.
     expect(first.payments.every((p) => p.interval?.unit === "year" && p.interval.count === 1)).toBe(true);
     expect(calls.map((c) => c.url)).toEqual([calls[0].url, "https://test.dodopayments.com/subscriptions/sub_9"]);
     expect(first.nextCursor).toBe("payments:1");

@@ -5,11 +5,13 @@ import type { Statement } from "../db/types";
 import { cleanAssistants } from "./assistants";
 import { convertWaitingCosts } from "./costs";
 import { alertsJob, runScheduledAlerts, sealAlertSecrets } from "./alerts";
+import { lookAtFailedPayments } from "./failed-payments";
 import { forgetSealed, settleInstalls } from "./installs";
 import { claimJob, dueBetween, giveUp, HOLD_MS, MAX_STOPS, readJob, SHORT_HOLD_MS } from "./job-claims";
 import { explainOldPayments } from "./match";
 import { deleteOldHealth, runHealthChecks } from "./health";
 import { runSiteChecks, SITE_CHECK_QUERIES } from "./health-check";
+import { readDueNumbers } from "./public-numbers";
 import { deleteOldCheckoutHints, relinkCheckoutHints } from "./payments";
 import { deleteArchivedDays, deleteOldArchives } from "./archive";
 import { makeRoom, roomBudget } from "./raw-rows";
@@ -17,14 +19,19 @@ import { deleteLeftoverRecordings, maintainRecordings, purgeRecordings } from ".
 import { deleteBudget, deleteOldRows, passDays } from "./retention";
 import { rollUp } from "./rollups";
 import { type JobRows, readJobs, scheduledWork } from "./scheduled-work";
+import { refreshCrawlerLists } from "./crawler-lists";
 import { syncAllAds } from "./ads";
 import { syncAllSearchConsole } from "./search-console";
 import { syncAllSocial } from "./social";
+import { deleteOldAnswers } from "./form-answers";
+import { deleteOldErrors } from "./page-errors";
 import { purgePictures } from "./heat-pictures";
 import { deleteOldHeat, foldAll } from "./heatmap";
 import { deleteOldSpeed, updateSpeedRates } from "./speed";
 import { getRates } from "../lib/currency";
 import { deleteOldTestPayments } from "./test-payments";
+import { settleTests } from "./test-results";
+import { runUptime, UPTIME_QUERIES } from "./uptime";
 
 /** Statements the scheduled syncs may write in one run, together. */
 const SYNC_BUDGET = 600;
@@ -136,6 +143,7 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
     await db.run("DELETE FROM alert_history WHERE ts < ?", [now - 90 * 86_400_000]);
     await deleteLeftoverRecordings(db, now);
     await deleteOldHeat({ ...rt, db }, now);
+    await db.run("DELETE FROM jobs WHERE name LIKE 'answers-left-out:%' AND last_run_at < ?", [now - 30 * 86_400_000]);
     await db.run("DELETE FROM jobs WHERE name LIKE 'alerts:%' AND last_run_at BETWEEN ? AND ?", dueBetween(now - 2 * 86_400_000, 0));
   }));
 
@@ -181,6 +189,14 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   if (rt.replay?.store) job("replay-delete", 60_000, 9, () => purgeRecordings(rt, now));
   if (rt.replay?.store) job("heat-delete", 10 * 60_000, 4, () => purgePictures(rt, now));
 
+  // Answers to forms: written text goes after a while, and all of them with RETENTION_DAYS.
+  job("forms", 24 * 3_600_000, 12, () => deleteOldAnswers(rt, now));
+
+  // Failed payments an hour later: still a problem? Then the alert. Also deletes what isn't kept about people who never paid.
+  job("failed-payments", 10 * 60_000, 22, () => lookAtFailedPayments(rt, now));
+  // Which visits had an error on a page, after a week, and the errors themselves after a month.
+  job("errors", 24 * 3_600_000, 4, () => deleteOldErrors(rt, now));
+
   // A few websites per run, each of them every 6 hours.
   job("health", 10 * 60_000, 34, () => runHealthChecks(rt, now));
 
@@ -189,8 +205,20 @@ export async function runScheduled(rt: Runtime, now = Date.now()): Promise<strin
   // Page views into the heatmaps' daily totals.
   job("heatmaps", 5 * 60_000, 7, () => foldAll(rt, now));
 
+  // Public numbers, once a day for each website that shows them. Waits for its payment provider.
+  job("public-numbers", 10 * 60_000, 12, () => readDueNumbers(rt, now));
+
+  // A/B tests: a daily look for harm, whether the second page is still there, the result after the end, and deleting what's stored of visitors.
+  job("tests", 3_600_000, 22, () => settleTests(rt, now));
+
+  // Which addresses crawlers have, once a day. Every hour, for the ones that couldn't be fetched.
+  job("crawler-lists", 3_600_000, 19, () => refreshCrawlerLists(rt, now));
+
   // Waits for other people's servers, up to half a minute.
   if (!rt.config.siteChecksOff) job("site-check", 10 * 60_000, SITE_CHECK_QUERIES + 2, () => runSiteChecks(rt, now));
+
+  // Every few minutes where jobs run that often: a failure is looked at again after four.
+  if (!rt.config.siteChecksOff) job("uptime", 2 * 60_000, UPTIME_QUERIES, () => runUptime(rt, now));
 
   const ran: string[] = [];
   // The end of a job is written with the claim of the next one, in one trip to the database.

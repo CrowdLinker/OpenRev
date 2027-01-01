@@ -3,14 +3,17 @@ import type { Database, Statement } from "../db/types";
 import { hmacHex } from "../lib/crypto";
 import { randomId, randomToken } from "../lib/ids";
 import { forgetBefore, handSessionId, handSiteId } from "./by-hand";
+import { answersNaming, eraseAnswers, unsay, type Mention } from "./form-answers";
 import { getInstanceValue } from "./instance";
+import { eraseErrors } from "./page-errors";
 import type { NormalizedPayment } from "./payments";
 import { deleteVisitorRecordings } from "./replay";
 import { eraseStatements } from "./rollups";
 import type { Site } from "./sites";
+import { eraseFromTests } from "./tests";
 
 /**
- * Erasing a person. Their visits, events, identity and recordings are deleted. Their payments stay, as amounts without
+ * Erasing a person. Their visits, events, identity, recordings, answers to forms and which errors they had are deleted. Their payments stay, as amounts without
  * a name. A list of scrambled keys (the `erased` table) then keeps a later webhook, import or identify call from
  * bringing the name back.
  *
@@ -46,6 +49,10 @@ export interface EraseCounts {
   visits: number;
   events: number;
   recordings: number;
+  /** Forms they answered. */
+  answers: number;
+  /** Written answers of others with one of their emails in it. The text is deleted. */
+  mentions: number;
   payments: number;
   emails: string[];
   userIds: string[];
@@ -82,6 +89,7 @@ interface Person {
   ownEmails: string[];
   customers: Customer[];
   payments: Payment[];
+  mentions: Mention[];
   others: EraseCounts["others"];
   many: boolean;
   morePayments: boolean;
@@ -202,7 +210,9 @@ async function findPerson(db: Database, siteId: string, who: Who, { related = tr
     if (related && row?.user_id && !userIds.includes(row.user_id)) others.userIds.add(row.user_id);
   }
 
-  const known = payments.size + customers.size + others.visitors.length + [...visitors.values()].filter(Boolean).length > 0;
+  // Their own answers go as a whole.
+  const mentions = (await answersNaming(db, siteId, emails)).filter((m) => !visitors.has(m.visitor_id));
+  const known = mentions.length + payments.size + customers.size + others.visitors.length + [...visitors.values()].filter(Boolean).length > 0;
   if (!known && !(await hasVisits(db, siteId, [...visitors.keys()]))) return null;
   const all = [...payments.values()];
   return {
@@ -212,6 +222,7 @@ async function findPerson(db: Database, siteId: string, who: Who, { related = tr
     ownEmails,
     customers: [...customers.values()],
     payments: all.slice(0, PER_CALL),
+    mentions,
     others: { visitors: others.visitors.slice(0, MANY), emails: [...others.emails].slice(0, MANY), userIds: [...others.userIds].slice(0, MANY) },
     many: Math.max(visitors.size, customers.size) > MANY || new Set(all.map((p) => p.name?.trim().toLowerCase()).filter(Boolean)).size > MANY_NAMES,
     morePayments: all.length > PER_CALL,
@@ -229,29 +240,38 @@ async function hasVisits(db: Database, siteId: string, visitors: string[]): Prom
     [siteId, ...part, siteId, ...part, siteId, ...part],
   );
   if (visit) return true;
-  // What heatmaps and app installs keep can be there when the visit isn't any more.
+  // What heatmaps, forms, failed payments, errors and app installs keep can be there when the visit isn't any more.
   const kept = await db.first(
-    `SELECT 1 AS yes WHERE EXISTS (SELECT 1 FROM heat_views WHERE site_id = ? AND ${own}) OR EXISTS (SELECT 1 FROM heat_pictures WHERE site_id = ? AND deleted_at IS NULL AND ${own})`,
-    [siteId, ...part, siteId, ...part],
+    `SELECT 1 AS yes WHERE EXISTS (SELECT 1 FROM heat_views WHERE site_id = ? AND ${own}) OR EXISTS (SELECT 1 FROM heat_pictures WHERE site_id = ? AND deleted_at IS NULL AND ${own})
+       OR EXISTS (SELECT 1 FROM form_responses WHERE site_id = ? AND ${own})`,
+    [siteId, ...part, siteId, ...part, siteId, ...part],
   );
-  return !!kept || !!(await db.first(`SELECT 1 AS yes FROM installs WHERE site_id = ? AND (${own} OR ${inList("app_visitor_id", part)}) LIMIT 1`, [siteId, ...part, ...part]));
+  if (kept) return true;
+  return !!(await db.first(
+    `SELECT 1 AS yes WHERE EXISTS (SELECT 1 FROM installs WHERE site_id = ? AND (${own} OR ${inList("app_visitor_id", part)})) OR EXISTS (SELECT 1 FROM failed_payments WHERE site_id = ? AND ${own})
+       OR EXISTS (SELECT 1 FROM error_visits WHERE site_id = ? AND ${own})`,
+    [siteId, ...part, ...part, siteId, ...part, siteId, ...part],
+  ));
 }
 
 async function count(db: Database, siteId: string, person: Person): Promise<EraseCounts> {
-  const sum = { visits: 0, events: 0, recordings: 0 };
-  for (const part of chunks([...person.visitors.keys()], 30)) {
+  const sum = { visits: 0, events: 0, recordings: 0, answers: 0 };
+  // D1 takes 100 values per statement.
+  for (const part of chunks([...person.visitors.keys()], 24)) {
     const own = inList("visitor_id", part);
     const row = await db.first<typeof sum>(
       `SELECT (SELECT COUNT(*) FROM sessions WHERE site_id = ? AND ${own}) AS visits,
               (SELECT COUNT(*) FROM events WHERE site_id = ? AND ${own}) AS events,
-              (SELECT COUNT(*) FROM replay_recordings WHERE site_id = ? AND deleted_at IS NULL AND ${own}) AS recordings`,
-      [siteId, ...part, siteId, ...part, siteId, ...part],
+              (SELECT COUNT(*) FROM replay_recordings WHERE site_id = ? AND deleted_at IS NULL AND ${own}) AS recordings,
+              (SELECT COUNT(*) FROM form_responses WHERE site_id = ? AND ${own}) AS answers`,
+      [siteId, ...part, siteId, ...part, siteId, ...part, siteId, ...part],
     );
-    for (const key of ["visits", "events", "recordings"] as const) sum[key] += Number(row?.[key] ?? 0);
+    for (const key of ["visits", "events", "recordings", "answers"] as const) sum[key] += Number(row?.[key] ?? 0);
   }
   return {
     visitors: person.visitors.size,
     ...sum,
+    mentions: person.mentions.length,
     payments: person.payments.length,
     emails: person.emails,
     userIds: person.userIds,
@@ -282,6 +302,12 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
   const { emails, ownEmails, customers, payments } = person;
 
   // First the list, so that a webhook that arrives now is already refused the name.
+  // Failed payments too: another event of one may not say whose it was, and would store its id again.
+  const failed: { provider: string; payment_id: string }[] = [];
+  const FAILED = "SELECT provider, payment_id FROM failed_payments WHERE payment_id IS NOT NULL AND site_id = ? AND";
+  for (const part of chunks([...person.visitors.keys()], 90)) failed.push(...(await db.all<(typeof failed)[number]>(`${FAILED} ${inList("visitor_id", part)}`, [site.id, ...part])));
+  for (const part of chunks(customers, 40))
+    failed.push(...(await db.all<(typeof failed)[number]>(`${FAILED} (${part.map(() => "(provider = ? AND customer_id = ?)").join(" OR ")})`, [site.id, ...part.flatMap((c) => [c.provider, c.customer_id])])));
   const key = await eraseKey(db, true);
   const hashes = await scramble(key!, [
     ...emails.map((email) => `email:${email}`),
@@ -293,12 +319,16 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
       ...(row?.user_id ? [`visitor:${id}:user:${row.user_id}`] : []),
     ]),
     ...customers.map((c) => `customer:${customerKey(c)}`),
+    ...unique(failed.map((f) => `payment:${f.provider}:${f.payment_id}`)),
     ...payments.flatMap((p) => [`payment:${p.provider}:${p.transaction_id}`, ...(p.subscription_id ? [`subscription:${p.provider}:${p.subscription_id}`] : [])]),
   ]);
   const chosen = (await tokenOf(db, site.id, hashes)) ?? TOKEN + randomId(16);
   await addToList(db, site.id, hashes, chosen);
   // The one that's stored: erasing the same person twice at once would otherwise make two customers of them.
   const token = (await tokenOf(db, site.id, hashes)) ?? chosen;
+
+  // What other people wrote with one of their emails in it.
+  for (const part of chunks(person.mentions, 25)) await db.batch(part.flatMap((m) => unsay(site.id, m)));
 
   for (const part of chunks(payments, 90)) {
     await db.run(`UPDATE payments SET ${NAMELESS} WHERE site_id = ? AND id IN (${marks(part)})`, [token, site.id, ...part.map((p) => p.id)]);
@@ -318,7 +348,7 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
     const params = [site.id, ...part.flatMap((c) => [c.provider, c.customer_id])];
     // Test payments in every call: the next one may not find this customer any more. The customers themselves lead to the
     // payments that are left.
-    await db.batch((person.morePayments ? ["test_payments"] : ["test_payments", "customers"]).map((table) => ({ sql: `DELETE FROM ${table} WHERE ${theirs}`, params })));
+    await db.batch((person.morePayments ? ["test_payments", "failed_payments"] : ["test_payments", "failed_payments", "customers"]).map((table) => ({ sql: `DELETE FROM ${table} WHERE ${theirs}`, params })));
   }
   const mine = `(email IS NULL OR ${inList("LOWER(email)", ownEmails)})`;
   for (const part of chunks(now, 40)) {
@@ -326,6 +356,7 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
     // Recordings before the visits: they're found through them.
     await deleteVisitorRecordings(rt, site.id, part);
     const own = (table: string): Statement => ({ sql: `DELETE FROM ${table} WHERE site_id = ? AND ${theirs}`, params: [site.id, ...part] });
+    const hold = (table: string, column: string): Statement => ({ sql: `UPDATE ${table} SET site_id = site_id WHERE site_id = ? AND ${inList(column, part)}`, params: [site.id, ...part] });
     await db.batch([
       // Everything stored per visitor is in this list. First the daily totals: the days are found through the visits.
       ...eraseStatements(site.id, part),
@@ -337,11 +368,23 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
       { sql: `DELETE FROM customers WHERE site_id = ? AND ${theirs} AND ${mine}`, params: [site.id, ...part, ...ownEmails] },
       { sql: `UPDATE customers SET visitor_id = NULL WHERE site_id = ? AND ${theirs}`, params: [site.id, ...part] },
       own("test_payments"),
-      own("checkout_refs"),
-      own("events"),
-      { sql: `DELETE FROM installs WHERE site_id = ? AND (${theirs} OR ${inList("app_visitor_id", part)})`, params: [site.id, ...part, ...part] },
+      // Before the visits: where there were no cookies, they're found through them.
+      // On PostgreSQL a test can be noted for a visit at this very moment. It holds the visit: after this it's there.
+      ...(db.dialect === "postgres" ? [hold("sessions", "visitor_id"), hold("visitors", "id"), hold("sessions", "visitor_id")] : []),
+      eraseFromTests.byVisit(site.id, part),
+      // First the visits and the visitor, then what's stored for them. On PostgreSQL something can be saved at this very
+      // moment: it holds its visit, or the visitor when the visit is new, so this waits for it. What follows then finds
+      // it, a new visit too.
       own("sessions"),
       { sql: `DELETE FROM visitors WHERE site_id = ? AND ${inList("id", part)}`, params: [site.id, ...part] },
+      own("sessions"),
+      own("checkout_refs"),
+      own("failed_payments"),
+      own("events"),
+      { sql: `DELETE FROM installs WHERE site_id = ? AND (${theirs} OR ${inList("app_visitor_id", part)})`, params: [site.id, ...part, ...part] },
+      ...eraseAnswers(site.id, part),
+      ...eraseErrors(site.id, part),
+      eraseFromTests.byVisitor(site.id, part),
     ]);
     // One that started in between. Without the visit no other can start.
     await deleteVisitorRecordings(rt, site.id, part);
@@ -439,10 +482,10 @@ async function erasedTokens(db: Database, siteId: string, payments: NormalizedPa
   const strong = await Promise.all(
     payments.map((p) => {
       const email = p.email?.slice(0, 254);
-      return scramble(key, [...paymentKeys(p), ...(email ? identityKeys(p.visitorId, email) : [])]);
+      return scramble(key, [...paymentKeys(p), ...(p.userIds ?? []).flatMap((id) => identityKeys(p.visitorId, null, id)), ...(email ? identityKeys(p.visitorId, email) : [])]);
     }),
   );
-  const weak = await Promise.all(payments.map((p) => scramble(key, p.visitorId && !p.email ? identityKeys(p.visitorId) : [])));
+  const weak = await Promise.all(payments.map((p) => scramble(key, p.visitorId && !p.email && !p.userIds?.length ? identityKeys(p.visitorId) : [])));
   const listed = await tokensOf(db, siteId, [...strong.flat(), ...weak.flat()]);
   return Promise.all(
     payments.map(async (p, i) => {
@@ -461,8 +504,11 @@ async function erasedTokens(db: Database, siteId: string, payments: NormalizedPa
 /** Payments as they may be stored: without anything that names a person who was erased. The amounts count either way. */
 export async function withoutErased(db: Database, siteId: string, payments: NormalizedPayment[]): Promise<NormalizedPayment[]> {
   const tokens = await erasedTokens(db, siteId, payments);
-  return payments.map((p, i) => (tokens[i] ? { ...p, visitorId: null, sessionId: null, customerId: tokens[i], email: null, name: null, ref: null, description: null } : p));
+  return payments.map((p, i) => (tokens[i] ? { ...p, visitorId: null, sessionId: null, customerId: tokens[i], userIds: [], email: null, name: null, ref: null, description: null } : p));
 }
+
+/** Whether a payment is of someone who was erased. */
+export const isOfErased = async (db: Database, siteId: string, p: NormalizedPayment): Promise<boolean> => (await erasedTokens(db, siteId, [p]))[0] !== null;
 
 /** After payments were stored: takes the name off those whose person was erased in the meantime. True if there were any. */
 export async function unnamePayments(db: Database, siteId: string, sent: NormalizedPayment[]): Promise<boolean> {

@@ -2,19 +2,43 @@
 
 OpenRev records Polar orders — one-time purchases, subscription first payments and renewals — and refunds, and attributes them to the visitor's traffic source.
 
-## 1. Connect Polar in OpenRev
+## 1. Connect with one key
 
-1. Open **Settings → Revenue → Connect → Polar** in OpenRev.
-2. Polar generates the webhook secret in the next step. Leave it empty, click **Connect**, and copy the webhook URL:
+Paste one access token, and OpenRev makes the webhook in Polar itself, with the right events and its secret.
+
+1. Open your website in OpenRev and go to **Settings → Revenue → Connect → Polar → With one key**.
+2. In Polar, open [**Settings → Access Tokens**](https://polar.sh/to/dashboard/settings/access-tokens), click **Create token** and choose only these scopes:
+
+   | Scope | Needed for |
+   | --- | --- |
+   | `webhooks:write` | Making the webhook |
+   | `orders:read` | Past payments (optional) |
+   | `products:read` | Picking the [products to count](#several-products-in-one-organization) by name (optional) |
+
+3. Paste the token (`polar_oat_…`). If your organization sells several products, open **Products to count** and [list this website's](#several-products-in-one-organization). Click **Connect**.
+4. Click **Import history** if you want your past payments too.
+
+Then [pass the visitor id at checkout](#2-pass-the-visitor-id-at-checkout).
+
+OpenRev has to run at a public `https` address for this, because Polar has to reach it.
+
+**Expiration.** When a token expires, sales still come in, but OpenRev can't import or look after the webhook any more. **Settings → Revenue** then says so. Paste a new token under **Change key**.
+
+**Sandbox.** A token made in Polar's sandbox works too: OpenRev sees where it belongs, and keeps its payments [out of your revenue](README.md#test-payments). It's a connection of its own.
+
+What OpenRev does with the key, how to remove it, going over from a webhook you made by hand, and moving OpenRev to another address: all of that works [as with Stripe](stripe.md#what-openrev-does-with-the-key). Polar switches a webhook off after 10 events in a row that it couldn't deliver, and doesn't record events while it's off. OpenRev shows that and can turn it on again. Then use **Import history** for the orders in between.
+
+## Connect by hand
+
+You add the webhook in Polar yourself, and OpenRev needs no token. This way works just as well.
+
+1. Go to **Settings → Revenue → Connect → Polar → By hand**, leave the secret empty, click **Connect**, and copy the webhook URL:
 
    ```
    https://YOUR-OPENREV-DOMAIN/api/webhooks/<integration-id>
    ```
 
-## 2. Create the webhook endpoint in Polar
-
-1. In Polar open **Settings → Webhooks → Add Endpoint**.
-2. URL: the OpenRev webhook URL. Format: **Raw**.
+2. In Polar open **Settings → Webhooks → Add Endpoint**. URL: the OpenRev webhook URL. Format: **Raw**.
 3. Select these events:
 
    | Event | Used for |
@@ -30,8 +54,8 @@ Use a separate endpoint and OpenRev integration for the Polar sandbox. Mark the 
 **Selling several products from one Polar organization?** Set **Products to count** on each website's integration, as
 described in [Several products in one organization](#several-products-in-one-organization).
 
-**Import past orders (optional, beta):** in Polar, create an organization access token (**Settings → General →
-Organization access tokens**) with the `orders:read` scope. Paste it into OpenRev as **Organization access token**
+**Import past orders (optional, beta):** in Polar, create an access token (**Settings → Access Tokens**)
+with the `orders:read` scope. Paste it into OpenRev as **Organization access token**
 (pick **Sandbox** under **Environment** for a sandbox token), then click **Import history**. OpenRev reads every paid
 order, oldest first, with its refunds (only the listed products' orders when **Products to count** is set). Orders
 keep the visitor id when it was in the checkout metadata; older orders
@@ -39,7 +63,7 @@ are matched by customer email when possible. The import follows the Polar API re
 account yet: please [open an issue](https://github.com/CrowdLinker/OpenRev/issues) if its totals don't match your
 Polar dashboard.
 
-## 3. Pass the visitor id at checkout
+## 2. Pass the visitor id at checkout
 
 Polar copies checkout `metadata` to the order and subscription, and `customer_metadata` to the customer. OpenRev looks for `openrev_visitor_id` in both.
 
@@ -93,22 +117,17 @@ up on the other app's website. **Products to count** tells each website which pr
 3. Do the same on the other app's website. Each OpenRev integration has its own webhook URL, so each one gets its own
    endpoint in Polar (**Settings → Webhooks → Add Endpoint**) with its own secret.
 
-With a list set:
+With an access token that has the `products:read` scope, click **Pick from your products** instead and choose them by name.
 
-- Orders, renewals, refunds, `free_trial` goals and subscription goals of other products are ignored. OpenRev still
-  answers `200`, and its reply (shown in Polar's webhook delivery log) gives the reason, such as
-  `order for product 2c8d…, which isn't in Products to count`.
+[How it works](README.md#several-products-in-one-account) is the same for every provider. This is special about Polar:
+
 - A Polar order is for one product: a checkout that offers several lets the buyer pick one, and the order's line items
-  (base price, seats, metered usage, prorations) are prices of that product. An order whose product is listed counts
-  in full; OpenRev doesn't split an order's amount between products, since its tax, discount and refunds are
-  per order.
-- Each order is judged by its own product, and a refund by its order's product. A subscription that moves to a product
-  that isn't listed stops counting with its first order for that product.
-- **Import history** only reads the orders of the listed products.
-- An order without a product isn't counted.
+  (base price, seats, metered usage, prorations) are prices of that product.
+- A subscription that moves to a product of another website ends here with its first order for that product. If the
+  change costs nothing at once, that's the next renewal.
+- **Import history** only reads the orders of the listed products, so it leaves out orders without a product.
 
-Leave **Products to count** empty to count every product, which is how integrations created before this setting keep
-working. If you manage products with Polar's Pricing as Code, a product gets a new id when a new catalog version changes
+If you manage products with Polar's Pricing as Code, a product gets a new id when a new catalog version changes
 it: add the new id and keep the old one for older orders.
 
 ## How payments are counted

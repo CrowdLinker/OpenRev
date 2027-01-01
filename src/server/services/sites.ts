@@ -1,22 +1,32 @@
+import type { FormSettings } from "../../shared/forms";
+import type { LiveTest } from "../../shared/tests";
 import type { Database } from "../db/types";
 import type { ReplaySettings } from "./replay";
 
 export type AttributionModel = "last_non_direct" | "last_touch" | "first_touch";
 
 /** The tabs a public share link can show, in the dashboard's order. */
-export const SHARE_SECTIONS = ["dashboard", "realtime", "visitors", "revenue", "mrr", "funnels", "social", "crawlers"] as const;
+export const SHARE_SECTIONS = ["dashboard", "realtime", "visitors", "recordings", "heatmaps", "revenue", "mrr", "funnels", "social", "crawlers", "speed", "health"] as const;
 export type ShareSection = (typeof SHARE_SECTIONS)[number];
 
 /**
- * The tabs a website's share link shows: the ones picked in Settings (all by default), without Revenue and MRR while
- * "Hide revenue on share links" is on, and without Visitors except on a demo instance (`DEMO_MODE`).
+ * Tabs about real people's visits, or about what's wrong with the website. Share links have them on a demo instance only
+ * (`DEMO_MODE`, made-up data), whatever a website's settings say.
+ */
+export const DEMO_ONLY: readonly ShareSection[] = ["visitors", "recordings", "heatmaps", "speed", "health"];
+
+/**
+ * The tabs a share link shows: the ones picked for it (all by default), without Revenue and MRR while it hides revenue, and without the ones in DEMO_ONLY except on a demo instance (`DEMO_MODE`).
  */
 export function sharedSections(settings: SiteSettings, demoMode: boolean): ShareSection[] {
   const picked: readonly string[] = settings.shareSections ?? SHARE_SECTIONS;
   return SHARE_SECTIONS.filter(
-    (s) => picked.includes(s) && (s !== "visitors" || demoMode) && !(settings.hideRevenue && (s === "revenue" || s === "mrr")),
+    (s) => picked.includes(s) && (demoMode || !DEMO_ONLY.includes(s)) && !(settings.hideRevenue && (s === "revenue" || s === "mrr")),
   );
 }
+
+/** A test or flag that's on, with what only the server needs. `goal`: null for a purchase. */
+export type StoredTest = LiveTest & { id: string; goal?: string | null };
 
 export interface SiteSettings {
   /** Extra root domains tracked as part of this website (cross-domain tracking). */
@@ -31,6 +41,11 @@ export interface SiteSettings {
   speed?: boolean;
   /** Open a few of the website's own pages each day (services/health-check.ts). Off unless turned on. */
   siteCheck?: boolean;
+  /** Ask the website every few minutes whether it's up (services/uptime.ts), at `uptimePath` or its home page. Off unless turned on. */
+  uptime?: boolean;
+  uptimePath?: string;
+  /** Collect errors on the website's pages (services/page-errors.ts). Off unless turned on. */
+  errors?: boolean;
   /** Accept events from localhost (useful for testing). */
   allowLocalhost?: boolean;
   /** Count payments made in a payment provider's test mode as revenue (for a staging website). */
@@ -42,9 +57,9 @@ export interface SiteSettings {
   /** "#1 KPI": a goal shown as the main conversion metric next to revenue. */
   kpiGoal?: string | null;
   attribution?: AttributionModel;
-  /** "Hide revenue on share links": public share links leave revenue out. Members follow their own "Can see revenue". */
+  /** "Hide revenue on the public dashboard": its link leaves revenue out. Members follow their own "Can see revenue", and links for clients have a choice of their own (services/share-links.ts). */
   hideRevenue?: boolean;
-  /** "Show costs on share links": off unless someone who sees revenue turns it on. Never without revenue. */
+  /** "Show costs and profit" on the public dashboard: off unless someone who sees revenue turns it on. Never without revenue. */
   shareCosts?: boolean;
   /** Apps allowed to send events with an SDK: iOS and Mac bundle ids and Android package names, lowercase. */
   appIds?: string[];
@@ -52,6 +67,12 @@ export interface SiteSettings {
   shareSections?: ShareSection[];
   /** Session replay (services/replay.ts). Unset until someone saves its settings. */
   replay?: Partial<ReplaySettings>;
+  /** Forms (services/forms.ts): which are live on which pages, and what holds for all of them. */
+  forms?: FormSettings;
+  /** The tests and flags that are on (services/tests.ts). */
+  tests?: { live: StoredTest[] };
+  /** Before an assistant starts a test that changes the page, a person has to look at it. Otherwise the assistant may do that itself. */
+  personLooks?: boolean;
 }
 
 export interface Site {
@@ -120,6 +141,21 @@ export async function getSiteCached(db: Database, id: string): Promise<Site | nu
 
 export function invalidateSite(id: string) {
   cache.delete(id);
+}
+
+/** Changes a website's settings, over what's stored at that moment. Null when there's no such website; `false` when others kept changing them. */
+export async function changeSettings(db: Database, siteId: string, change: (settings: SiteSettings) => SiteSettings | Promise<SiteSettings>): Promise<SiteSettings | null | false> {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const stored = await db.first<{ settings: string }>("SELECT settings FROM sites WHERE id = ?", [siteId]);
+    if (!stored) return null;
+    const next = await change(parseSettings(stored.settings));
+    const settings = JSON.stringify(next);
+    if (settings === stored.settings || (await db.run("UPDATE sites SET settings = ? WHERE id = ? AND settings = ?", [settings, siteId, stored.settings])).changes) {
+      invalidateSite(siteId);
+      return next;
+    }
+  }
+  return false;
 }
 
 export function normalizeDomain(input: string): string {

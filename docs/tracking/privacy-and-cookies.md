@@ -10,7 +10,7 @@ For each visit, OpenRev records:
 
 | Data | Details |
 | --- | --- |
-| Page | Hostname and path. The query string is dropped, except UTM parameters and `ref` / `via` / `source`, which are stored on the session, and the ids of the ad campaign, ad group and ad. Click ids such as `gclid` aren't stored. |
+| Page | Hostname and path. The query string is dropped, except UTM parameters and `ref` / `via` / `source`, which are stored on the session, and the ids of the ad campaign, ad group and ad. Click ids such as `gclid` and `oppref` aren't stored. |
 | Referrer | Origin and path of the referring page (no query string). Referrals from your own domains are ignored. |
 | Device | Browser and version, OS and version, device type (from the user agent and screen width), browser language. The raw user agent is not stored. |
 | Location | Country, region, city and approximate coordinates, derived from the IP address. |
@@ -18,12 +18,15 @@ For each visit, OpenRev records:
 | Page speed (only if you turn it on) | How long the page took to load and react, as counts per page, country, browser and device type, and the load time on the pageview. See [Page speed](page-speed.md). |
 | Session replay (only if you turn it on) | What the visitor saw and did: the page as it looked, with typed text, emails and digits hidden in the browser, and their clicks, scrolls and moves. See [Session replay](../features/session-replay.md#what-is-hidden). |
 | Heatmaps (only if you turn them on) | Where on a page the visitor clicked and how far down they got, without any text. Kept with the visitor for a week (two at most, if the server falls behind; less with a shorter `RETENTION_DAYS`), then only as totals per page and day. Now and then one visit sends a picture of the page, with the same things hidden as in a recording. See [Heatmaps](../features/heatmaps.md#privacy). |
+| A/B tests (only while one runs) | Which version of a page a visitor saw, when they saw it first and when they reached the test's goal. One line per visitor and test, or per visit where there are no cookies. |
 | Identity (only if you send it) | User id, name, email, avatar URL and custom properties from [`identify`](identify.md). |
 | Payments (only if you connect a provider) | Amount, currency, customer email/name and ids from your payment provider. |
 
 ### The IP address is not stored
 
 OpenRev uses the IP address while it processes the request, for three things: geolocation, IP [exclusion rules](exclusions.md), and the anonymous visitor id in cookieless mode. It's never written to the database.
+
+Your website's server can also send the addresses of [AI crawlers](../features/ai-crawlers.md#real-or-fake). OpenRev compares them with the lists that the crawlers' operators publish, and doesn't store them either.
 
 ### Geolocation
 
@@ -51,7 +54,7 @@ In cookieless mode the browser stores no cookies and no visitor id.
 
 - **Visitor id:** computed on the server for each request as a SHA-256 hash of a random daily salt, your website id and domain, the visitor's IP address and user agent. Only a shortened hash is stored.
 - **Daily salt:** a new random salt is created every day (UTC) and deleted after 3 days, so the hash can't be recomputed afterwards and the same person gets a different id each day.
-- **Session id:** kept in the tab's `sessionStorage` (cleared when the tab closes), expiring after 30 minutes of inactivity.
+- **Session id:** kept in the tab's `sessionStorage` (cleared when the tab closes), replaced by a new one [when the visit ends](script-reference.md#when-a-visit-ends).
 
 ### Trade-offs
 
@@ -81,7 +84,7 @@ Do both. With only the setting, the old script keeps setting cookies (which the 
 If you show a cookie banner, use the consent build, `/js/script.consent.js`. It works like cookieless mode until the visitor accepts, then like cookie mode.
 
 - **Before consent:** no cookies and no visitor id in the browser. The server counts the visitor with the daily hash, like in cookieless mode, and the session id lives in the tab's `sessionStorage`.
-- **When the visitor accepts:** the script sets the visitor and session cookies, plus `openrev_consent=1` (1 year), and tells the server. The server moves the current visit (its pageviews, goals and payments, and what `identify` recorded) from the anonymous hash to the new visitor id, even if the visit began before midnight UTC, when the daily hash changes. The script sends it once its earlier request has landed, so the visit exists on the server, and retries twice if it fails. The visit isn't counted twice, and a payment keeps the source that brought the visitor in. Only the current visit moves; earlier visits stay anonymous.
+- **When the visitor accepts:** the script sets the visitor and session cookies, plus `openrev_consent=1` (1 year), and tells the server. The server moves the current visit (its pageviews, goals and payments, and what `identify` recorded) from the anonymous hash to the visitor's new id, which is the visit's id from before, even if the visit began before midnight UTC, when the daily hash changes. The script sends it once its earlier request has landed, so the visit exists on the server, and retries twice if it fails. The visit isn't counted twice, and a payment keeps the source that brought the visitor in. Only the current visit moves; earlier visits stay anonymous.
 - **On later visits:** the `openrev_consent` cookie tells the script that the visitor accepted, so it uses cookies from the first pageview.
 - **When the visitor withdraws consent:** the script deletes its three cookies and goes back to cookieless, in a new session. What was measured or recorded on the page and not sent yet is dropped, and the visitor id is taken out of links that were already tagged with it. What was sent before stays: [erase the visitor](#gdpr-notes) to delete it. An id that's already in a Shopify cart stays there until the cart is gone.
 - **Other tabs that are open** follow when the visitor comes back to them, or with the next event they send. Until then, one can go on recording for up to half a minute, but what it recorded after the withdrawal isn't sent. A tab the visitor duplicated before they accepted doesn't hear of a later withdrawal until it's reloaded: it goes on without cookies, but with the same visit id.
@@ -142,15 +145,48 @@ OpenRev then follows `analytics_storage`. `granted` switches it to cookies, and 
 
 Until a visitor accepts, cookieless mode's [trade-offs](#trade-offs) apply. A visitor who never accepts counts as new each day, and their later payments can only be linked through the checkout success page, `identify` or their email. Visitors who accept get cookie-mode attribution from the visit where they accepted.
 
+## Tests in the browser
+
+A website that tests changes in the browser has one more line in its head. It loads `/js/script.tests-head.js` and the live tests, and shows each visitor one of the two versions.
+
+- **The version isn't stored.** It's calculated from the id the tracker uses anyway: the visitor id with cookies, or the visit's id without them and before consent. On a visitor's first page this file runs before the tracker, so it makes the id in the same place, and the tracker goes on with it. It sets a cookie only when it finds the tracker's script tag on the page and that one may set cookies too. It tells that from the file's name, so [keep the name](proxy.md#keep-the-files-names) when you serve the file from your own domain. Otherwise the visitor sees the original and isn't counted.
+- **It holds a page back** until the answer is there, for half a second at most, whenever a page with a test loads. The browser keeps the answer for a minute, so the next page within that time hardly waits. That makes the page slower for both versions, and [page speed](page-speed.md) shows it. On the other pages the file loads once they're done.
+- **It works on websites made with React or Vue,** such as those with Next.js and Nuxt. When these start, they compare each text with their own. So while React is at work on the page, a script that reads a changed text can get the old one, until 5 seconds after the page has loaded at the latest. Vue may say once in the browser's console that the page "contains mismatches". Visitors don't notice either, and session recordings have the new text.
+- **Looking at a test isn't a visit.** Whoever opens a preview link, or the link to change a test on the page, isn't tracked and gets no id. A preview lasts until "Close" or until the tab is closed.
+- **A test can send half of the visitors to a second page.** While it runs, keep both pages. If you want to delete or redirect the second one, stop the test first.
+- What it keeps in the tab is in the table below. None of it says who the visitor is.
+
 ## Other browser storage
 
 | Key | Storage | When |
 | --- | --- | --- |
 | `openrev_session_id`, `openrev_session_id_t` | `sessionStorage` | Cookieless mode, and the consent build before consent |
 | `openrev_cart` | `sessionStorage` | Shopify stores only: remembers that the cart was tagged |
+| `openrev_forms` | `localStorage`, or `sessionStorage` without cookies | Only on websites that show forms: which ones this browser has seen, so that nobody is asked twice, and when it last asked whether there was a sale. Withdrawing consent deletes it |
+| `openrev_late` | `sessionStorage`, also without cookies | Only on websites with [tests in the browser](#tests-in-the-browser): `1` when the test came too late in this tab, so that the rest of the visit shows the original |
+| `openrev_from`, `openrev_jump` | `sessionStorage`, also without cookies | Only while a test sends a visitor to a second page: the page they came from before, and which test and version it is. Both are deleted by the next page that has OpenRev |
+| `openrev_jumps` | `sessionStorage`, also without cookies | Only on websites with a test that has a second page: how often this tab was sent there, and when, so that a page that sends visitors back can't do it without end |
+| `openrev_preview`, `openrev_preview_at`, `openrev_tries` | `sessionStorage`, also without cookies | Only for someone who opened a preview link of a test: which version they look at, the page they started on, and how often its check ran. Visitors never have them |
+| `openrev_tests` | `sessionStorage` | Only on pages with an A/B test: which tests were already counted in this tab, each with a number from 0 to 9,999 that decides the visitor's version. Their id can't be calculated from it |
 | `openrev_ignore` | `localStorage` | Only if you [exclude your browser](exclusions.md#exclude-your-own-visits) |
 
 The script also reads DataFast's `datafast_visitor_id` / `datafast_session_id` cookies if they exist, to keep visitors continuous after [switching from DataFast](../guides/migrate-from-datafast.md).
+
+## Errors on pages
+
+Off unless you turn it on ([Site Health](../features/site-health.md#errors-on-your-pages)). OpenRev then keeps the message, file and
+line of what fails on your pages, with the page and browser, and which visits had it.
+
+- **What's taken out:** emails, long numbers, ids, quoted data and query strings, in the browser before anything is sent and
+  again on the server. Never the whole stack. Only owners and admins can read the texts (on a
+  [demo instance](../features/team-and-sharing.md#demo-instances), which has made-up data only, anyone with the share link).
+- **Do Not Track and Global Privacy Control:** nothing is collected from these visitors.
+- **Consent and cookieless mode:** it stores nothing in the browser. Without consent, an error belongs to the same daily
+  visitor as the visit; with consent it moves along with it. When consent is withdrawn, what wasn't sent yet isn't sent.
+- **How long:** which visits had an error for 7 days, the texts and daily counts for 30, or less with a shorter
+  `RETENTION_DAYS`. A text that only one visitor had goes with their visit.
+- **Deletion:** erasing a person deletes which errors they had, and the texts that only they had. Turning it off, or
+  resetting or deleting the website, deletes everything.
 
 ## GDPR notes
 
@@ -158,9 +194,27 @@ The script also reads DataFast's `datafast_visitor_id` / `datafast_session_id` c
 - **Personal data:** in cookie mode the visitor id is a pseudonymous identifier. Data you send with `identify` (names, emails) and payment data from providers is personal data. Mention OpenRev in your privacy policy and have a legal basis for it.
 - **Minimization:** don't put personal data in goal properties or URLs. Query strings are dropped, but paths are stored as they are.
 - **Retention:** by default, data is kept until you delete it. Set `RETENTION_DAYS` on your instance to delete raw events and sessions older than that many days automatically ([configuration](../self-hosting/configuration.md)). [`RAW_MAX_GB`](../self-hosting/busy-websites.md) isn't meant for this: it deletes by size, not by age, and keeps the visits of people who paid.
-- **Access and export:** **Settings → Data** exports raw data as CSV. **Visitors** lets you search by name, email or user id to see everything recorded about a person.
+- **Access and export:** **Settings → Data** exports raw data as CSV or JSON. **Visitors** lets you search by name, email or user id to see everything recorded about a person.
 - **Deletion:** owners and admins can [erase one person](../features/dashboard.md#erasing-a-person) from the dashboard or the API, with their recordings and what [heatmaps](../features/heatmaps.md#privacy) keep of them. **Settings → Data** can reset or delete a whole website's data. With an archive of old visits, [one more step](#erasing-a-person-from-the-archive) is needed.
-- **Shared dashboards:** public share links hide names and emails, and leave visitor, session, transaction, subscription and checkout ids out of realtime and payment data.
+- **Shared dashboards:** public share links hide names and emails, and leave visitor, session, transaction, subscription and checkout ids out of realtime and payment data. OpenRev counts how often a link was opened, and stores nothing about who opened it. The IP address is only held in the server's memory for a while, so that one visitor can't push the count up.
+
+### Failed payments
+
+When a payment fails, the person may never become a customer. OpenRev then stores no name, email or customer id. What it keeps:
+
+- the amount and currency, when it failed, how often it was tried and when the next try is
+- the reason, such as "The card has expired"
+- the payment provider, and the payment's id there
+- the visitor id, if the visitor is known, with the visits that led to the purchase
+- the channel, source and campaign they came from, as text
+
+30 days after the last try, the payment's id, the visitor id and the link to the visits are deleted. The rest stays for the reports and names nobody.
+
+For someone who has paid you before, that's different: OpenRev keeps those ids, and their customer and subscription id at the provider, as it does for their sales.
+
+When Paddle cancels a payment, OpenRev keeps its id for 30 days, with nothing about the person. Otherwise a late event could show it as still owed.
+
+Erasing a person deletes their failed payments, and so do resetting and deleting the website. With `RETENTION_DAYS`, all failed payments go after that many days.
 
 ### Erasing a person from the archive
 

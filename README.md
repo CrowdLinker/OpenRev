@@ -12,7 +12,7 @@ See which channels, campaigns and pages make you money, and what's left after yo
 [![CI](https://github.com/CrowdLinker/OpenRev/actions/workflows/ci.yml/badge.svg)](https://github.com/CrowdLinker/OpenRev/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/CrowdLinker/OpenRev?color=5b4cf5)](https://github.com/CrowdLinker/OpenRev/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-5b4cf5.svg)](LICENSE)
-[![Tracker: 4.5 kB gzipped](https://img.shields.io/badge/tracker-4.5%20kB%20gzipped-10b981.svg)](src/tracker/script.ts)
+[![Tracker: 4.7 kB gzipped](https://img.shields.io/badge/tracker-4.7%20kB%20gzipped-10b981.svg)](src/tracker/script.ts)
 [![Runs on Cloudflare, Vercel, Docker and Node.js](https://img.shields.io/badge/runs%20on-Cloudflare%20%C2%B7%20Vercel%20%C2%B7%20Docker%20%C2%B7%20Node.js-18181b.svg)](#-self-hosting)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-5b4cf5.svg)](CONTRIBUTING.md)
 
@@ -39,7 +39,7 @@ Don't want to host it yourself? [OpenRev Cloud](https://openrev.si) runs it for 
   <tr>
     <td width="33%" valign="top">
       <h4>💸 Revenue by source</h4>
-      Stripe, Lemon Squeezy, Polar, Paddle, Shopify and 6 more built in, plus any other system through a custom webhook or the Payments API.
+      Stripe, Lemon Squeezy, Polar, Paddle, Shopify, RevenueCat and 6 more built in, plus any other system through a custom webhook or the Payments API.
     </td>
     <td width="33%" valign="top">
       <h4>📈 Profit after costs</h4>
@@ -53,14 +53,14 @@ Don't want to host it yourself? [OpenRev Cloud](https://openrev.si) runs it for 
   <tr>
     <td valign="top">
       <h4>🤖 Ask ChatGPT or Claude</h4>
-      Sign in from your assistant and ask about your numbers. It can only read. AI traffic has its own channel in your reports.
+      Sign in from your assistant and ask about your numbers. It only reads, unless you allow more. AI traffic has its own channel in your reports.
     </td>
     <td valign="top">
       <h4>🩺 What to fix next</h4>
       Broken, slow and lost pages, the worst first. Page speed, session replay and heatmaps are there when you turn them on.
     </td>
     <td valign="top">
-      <h4>🪶 A 4.5 kB script</h4>
+      <h4>🪶 A 4.7 kB script</h4>
       Cookies, cookieless, or cookieless until consent. No third-party trackers. Coming from DataFast? It understands your existing calls.
     </td>
   </tr>
@@ -215,10 +215,12 @@ A live globe, the visitors on your site right now with a buyer-intent score, and
 | Area | What you get |
 |---|---|
 | **Traffic** | Goals from JavaScript, HTML attributes, scrolling or your server, with properties. UTM parameters, `?ref=` links, entry and exit pages, outbound links, cities, browsers and devices, all as filters. |
-| **Search, social and AI** | [Google Search Console](docs/features/search-console.md) keywords with an estimate of their revenue (beta). [Posts on 𝕏 (beta) and Hacker News](docs/features/social.md) with the visitors and revenue each one brings. [AI crawlers](docs/features/ai-crawlers.md) and the pages they read, reported by your server. |
+| **[Forms](docs/features/forms.md)** | Ask buyers "How did you hear about us?" right after a sale. See the revenue of each answer, next to the source OpenRev tracked. Your own questions work too. |
+| **[A/B tests](docs/features/tests.md)** | Show half of your visitors a new version of a page, and see which one brings more buyers. Change texts and pictures by pointing at your page, without a developer. Feature flags are included. |
+| **Search, social and AI** | [Google Search Console](docs/features/search-console.md) keywords with an estimate of their revenue (beta). [Posts on 𝕏 (beta) and Hacker News](docs/features/social.md) with the visitors and revenue each one brings. [AI crawlers](docs/features/ai-crawlers.md) and the pages they read, reported by your server, next to the visitors and revenue that AI assistants send to each page. |
 | **Mobile apps** (beta) | SDKs for [iPhone, iPad and Mac](docs/tracking/ios-and-mac.md), [Android](docs/tracking/android.md), and [React Native and Expo](docs/tracking/mobile-apps.md). Funnels from the website into the app, and [which ad or link led to an install](docs/tracking/app-installs.md). |
-| **[Alerts](docs/features/alerts.md)** | Sales and refunds with their source and journey, goals, traffic spikes, new problems, and daily or weekly digests, to Slack, Discord, Telegram, email or a webhook. |
-| **[Team and sharing](docs/features/team-and-sharing.md)** | Unlimited websites and members, with a "Can see revenue" permission for each member. Public dashboards that hide personal data, and revenue too if you choose. A [live badge](docs/features/live-badge.md) for your site. |
+| **[Alerts](docs/features/alerts.md)** | Sales and refunds with their source and journey, goals, answers to forms, traffic spikes, new problems, and daily or weekly digests, to Slack, Discord, Telegram, email or a webhook. |
+| **[Team and sharing](docs/features/team-and-sharing.md)** | Unlimited websites and members, with a "Can see revenue" permission for each member. Public dashboards that hide personal data, and revenue too if you choose. A share link of its own for each client, with the tabs you pick. A [live badge](docs/features/live-badge.md) for your site, and [public numbers](docs/features/public-numbers.md) read from your payment provider. |
 | **[Selling your business](docs/features/seller-report.md)** | A dated report for a buyer: revenue by month and channel, and what stands behind every number. It names no customers. |
 | **Your data** | History from [Plausible or Google Analytics 4 (beta)](docs/guides/import-history.md), and CSV export. On [busy websites](docs/self-hosting/busy-websites.md), daily totals can replace the visits of old days. |
 | **Tracking options** | Subdomains and [cross-domain](docs/tracking/cross-domain.md) tracking, a [proxy](docs/tracking/proxy.md) through your own domain, and [exclusions](docs/tracking/exclusions.md) by IP address, path, country, hostname or browser. |
@@ -238,8 +240,11 @@ A live globe, the visitors on your site right now with a buyer-intent score, and
 | [Paystack](docs/revenue/paystack.md) | Charges, refunds | ✅ (beta) |
 | [Razorpay](docs/revenue/razorpay.md) | Payments, subscriptions, invoices, refunds | |
 | [WooCommerce](docs/revenue/woocommerce.md) | Orders, refunds | |
+| [RevenueCat](docs/revenue/revenuecat.md) (beta) | App subscriptions, renewals, one-time purchases, refunds | |
 | **Anything else** | [Custom webhook](docs/revenue/custom-provider.md): map JSON paths and a signature for any provider | |
 | **Your backend** | [`POST /api/v1/payments`](docs/api/README.md#payments) | |
+
+With Stripe, Polar, Paddle and Dodo Payments, paste one key and OpenRev makes the webhook itself. For every provider, you can also add the webhook by hand.
 
 Connect several providers to the same website. Webhook retries are recorded once, refunds inherit the attribution of the payment they refund, and payments that can't be linked to a visit still count toward your totals, as *Unattributed*. Test payments stay out of your reports.
 
@@ -272,7 +277,7 @@ No access to your checkout code? The tracker can tag Stripe Payment Links, Lemon
 
 ## 🤖 For developers and AI agents
 
-**ChatGPT, Claude and other assistants.** [Paste your instance's `/mcp` address and sign in](docs/guides/assistants.md), then ask *"Which channels brought the most revenue last month?"* or *"Show me the journey of my last 5 customers"*. You choose the websites it can read, and it can't change anything. Other MCP clients use an API key:
+**ChatGPT, Claude and other assistants.** [Paste your instance's `/mcp` address and sign in](docs/guides/assistants.md), then ask *"Which channels brought the most revenue last month?"* or *"Show me the journey of my last 5 customers"*. You choose the websites it can read. It can't change anything unless you allow it. Other MCP clients use an API key:
 
 ```bash
 claude mcp add --transport http openrev https://analytics.example.com/mcp \
@@ -349,7 +354,7 @@ Migrations run on start-up, and IP geolocation works out of the box (from Cloudf
 
 ```mermaid
 flowchart LR
-    T["Tracker<br/>(4.5 kB, your site)"] -- "events" --> S
+    T["Tracker<br/>(4.7 kB, your site)"] -- "events" --> S
     P["Payment providers"] -- "webhooks" --> S
     C["Google Ads, Meta Ads,<br/>Search Console"] -- "costs and keywords" --> S
     S["OpenRev server<br/>Hono + TypeScript"] --> DB[("D1, SQLite<br/>or PostgreSQL")]

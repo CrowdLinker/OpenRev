@@ -5,7 +5,8 @@ import type { Runtime } from "../src/server/context";
 import { limitQueries } from "../src/server/db/query-budget";
 import type { Database } from "../src/server/db/types";
 import { startOfLocalDay } from "../src/server/lib/time";
-import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
+import { reached } from "../src/dashboard/lib/heat";
+import { createApiKey, createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { forgetPictures, MAX_PICTURES, purgePictures } from "../src/server/services/heat-pictures";
 import { DAILY_VIEWS, deleteOldHeat, foldAll, foldViews, forgetRates, GIVE_UP_DAYS, heatmap, isTarget, MAX_PLACES, MAX_ROWS, nextRate } from "../src/server/services/heatmap";
 import { erasePerson } from "../src/server/services/erase";
@@ -570,6 +571,111 @@ describe.each([
     expect([blind.status, JSON.stringify(blind.json).includes("buyers"), blind.json.views]).toEqual([200, false, { all: 1 }]);
     await configure({ viewers: true });
     expect((await get("viewer")).json.views).toEqual({ all: 1, buyers: 1 });
+  });
+
+  /** The totals as the API gives them to a member's key, and as the assistant's tool does. */
+  const totals = async (as: string, params: Record<string, string> = { path: "/" }) => {
+    const { key } = await createApiKey(db, { userId: as, siteId: "site", name: "k" });
+    const Authorization = `Bearer ${key}`;
+    const res = await app.request(`http://openrev.test/api/v1/heatmaps?${new URLSearchParams(params)}`, { headers: { Authorization } });
+    const rpc = await app.request("http://openrev.test/mcp", { method: "POST", headers: { Authorization, "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_heatmap", arguments: params } }) });
+    const { result } = (await rpc.json()) as { result: { isError?: boolean; content: { text: string }[] } };
+    const json = (await res.json()) as Record<string, any>;
+    const said = result.content[0].text;
+    return { key, status: res.status, json, data: json.data, text: said, tool: result.isError ? null : (JSON.parse(said) as Record<string, any>) };
+  };
+
+  it("gives the totals to keys and assistants: the same as in the dashboard, with 20 places of each kind", async () => {
+    for (const id of ["a", "b", "c"]) await open(id);
+    await open("e", "/", { "User-Agent": PHONE });
+    await open("a", "/b");
+    await pay("a");
+    const places = Array.from({ length: 25 }, (_, i) => [`#a${i}@0.0/1.1`, 30 - i]);
+    await send("a", { depth: 10, click: places, rage: [[BUY, 1]] });
+    await send("b", { depth: 3, dead: [[BUY, 4]] });
+    await send("c", { depth: 3 });
+    await send("e", { depth: 2 }, { "User-Agent": PHONE });
+    await send("a", { view: "another1", href: "https://site.example.com/b" });
+
+    const shown = (await get("owner")).json;
+    for (const old of [false, true]) {
+      if (old) {
+        await age(8);
+        while (await foldViews(rt));
+      }
+      const { status, data, tool, json } = await totals("owner", { path: "/", period: "30d" });
+      expect(status).toBe(200);
+      expect(tool).toMatchObject(data);
+      expect(tool!.range).toEqual(json.range);
+      expect(data).toMatchObject({ on: true, path: "/", device: "desktop", page_views: shown.views, devices: shown.devices, few: true, few_buyers: true });
+      expect(data.page_views).toEqual({ all: 3, buyers: 1 });
+      for (const [kind, name] of [["click", "clicks"], ["rage", "rage_clicks"], ["dead", "dead_clicks"]]) {
+        const all = shown.places.filter((p: { kind: string }) => p.kind === kind) as { target: string; all: number; buyers: number }[];
+        const sum = (list: { all: number; buyers: number }[]) => ({ all: list.reduce((n, p) => n + p.all, 0), buyers: list.reduce((n, p) => n + p.buyers, 0) });
+        expect(data[name], name).toMatchObject(sum(all));
+        expect(data[name].places).toEqual(all.slice(0, 20).map((p) => ({ place: p.target, all: p.all, buyers: p.buyers })));
+        expect(data[name].elsewhere).toEqual(sum(all.slice(20)));
+      }
+      expect([data.clicks.places.length, data.clicks.elsewhere.all]).toEqual([20, 10 + 9 + 8 + 7 + 6 + 4]);
+      expect(data.scroll.map((s: { share: number }) => s.share)).toEqual(reached(shown.depth, "all"));
+      expect(data.scroll.map((s: { share_of_buyers: number }) => s.share_of_buyers)).toEqual(reached(shown.depth, "buyers"));
+      expect([data.scroll[0], data.scroll[9]]).toEqual([{ down: 0, share: 1, share_of_buyers: 1 }, { down: 90, share: 1 / 3, share_of_buyers: 1 }]);
+    }
+    const phone = (await totals("owner", { path: "/", period: "30d", device: "mobile" })).data;
+    expect(phone).toMatchObject({ device: "mobile", page_views: { all: 1, buyers: 0 } });
+    expect(phone.scroll[0]).toEqual({ down: 0, share: 1, share_of_buyers: null });
+    expect((await totals("owner", { period: "30d" })).data).toEqual({ on: true, pages: [{ path: "/", page_views: 4, few: true }, { path: "/b", page_views: 1, few: true }] });
+    // A page nobody opened, and a device there isn't.
+    expect((await totals("owner", { path: "/none" })).data).toMatchObject({ page_views: { all: 0 }, few: true, scroll: [], clicks: { all: 0, places: [] } });
+    const watch = await totals("owner", { path: "/", device: "watch" });
+    expect([watch.status, watch.tool, watch.text]).toEqual([400, null, "Unknown device. Use desktop, mobile, tablet."]);
+    // Enough page views aren't marked.
+    await db.run("UPDATE heat_totals SET others = 49 WHERE kind = 'view' AND path = '/b'");
+    await db.run("UPDATE heat_totals SET buyers = 1 WHERE kind = 'view' AND path = '/b'");
+    expect((await totals("owner", { path: "/b", period: "30d" })).data).toMatchObject({ page_views: { all: 50, buyers: 1 }, few: false, few_buyers: true });
+  });
+
+  it("gives the totals to the same people as the dashboard, and never a recording or a picture", async () => {
+    const picture = (await open("a")).picture;
+    expect(picture).toBe(true);
+    await pay("a");
+    const { json } = await post("/api/replay", { sessionId: uuid("sa"), href: "https://site.example.com/" });
+    await post(`/api/heat/${json.picture}`, await zipped("page"));
+    await send("a");
+    expect((await get("owner")).json.picture.id).toBe(json.picture);
+    const owner = await totals("owner");
+    expect(owner.status).toBe(200);
+    for (const text of [JSON.stringify(owner.json), owner.text]) expect(text).not.toMatch(new RegExp(`${json.picture}|picture"|taken_at|view_id|session|visitor_id`));
+    for (const path of ["", "?path=/", `/pictures/${json.picture}`]) expect([path, (await get("", path, { Authorization: `Bearer ${owner.key}` })).status]).not.toEqual([path, 200]);
+    const asKey = (path: string) => app.request(`http://openrev.test${path}`, { headers: { Authorization: `Bearer ${owner.key}` } });
+    for (const path of [`/api/v1/heatmaps/pictures/${json.picture}`, "/api/v1/recordings", "/api/sites/site/replay/recordings"]) expect([path, (await asKey(path)).status >= 400]).toEqual([path, true]);
+
+    // Someone who can't see revenue: nothing says that anyone bought, and `all` is the same.
+    const blind = await totals("blind");
+    expect(blind.data.page_views).toEqual({ all: 1 });
+    expect(blind.data.clicks).toEqual({ all: 2, places: [{ place: BUY, all: 2 }], elsewhere: { all: 0 } });
+    expect(blind.data.scroll[0]).toEqual({ down: 0, share: 1 });
+    expect(JSON.stringify(blind.json)).not.toMatch(/buyers|others/);
+    expect(JSON.stringify({ ...blind.tool, note: "" })).not.toMatch(/buyers|others/);
+    expect(blind.tool!.note).toMatch(/Revenue is left out/);
+
+    const closed = await totals("viewer");
+    expect([closed.status, closed.tool, closed.data]).toEqual([403, null, undefined]);
+    expect([closed.text, closed.json.error.message]).toEqual(Array(2).fill("Only owners and admins can see heatmaps of this website. They can let viewers in under Settings → Session replay."));
+    expect((await totals("viewer", {})).status).toBe(403);
+    await configure({ viewers: true });
+    expect((await totals("viewer")).data.page_views).toEqual({ all: 1, buyers: 1 });
+  });
+
+  it("says that heatmaps are off, with the numbers from before", async () => {
+    await open("a");
+    await send("a");
+    await configure({ heatmaps: false });
+    for (const params of [{}, { path: "/" }] as Record<string, string>[]) {
+      const { data, tool } = await totals("owner", params);
+      for (const answer of [data, tool]) expect(answer).toMatchObject({ on: false, message: expect.stringMatching(/^Heatmaps are off for this website.*Settings → Session replay/) });
+    }
+    expect((await totals("owner")).data.page_views.all).toBe(1);
   });
 
   it("keeps a page view with its visitor when they consent and get another id", async () => {

@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
@@ -116,6 +116,50 @@ describe.each(DATABASES)("Polar products to count (%s)", (_name, makeDb) => {
     // An ignored delivery is still a healthy one.
     const listed = (await call(`/api/sites/${siteId}/integrations`)).json.integrations[0];
     expect(listed).toMatchObject({ last_error: null, missing: [] });
+  });
+
+  it("shows the last sale left out, by name, and lets a refund follow its sale after the list changed", async () => {
+    const shown = async () => (await call(`/api/sites/${siteId}/integrations`)).json.integrations[0];
+    expect((await shown()).left_out).toMatchObject({ products: [{ id: APP_B, name: "Pro" }] });
+    const only = (productIds: string) => call(`/api/sites/${siteId}/integrations/${integrationId}`, { method: "PATCH", body: { config: { productIds } } });
+    expect(await only(APP_A_YEARLY)).toMatchObject({ status: 200, json: { integration: { config: { productIds: APP_A_YEARLY } } } });
+    expect((await webhook("order.refunded", order("ord_a1", APP_A, { status: "refunded", refunded_amount: 2400 }))).json).toMatchObject({ payments: 1 });
+    expect((await payments()).find((p) => p.type === "refund")).toMatchObject({ amount: -2400 });
+    await only(`${APP_A}\n${APP_A_YEARLY}`);
+  });
+
+  it("imports a refund of a stored sale after the list changed", async () => {
+    await webhook("order.paid", order("ord_old", APP_A));
+    const before = (await rt.db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ?", [integrationId]))!.config;
+    const edit = (config: object) => call(`/api/sites/${siteId}/integrations/${integrationId}`, { method: "PATCH", body: { config } });
+    expect((await edit({ productIds: APP_B, accessToken: "polar_oat_x" })).status).toBe(200);
+    const items = [order("ord_old", APP_A, { status: "refunded", refunded_amount: 2400 }), order("ord_other", APP_A_YEARLY, { status: "refunded", refunded_amount: 2400 })];
+    vi.stubGlobal("fetch", async (url: string) => {
+      const wanted = new URL(url).searchParams.getAll("product_id");
+      return Response.json({ items: items.filter((o) => !wanted.length || wanted.includes(o.product_id)), pagination: { max_page: 1 } });
+    });
+    try {
+      expect((await call(`/api/sites/${siteId}/integrations/${integrationId}/import`, { body: {} })).status).toBe(200);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const ids = (await payments()).map((p) => p.transaction_id);
+    expect(ids).toContain("refund_ord_old");
+    expect(ids.filter((id) => id.includes("ord_other"))).toEqual([]);
+    await rt.db.run("DELETE FROM payments WHERE transaction_id IN ('ord_old', 'refund_ord_old')");
+    await rt.db.run("UPDATE integrations SET config = ? WHERE id = ?", [before, integrationId]);
+  });
+
+  it("ends a subscription here with its first order for another app's product", async () => {
+    const subscribed = async () => (await call(`/api/sites/${siteId}/stats/mrr?period=30d`)).json.summary.subscribers;
+    const monthly = (id: string, product: string, days: number, reason: string) =>
+      webhook("order.paid", order(id, product, { billing_reason: reason, subscription_id: "sub_move", created_at: new Date(Date.now() - days * 86_400_000).toISOString(), subscription: { recurring_interval: "month" } }));
+    const before = await subscribed();
+    await monthly("ord_m1", APP_A, 10, "subscription_create");
+    expect(await subscribed()).toBe(before + 1);
+    expect((await monthly("ord_m2", APP_B, 5, "subscription_update")).json).toMatchObject({ payments: 0 });
+    expect(await subscribed()).toBe(before);
+    await rt.db.run("DELETE FROM payments WHERE subscription_id = 'sub_move'");
   });
 
   it("rejects an invalid edit without touching the saved list, and counts every product again once it's cleared", async () => {

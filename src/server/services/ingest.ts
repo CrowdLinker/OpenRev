@@ -1,3 +1,4 @@
+import { CLICK_ID_PARAMS, hashWithoutClickIds } from "../../shared/click-ids";
 import type { Runtime } from "../context";
 import type { Statement } from "../db/types";
 import { isBot } from "../lib/bots";
@@ -5,16 +6,19 @@ import { sha256Hex } from "../lib/crypto";
 import { normalizeGeo, type GeoInfo } from "../lib/geo";
 import { isValidClientId, randomToken, uuid } from "../lib/ids";
 import { adIds } from "../lib/ad-ids";
-import { classify, CLICK_ID_PARAMS } from "../lib/referrers";
+import { classify } from "../lib/referrers";
 import { parseUserAgent, type UserAgentInfo } from "../lib/ua";
 import { clampString, ipMatches, isEmail, matchPath, sanitizeGoalName, sanitizeProps } from "../lib/validate";
 import { unnameErased, wasErased } from "./erase";
 import { askAboutInstall, isRecorded, readInstall, type IncomingInstall } from "./installs";
 import { notifyGoal } from "./notify";
-import { attachVisitorToPayments } from "./payments";
+import { adoptErrors, recordErrors } from "./page-errors";
+import { attachVisitorToPayments, VISIT_EXISTS } from "./payments";
 import { lateGoalStatements } from "./rollups";
 import { recordSpeed } from "./speed";
 import { appAllowed, getSiteCached, hostAllowed, siteHosts, type Site } from "./sites";
+import { goalReached, joinSeen, recordSeen } from "./test-recording";
+import { errorOnPage, mayBeGone } from "./test-page";
 
 /** Avatar URLs are shown in the dashboard, so only keep plain https:// image links. */
 function imageUrl(value: unknown): string | null {
@@ -50,6 +54,9 @@ export interface IncomingEvent {
   url?: string;
   /** What each page measured (type=speed): services/speed.ts */
   pages?: unknown;
+  /** What failed on the page, and how many more there were (type=errors): services/page-errors.ts */
+  errors?: unknown;
+  left?: unknown;
   // identify
   userId?: string;
   email?: string;
@@ -59,8 +66,15 @@ export interface IncomingEvent {
   ref?: string;
   /** hash-based routing: include location.hash in the path */
   hash?: boolean;
+  /** They came back to a tab that was open: whatever brought them there did so before. */
+  back?: boolean;
   /** Sent by the app SDKs with app://<app id>/<screen> URLs. */
   app?: { version?: unknown; os?: unknown; osVersion?: unknown; device?: unknown };
+  /** Which tests they saw, and how many milliseconds ago (type=tests, tracker/tests.ts). */
+  tests?: unknown;
+  ago?: unknown;
+  /** 1: the versions came too late to show one. */
+  late?: unknown;
   /** The event's own id, from the app SDKs: they send an event again when no answer came back, and it counts once. */
   id?: string;
   /** From the app SDKs, once per install (type=install). */
@@ -75,11 +89,13 @@ export interface RequestMeta {
   geo: GeoInfo | null;
   /** True for server-side API calls (skip bot and hostname checks). */
   trusted?: boolean;
+  /** Do Not Track or Global Privacy Control. Only errors ask for it here: the other optional parts have their own requests. */
+  optedOut?: boolean;
 }
 
 export type IngestResult = { ok: true; visitorId: string; sessionId: string } | { ok: false; reason: string };
 
-const VALID_TYPES = new Set(["pageview", "goal", "engagement", "identify", "payment", "outbound", "consent", "install", "speed"]);
+const VALID_TYPES = new Set(["pageview", "goal", "engagement", "identify", "payment", "outbound", "consent", "install", "speed", "errors", "tests"]);
 
 /** `isApp`: the app SDKs encode "?", "#" and "%" in a screen's name, as they aren't part of an address there. */
 export function normalizePath(url: URL, includeHash: boolean, isApp = false): string {
@@ -90,8 +106,17 @@ export function normalizePath(url: URL, includeHash: boolean, isApp = false): st
     /* keep encoded */
   }
   if (path.length > 1 && path.endsWith("/")) path = path.slice(0, -1);
-  if (includeHash && url.hash && url.hash.length > 1) path += url.hash;
+  if (includeHash && url.hash && url.hash.length > 1) path += hashWithoutClickIds(url.hash);
   return path.slice(0, 500);
+}
+
+/** The names a page has for the lists of pages of forms and tests. */
+export function pathsOf(href: string): string[] {
+  if (!URL.canParse(href)) return [];
+  const url = new URL(href);
+  const path = normalizePath(url, true);
+  // A page in the hash counts with and without what comes after its "?", as in the browser (tracker/forms.ts).
+  return [path, path.replace(/(#[^?]*)\?.*/, "$1"), normalizePath(url, false)];
 }
 
 /** Daily rotating salt for cookieless visitor ids. */
@@ -147,6 +172,18 @@ export function isExcluded(site: Site, hostname: string, path: string, meta: Req
  */
 const IDENTITY_FIELDS = ["user_id", "name", "email", "image", "props"];
 
+/**
+ * Whether `owner` is the cookieless id of the browser that sent this, on the day its visit started: today or yesterday,
+ * as a visit that began before UTC midnight belongs to yesterday's id.
+ */
+export async function isCookielessVisitor(rt: Runtime, site: Site, meta: RequestMeta, owner: string, startedAt: number, now: number): Promise<boolean> {
+  const day = (t: number) => new Date(t).toISOString().slice(0, 10);
+  return (
+    owner === (await cookielessVisitorId(rt, site, meta, now)) ||
+    (day(startedAt) === day(now - 86_400_000) && owner === (await cookielessVisitorId(rt, site, meta, startedAt)))
+  );
+}
+
 async function adoptConsentedVisitor(rt: Runtime, site: Site, body: IncomingEvent, meta: RequestMeta, now: number): Promise<IngestResult> {
   const visitorId = body.visitorId;
   const sessionId = body.sessionId;
@@ -158,12 +195,7 @@ async function adoptConsentedVisitor(rt: Runtime, site: Site, body: IncomingEven
   if (!session || session.visitor_id === visitorId) return { ok: true, visitorId, sessionId };
   const owner = session.visitor_id;
   const startedAt = Number(session.started_at);
-  const day = (t: number) => new Date(t).toISOString().slice(0, 10);
-  // A session that began before UTC midnight belongs to yesterday's cookieless id.
-  const ownedHere =
-    owner === (await cookielessVisitorId(rt, site, meta, now)) ||
-    (day(startedAt) === day(now - 86_400_000) && owner === (await cookielessVisitorId(rt, site, meta, startedAt)));
-  if (!ownedHere) return { ok: true, visitorId, sessionId };
+  if (!(await isCookielessVisitor(rt, site, meta, owner, startedAt, now))) return { ok: true, visitorId, sessionId };
   // Every update checks the owner, so if two consent requests race for the session only the first one moves anything.
   const counts = `UPDATE visitors SET sessions = (SELECT COUNT(*) FROM sessions s WHERE s.site_id = visitors.site_id AND s.visitor_id = visitors.id)
                   WHERE site_id = ? AND id IN (?, ?)`;
@@ -184,6 +216,8 @@ async function adoptConsentedVisitor(rt: Runtime, site: Site, body: IncomingEven
     { sql: "UPDATE replay_recordings SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
     { sql: "UPDATE heat_views SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
     { sql: "UPDATE heat_pictures SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
+    adoptErrors(site.id, sessionId, owner, visitorId),
+    { sql: "UPDATE form_responses SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND session_id = ?", params: [visitorId, site.id, owner, sessionId] },
     {
       // Customers whose payments just moved: their renewals belong to the consenting visitor too.
       sql: `UPDATE customers SET visitor_id = ? WHERE site_id = ? AND visitor_id = ? AND EXISTS (
@@ -197,6 +231,7 @@ async function adoptConsentedVisitor(rt: Runtime, site: Site, body: IncomingEven
             WHERE site_id = ? AND id = ? AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND site_id = ? AND visitor_id = ?)`,
       params: [...IDENTITY_FIELDS.flatMap(() => [site.id, owner]), site.id, visitorId, sessionId, site.id, visitorId],
     },
+    ...joinSeen(site, visitorId),
     { sql: counts, params: [site.id, visitorId, owner] },
     {
       sql: `DELETE FROM visitors WHERE site_id = ? AND id = ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE site_id = ? AND visitor_id = ?)`,
@@ -250,6 +285,15 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
 
   if (type === "install" && !isApp) return { ok: false, reason: "not_an_app" };
   if (type === "speed") return recordSpeed(rt, site, body, now);
+  if (type === "errors") {
+    if (isApp || !url) return { ok: false, reason: "invalid_url" };
+    return recordErrors(rt, site, body, { url, page: hostname === site.domain ? path : hostname + path, optedOut: meta.optedOut }, now);
+  }
+  if (type === "tests") {
+    // Someone who asks not to be tracked still gets a version, but isn't counted.
+    if (isApp || meta.optedOut) return { ok: false, reason: isApp ? "invalid_url" : "opted_out" };
+    return recordSeen(rt, site, body, { tests: body.tests, ago: body.ago, latePaths: body.late === 1 ? pathsOf(String(body.href)) : [] }, now);
+  }
   if (type === "consent") return adoptConsentedVisitor(rt, site, body, meta, now);
 
   // ---- identity ----------------------------------------------------------
@@ -326,7 +370,7 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
     const clickIds = CLICK_ID_PARAMS.filter((p) => params?.has(p));
     const attr = meta.trusted && !body.referrer
       ? classify({ utm, ref })
-      : classify({ referrer: body.referrer, ownHosts: siteHosts(site), utm, clickIds, inApp: ua.inApp, ref });
+      : classify({ referrer: body.referrer, ownHosts: siteHosts(site), utm, clickIds, inApp: body.back ? null : ua.inApp, ref });
     statements.push({
       sql: `INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, duration, pageviews, goals, is_new,
               entry_page, exit_page, hostname, referrer, referrer_domain, source, channel,
@@ -400,14 +444,16 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
   let afterCommit: (() => Promise<unknown>) | null = null;
   switch (type) {
     case "pageview": {
-      statements.push(eventInsert(site.id, sessionId, visitorId, now, "pageview", null, path, hostname, null, eventId, isApp ? null : pageStatus(body.status)));
+      const status = isApp ? null : pageStatus(body.status);
+      statements.push(eventInsert(site.id, sessionId, visitorId, now, "pageview", null, path, hostname, null, eventId, status));
+      if (mayBeGone(site, path, status)) afterCommit = async () => rt.waitUntil(errorOnPage(rt, site, path, now).catch((err) => console.error("[openrev] looking at a test's second page failed:", err)));
       break;
     }
     case "goal": {
       const name = sanitizeGoalName(body.name);
       if (!name) return { ok: false, reason: "invalid_goal_name" };
       const props = sanitizeProps(body.props);
-      statements.push(eventInsert(site.id, sessionId, visitorId, now, "goal", name, path, hostname, props, eventId));
+      statements.push(eventInsert(site.id, sessionId, visitorId, now, "goal", name, path, hostname, props, eventId), ...goalReached(site, { name, visitorId, sessionId, ts: now }));
       const sid = sessionId;
       afterCommit = async () => rt.waitUntil(notifyGoal(rt, site, name, visitorId, sid).catch(() => {}));
       break;
@@ -419,7 +465,8 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       break;
     }
     case "outbound": {
-      const dest = clampString(body.url, 500);
+      // Without what follows `?` and `#`, as our script sends it: that can tell who someone is.
+      const dest = clampString(typeof body.url === "string" ? body.url.split(/[?#]/, 1)[0] : null, 500);
       if (!dest) return { ok: false, reason: "missing_url" };
       statements.push(eventInsert(site.id, sessionId, visitorId, now, "outbound", dest, path, hostname, null, eventId));
       break;
@@ -474,9 +521,10 @@ export async function ingestEvent(rt: Runtime, body: IncomingEvent, meta: Reques
       if (await wasErased(db, site.id, { visitorId, email })) break;
       if (ref) {
         statements.push({
-          sql: `INSERT INTO checkout_refs (site_id, ref, visitor_id, session_id, created_at) VALUES (?, ?, ?, ?, ?)
+          sql: `INSERT INTO checkout_refs (site_id, ref, visitor_id, session_id, created_at)
+                SELECT ?, ?, ?, ?, CAST(? AS BIGINT) WHERE ${VISIT_EXISTS}
                 ON CONFLICT (site_id, ref) DO NOTHING`,
-          params: [site.id, ref, visitorId, sessionId, now],
+          params: [site.id, ref, visitorId, sessionId, now, sessionId, site.id],
         });
       }
       if (email) {
@@ -523,8 +571,9 @@ function eventInsert(
   status: number | null = null,
 ): Statement {
   return {
-    sql: "INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, name, path, hostname, props, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    params: [id ?? uuid(), siteId, sessionId, visitorId, ts, type, name, path, hostname, props ? JSON.stringify(props) : null, status],
+    sql: `INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, name, path, hostname, props, status)
+          SELECT ?, ?, ?, ?, CAST(? AS BIGINT), ?, ?, ?, ?, ?, CAST(? AS INTEGER) WHERE ${VISIT_EXISTS}`,
+    params: [id ?? uuid(), siteId, sessionId, visitorId, ts, type, name, path, hostname, props ? JSON.stringify(props) : null, status, sessionId, siteId],
   };
 }
 
@@ -575,7 +624,7 @@ export async function identifyVisitor(
 export async function recordServerGoal(
   rt: Runtime,
   site: Site,
-  goal: { name: string; visitorId?: string | null; props?: Record<string, unknown> | null; timestamp?: number | null },
+  goal: { name: string; visitorId?: string | null; props?: Record<string, unknown> | null; timestamp?: number | null; eventId?: string | null },
 ): Promise<IngestResult> {
   const name = sanitizeGoalName(goal.name);
   if (!name) return { ok: false, reason: "invalid_goal_name" };
@@ -586,6 +635,8 @@ export async function recordServerGoal(
   );
   // Goals belong to a visit: without one we'd have to invent a "Direct" session, which would distort stats.
   if (!last) return { ok: false, reason: "unknown_visitor" };
+  const id = goal.eventId ? `${site.id}:${goal.eventId.slice(0, 200)}:${name}` : null;
+  if (id && (await rt.db.first("SELECT id FROM events WHERE id = ?", [id]))) return { ok: true, visitorId: goal.visitorId, sessionId: last.id };
   const ts = goal.timestamp ?? Date.now();
   const props = sanitizeProps(goal.props);
   const late =
@@ -594,8 +645,10 @@ export async function recordServerGoal(
       : { before: [], after: [] };
   await rt.db.batch([
     ...late.before,
-    eventInsert(site.id, last.id, goal.visitorId, ts, "goal", name, last.exit_page ?? "/", last.hostname ?? site.domain, props),
+    // First the visit: erasing the visitor then waits for the goal, and finds it.
     { sql: "UPDATE sessions SET goals = goals + 1 WHERE id = ?", params: [last.id] },
+    eventInsert(site.id, last.id, goal.visitorId, ts, "goal", name, last.exit_page ?? "/", last.hostname ?? site.domain, props, id),
+    ...goalReached(site, { name, visitorId: goal.visitorId, sessionId: last.id, ts }),
     ...late.after,
   ]);
   return { ok: true, visitorId: goal.visitorId, sessionId: last.id };

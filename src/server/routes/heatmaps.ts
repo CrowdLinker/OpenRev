@@ -1,13 +1,14 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import type { AppEnv } from "../context";
+import type { AppEnv, Runtime } from "../context";
 import { RateLimiter } from "../lib/rate-limit";
 import { addPicture, deletePicture, readPicture, type Device } from "../services/heat-pictures";
-import { addView, heatmap, heatPages, heatRules, type ViewInput } from "../services/heatmap";
-import { MAX_PART_BYTES, replaySettings } from "../services/replay";
-import { buildStatsQuery, fail, siteForUser } from "./helpers";
+import { addView, heatAnswer, heatPagesAnswer, heatRules, heatTotals, type ViewInput } from "../services/heatmap";
+import { MAX_PART_BYTES, mayWatch } from "../services/replay";
+import type { Role, Site } from "../services/sites";
+import { buildStatsQuery, fail, rangeInfo, siteForUser } from "./helpers";
 import { optedOut, requestMeta } from "./public";
-import { cors, watcher } from "./replay";
+import { cors, demoViewer, watcher } from "./replay";
 
 /** Page views and pictures per address. An office behind one address stays well under it. */
 const SENDS = 600;
@@ -57,23 +58,31 @@ export function heatmapUploadRoutes() {
 
 const DEVICES = ["desktop", "mobile", "tablet"];
 
+/** Reading heatmaps, for whoever `access` lets in (`file`: it's about a picture's file). */
+function readRoutes(app: Hono<AppEnv>, access: (c: Context<AppEnv>, file?: boolean) => Promise<{ site: Site; canSeeRevenue: boolean }>) {
+  app.get("/", async (c) => {
+    const { site, canSeeRevenue } = await access(c);
+    const rt = c.get("rt");
+    const query = c.req.query();
+    const { range } = await buildStatsQuery(rt.db, site, query, { revenue: canSeeRevenue });
+    if (!query.path) return c.json(await heatPagesAnswer(rt, site, range));
+    const device = (DEVICES.includes(query.device) ? query.device : "desktop") as Device;
+    return c.json(await heatAnswer(rt, site, { range, path: query.path, device, revenue: canSeeRevenue }));
+  });
+
+  app.get("/pictures/:id", async (c) => {
+    const { site } = await access(c, true);
+    const data = await readPicture(c.get("rt"), site, c.req.param("id"));
+    if (!data) fail(404, "This picture was deleted");
+    // Hostile input: never shown as a page, only read by the dashboard's own code.
+    return c.body(data as Uint8Array<ArrayBuffer>, 200, { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment", "Content-Security-Policy": "default-src 'none'; sandbox", "X-Content-Type-Options": "nosniff" });
+  });
+}
+
 /** Heatmaps, under /api/sites/:siteId/heatmaps. The pictures come from visits: who may watch recordings sees them. */
 export function heatmapRoutes() {
   const app = new Hono<AppEnv>();
-  const access = (c: Context<AppEnv>) => watcher(c, "see heatmaps");
-
-  app.get("/", async (c) => {
-    const { site, canSeeRevenue } = await access(c);
-    const { db, config } = c.get("rt");
-    const query = c.req.query();
-    const { range } = await buildStatsQuery(db, site, query, { revenue: canSeeRevenue });
-    const on = replaySettings(site.settings).heatmaps;
-    if (!query.path) return c.json({ on, pages: await heatPages(db, site, range) });
-    const map = await heatmap(db, site, query.path.slice(0, 2048), (DEVICES.includes(query.device) ? query.device : "desktop") as Device, range, config.retentionDays);
-    // Who bought is revenue data.
-    const sum = <T extends { buyers: number; others: number }>({ buyers, others, ...rest }: T) => ({ ...rest, all: buyers + others, ...(canSeeRevenue ? { buyers } : {}) });
-    return c.json({ on, ...map, views: sum(map.views), depth: map.depth.map(sum), places: map.places.map(sum) });
-  });
+  readRoutes(app, (c) => watcher(c, "see heatmaps"));
 
   app.delete("/pictures/:id", async (c) => {
     const { site } = await siteForUser(c, c.req.param("siteId") ?? "", "admin");
@@ -81,13 +90,42 @@ export function heatmapRoutes() {
     return c.json({ ok: true });
   });
 
-  app.get("/pictures/:id", async (c) => {
-    const { site } = await access(c);
-    const data = await readPicture(c.get("rt"), site, c.req.param("id"));
-    if (!data) fail(404, "This picture was deleted");
-    // Hostile input: never shown as a page, only read by the dashboard's own code.
-    return c.body(data as Uint8Array<ArrayBuffer>, 200, { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment", "Content-Security-Policy": "default-src 'none'; sandbox", "X-Content-Type-Options": "nosniff" });
-  });
-
   return app;
+}
+
+/** Heatmaps on a demo instance's share link, under /api/share/:token/heatmaps. Reads only. */
+export function sharedHeatmapRoutes() {
+  const app = new Hono<AppEnv>();
+  readRoutes(app, async (c, file) => demoViewer(c, "heatmaps", file));
+  return app;
+}
+
+/** Why a key gets no heatmap totals: its user is a viewer, and viewers aren't let in. */
+const TOTALS_CLOSED = "Only owners and admins can see heatmaps of this website. They can let viewers in under Settings → Session replay.";
+
+/**
+ * The totals of heatmaps for an API key or an assistant: the same people as in the dashboard. Not through `watcher`, which
+ * refuses every key: recordings and pictures stay closed to them.
+ */
+export async function totalsFor(rt: Runtime, who: { site: Site; role: Role; canSeeRevenue: boolean }, ask: Record<"period" | "from" | "to" | "path" | "device", string | undefined>) {
+  const { site, role, canSeeRevenue } = who;
+  if (!mayWatch(role, site)) fail(403, TOTALS_CLOSED);
+  if (ask.device && !DEVICES.includes(ask.device)) fail(400, `Unknown device. Use ${DEVICES.join(", ")}.`);
+  const { period, from, to } = ask;
+  const q = await buildStatsQuery(rt.db, site, { period, from, to }, { revenue: canSeeRevenue });
+  // The totals are kept apart from the visits, so nothing limits the range as for other reports.
+  return { range: rangeInfo(q, "payments"), totals: await heatTotals(rt, site, { range: q.range, path: ask.path, device: (ask.device || "desktop") as Device, revenue: canSeeRevenue }) };
+}
+
+/** Heatmap totals in the public API. */
+export function addV1HeatRoutes(
+  app: Hono<AppEnv>,
+  { member, ok }: { member: (c: Context<AppEnv>) => Promise<{ site: Site; role: Role; canSeeRevenue: boolean }>; ok: (c: Context<AppEnv>, data: unknown, extra?: Record<string, unknown>) => Response },
+) {
+  app.get("/heatmaps", async (c) => {
+    const who = await member(c);
+    const get = (name: string) => c.req.query(name);
+    const { range, totals } = await totalsFor(c.get("rt"), who, { period: get("period"), from: get("from"), to: get("to"), path: get("path"), device: get("device") });
+    return ok(c, totals, { range });
+  });
 }

@@ -49,6 +49,7 @@ Options
       --by <metric>     Sort "top" by visitors (default), revenue or conversion
       --watch           Keep "live" open, refreshing every 5 seconds
       --dry-run         "crawls send": count what would be sent, send nothing
+      --ip              "crawls send": send the addresses in the log too, to find fake crawlers
       --json            Print the API's JSON
       --url <url>       OpenRev address (or OPENREV_URL)
       --key <key>       API key (or OPENREV_API_KEY)
@@ -70,6 +71,7 @@ const OPTIONS = {
   by: { type: "string" },
   watch: { type: "boolean" },
   "dry-run": { type: "boolean" },
+  ip: { type: "boolean" },
   json: { type: "boolean" },
   url: { type: "string" },
   key: { type: "string" },
@@ -117,7 +119,10 @@ export const TRACE_REASONS = {
   cookieless: "Cookieless mode",
   unknown: "Reason unknown",
 };
-const PROVIDERS = { lemonsqueezy: "Lemon Squeezy", woocommerce: "WooCommerce", dodo: "Dodo Payments" };
+/** The channels of ads (src/shared/ads.ts; a test compares the two). A source can have ads and free visits: "Google". */
+export const AD_CHANNELS = ["Paid Search", "Paid Social", "Paid Other", "Display"];
+const sourceOf = (row, none = "Direct") => (row.source ?? none) + (row.source && AD_CHANNELS.includes(row.channel) ? " · ad" : "");
+const PROVIDERS = { lemonsqueezy: "Lemon Squeezy", woocommerce: "WooCommerce", dodo: "Dodo Payments", revenuecat: "RevenueCat" };
 const providerName = (id) => PROVIDERS[id] ?? String(id).charAt(0).toUpperCase() + String(id).slice(1);
 const AD_PLATFORMS = { google_ads: "Google Ads", meta_ads: "Meta Ads", apple_ads: "Apple Ads", tiktok_ads: "TikTok Ads" };
 
@@ -498,7 +503,7 @@ async function cmdLive(ctx) {
       table(ctx.out, sessions, [
         { label: "Visitor", value: (s) => s.name || s.email || `${s.is_new ? "New" : "Returning"} visitor` },
         { label: "Page", value: (s) => s.page, flex: true },
-        { label: "Source", value: (s) => s.source ?? "Direct" },
+        { label: "Source", value: (s) => sourceOf(s) },
         { label: "Where", value: (s) => [s.city, s.country].filter(Boolean).join(", ") || "—" },
         { label: "Pages", value: (s) => num(s.pageviews), right: true },
         { label: "Seen", value: (s) => ago(s.last_seen_at), right: true },
@@ -509,7 +514,7 @@ async function cmdLive(ctx) {
       print();
       print(c.dim("  Payments in the last 24 hours"));
       for (const p of pays.slice(0, 5)) {
-        print(`  ${pad(c.green(money(p.revenue, res.currency ?? site.currency)), 12, true)}  ${p.name || p.email || "Customer"}  ${c.dim(`${p.source ?? "Direct"} · ${ago(p.ts)}`)}`);
+        print(`  ${pad(c.green(money(p.revenue, res.currency ?? site.currency)), 12, true)}  ${p.name || p.email || "Customer"}  ${c.dim(`${sourceOf(p)} · ${ago(p.ts)}`)}`);
       }
     }
   };
@@ -560,7 +565,7 @@ async function cmdPayments(ctx) {
     { label: "Amount", value: (p) => (Number(p.revenue) < 0 ? ctx.out.c.red(money(p.revenue, cur)) : ctx.out.c.green(money(p.revenue, cur))), right: true },
     { label: "Type", value: (p) => p.type },
     { label: "Customer", value: (p) => p.name || p.visitor_name || p.email || "—", flex: true },
-    { label: "Source", value: (p) => p.source ?? (p.visitor_id ? "Direct" : "(not linked)") },
+    { label: "Source", value: (p) => sourceOf(p, p.visitor_id ? "Direct" : "(not linked)") },
     { label: "Campaign", value: (p) => p.utm_campaign ?? "" },
     { label: "Country", value: (p) => p.country ?? "" },
   ]);
@@ -880,6 +885,7 @@ async function cmdCrawlers(ctx) {
   const aiRevenue = "ai_revenue" in s ? `   ${c.dim("Revenue from AI")} ${c.green(money(s.ai_revenue, res.currency ?? site.currency))}` : "";
   print(`  ${c.dim("Visitors from AI")} ${num(s.ai_visitors)}${aiRevenue}`);
   print();
+  if (s.fake) print(`  ${c.dim("Not real, and not counted")} ${num(s.fake)}   ${c.dim((d.fake ?? []).map((r) => `${r.name} ${num(r.hits)}`).join(", "))}`), print();
   if (!d.crawlers.length) return print(c.dim('  No crawler requests. Your server can report them (see the Crawlers page), or send access logs with "openrev crawls send".'));
   const labels = { ai_training: "AI training", ai_search: "AI search", ai_user: "AI assistant", search: "Search" };
   table(ctx.out, d.crawlers.slice(0, ctx.limit), [
@@ -887,6 +893,8 @@ async function cmdCrawlers(ctx) {
     { label: "Operator", value: (r) => r.operator ?? "" },
     { label: "Category", value: (r) => labels[r.category] ?? r.category },
     { label: "Requests", value: (r) => num(r.hits), right: true },
+    // Only once the website's server sends addresses.
+    ...(s.verified || s.fake ? [{ label: "Real", value: (r) => (r.checkable ? num(r.verified) : c.dim("can't check")), right: true }] : []),
     { label: "Pages", value: (r) => num(r.pages), right: true },
   ]);
 }
@@ -894,15 +902,15 @@ async function cmdCrawlers(ctx) {
 // 1.2.3.4 - - [26/Oct/2026:09:12:00 +0000] "GET /pricing HTTP/1.1" 200 5120 "-" "Mozilla/5.0 (compatible; GPTBot/1.2)"
 // The path stops at a space or quote, so no two parts of the pattern can match the same characters: a crafted request
 // line can't make it backtrack.
-const LOG_LINE = /^\S+ \S+ \S+ \[([^\]]+)\] "(?:GET|HEAD) ([^\s"]+)(?: [^"]*)?" \d{3} \S+ "[^"]*" "([^"]*)"/;
+const LOG_LINE = /^(\S+) \S+ \S+ \[([^\]]+)\] "(?:GET|HEAD) ([^\s"]+)(?: [^"]*)?" \d{3} \S+ "[^"]*" "([^"]*)"/;
 
-/** Parses one access log line in the "combined" format: { path, user_agent, timestamp } or null. */
+/** Parses one access log line in the "combined" format: { ip, path, user_agent, timestamp } or null. */
 export function parseLogLine(line) {
   const m = LOG_LINE.exec(line);
   if (!m) return null;
   // "26/Oct/2026:09:12:00 +0000" → "26 Oct 2026 09:12:00 +0000"
-  const timestamp = Date.parse(m[1].replace(":", " ").replaceAll("/", " "));
-  return { path: m[2], user_agent: m[3], timestamp: Number.isFinite(timestamp) ? timestamp : undefined };
+  const timestamp = Date.parse(m[2].replace(":", " ").replaceAll("/", " "));
+  return { ip: m[1], path: m[3], user_agent: m[4], timestamp: Number.isFinite(timestamp) ? timestamp : undefined };
 }
 
 async function cmdCrawlsSend(ctx) {
@@ -930,6 +938,8 @@ async function cmdCrawlsSend(ctx) {
         const hit = parseLogLine(line);
         if (!hit || !pattern.test(hit.user_agent)) continue;
         matched++;
+        // Only on request: behind a proxy, many logs have the proxy's address, which says nothing.
+        if (!ctx.values.ip) delete hit.ip;
         batch.push(hit);
         if (batch.length === 1000) await flush();
       }

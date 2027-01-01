@@ -9,7 +9,7 @@ import { matchPath } from "../lib/validate";
 import { askForPicture, deleteAllPictures, deletePictures } from "./heat-pictures";
 import { isExcluded, normalizePath, SESSION_TIMEOUT, type IncomingEvent, type RequestMeta } from "./ingest";
 import { getInstanceValue, setInstanceValue } from "./instance";
-import { getSite, getSiteCached, hostAllowed, parseSettings, type Site, type SiteSettings } from "./sites";
+import { getSite, getSiteCached, hostAllowed, parseSettings, type Role, type Site, type SiteSettings } from "./sites";
 
 /**
  * Session replay: where recordings are kept, which visits are recorded, and when recordings go.
@@ -44,6 +44,12 @@ export function replayStorage(env: Record<string, unknown>, own?: ReplayStorage 
   if (s3) return "problem" in s3 ? s3 : { store: s3Store(s3.config), kind: "s3", prefix, monthlyMax };
   return fallback ? { ...fallback(), prefix, monthlyMax } : {};
 }
+
+/**
+ * Whether browsers may send in recordings and pictures of pages. Not on a demo instance: its share links show them to
+ * everyone, and anyone can send one, so a stranger could publish any page there under the demo's name.
+ */
+export const takesUploads = (rt: Runtime): boolean => !!rt.replay?.store && !rt.config.demoMode;
 
 const partKey = (rt: Runtime, siteId: string, id: string, part: number) => `${rt.replay?.prefix ? `${rt.replay.prefix}/` : ""}replay/${siteId}/${id}/${part}.gz`;
 
@@ -96,6 +102,9 @@ export const REPLAY_MAX = { monthlyLimit: 100_000, keepDays: 365 };
 export function replaySettings(settings: SiteSettings): ReplaySettings {
   return { ...REPLAY_DEFAULTS, ...settings.replay };
 }
+
+/** Whether a member may see recordings and heatmaps: owners and admins, and viewers when the owner lets them. */
+export const mayWatch = (role: Role, site: Site) => role !== "viewer" || replaySettings(site.settings).viewers;
 
 /** The settings after a change, or what's wrong with it. Keys it doesn't know are ignored. */
 export function changeReplaySettings(current: ReplaySettings, input: Record<string, unknown>): ReplaySettings | { error: string } {
@@ -236,7 +245,7 @@ export interface EligibleVisit {
  */
 export async function eligibleVisit(rt: Runtime, input: StartInput, meta: RequestMeta & { optedOut: boolean }, now = Date.now()): Promise<EligibleVisit | { reason: string }> {
   const no = (reason: string) => ({ reason });
-  if (!rt.replay?.store) return no("off");
+  if (!takesUploads(rt)) return no("off");
   if (!isValidClientId(input.sessionId)) return no("invalid");
   const session = await rt.db.first<EligibleVisit["session"] & { site_id: string }>("SELECT id, site_id, visitor_id, goals, device FROM sessions WHERE id = ? AND last_seen_at > ?", [
     input.sessionId,
@@ -364,7 +373,7 @@ const unwanted = new Map<string, number>();
 
 /** The page's path when this event's page may be recorded or measured, as far as the event tells. Else null. */
 export function openPath(rt: Runtime, site: Site, body: IncomingEvent): string | null {
-  if (!rt.replay?.store || !isValidClientId(body.sessionId)) return null;
+  if (!takesUploads(rt) || !isValidClientId(body.sessionId)) return null;
   const settings = replaySettings(site.settings);
   if (!settings.cookieless && (site.settings.cookieless || !body.visitorId)) return null;
   try {
@@ -424,7 +433,7 @@ async function gzip(data: Uint8Array): Promise<Uint8Array> {
 /** Stores the next part of a recording. When it answers `stop`, the browser has nothing more to send. */
 export async function addPart(rt: Runtime, id: string, body: Uint8Array, counts: PartCounts, now = Date.now()): Promise<"ok" | "stop" | "invalid"> {
   const store = rt.replay?.store;
-  if (!store) return "stop";
+  if (!store || !takesUploads(rt)) return "stop";
   if (!isValidClientId(id) || body.length < 2 || body.length > MAX_PART_BYTES) return "invalid";
   // The last part of a page is sent as text, because a page that closes can't wait for compression.
   const compressed = body[0] === 0x1f && body[1] === 0x8b;

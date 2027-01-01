@@ -9,6 +9,7 @@ import { openWebsite, runSiteChecks, SITE_CHECK_QUERIES, stopSiteChecks } from "
 import { getSite, invalidateSite, type Site } from "../src/server/services/sites";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
+import { split } from "./split";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -43,11 +44,11 @@ async function visits(db: Database, s: Site, path: string, times: number, o: { t
   }
 }
 
-describe.each([
+describe.each(split([
   ["SQLite", testDb],
   ["PGlite", pgliteDb],
   ...(TEST_DATABASE_URL ? [["PostgreSQL", realPostgresDb] as [string, () => Promise<Database>]] : []),
-])("the daily look at a website (%s)", (_name, makeDb) => {
+]))("the daily look at a website (%s)", (_name, makeDb) => {
   let db: Database;
   afterEach(() => db.close?.());
   /** A website that answers from a list; anything else is a 404. */
@@ -630,7 +631,8 @@ describe.each([
     expect(await t.kinds(s, NOW + 4 * DAY + 30 * MINUTE)).not.toContain("broken_page /");
   });
 
-  it("asks at most 24 times a day, whatever fails", async () => {
+  // Days of looks: over 10 seconds with PostgreSQL on GitHub, and twice that on a slow machine.
+  it("asks at most 24 times a day, whatever fails", { timeout: 60_000 }, async () => {
     const list7 = Array.from({ length: 7 }, (_, i) => `/p${i}`);
     const cases: ((web: Record<string, Answer>) => void)[] = [
       (web) => {
@@ -820,7 +822,8 @@ describe.each([
     expect(await t.kinds(s, NOW + DAY + 20 * 60 * MINUTE)).toEqual(["broken_page /"]);
   });
 
-  it("leaves a page alone that visitors get, day after day, until they don't", async () => {
+  // Days of looks: over 10 seconds with PostgreSQL on GitHub, and twice that on a slow machine.
+  it("leaves a page alone that visitors get, day after day, until they don't", { timeout: 60_000 }, async () => {
     for (const status of [404, 500]) {
       const t = await setup({ "https://shop.test/sitemap.xml": list("/p") });
       const s = await site(db);

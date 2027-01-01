@@ -153,16 +153,21 @@ const emptySums = (value: string, channel: string | null = null, meta: string | 
   value, channel, meta, ad: null, campaigns: new Set(), first: 0, renewal: 0, refunds: 0, cost: 0, customers: 0, app: { installs: 0, revenue: 0, customers: 0 }, byAge: new Map(),
 });
 
-function numbersOf(s: Sums): ProfitNumbers {
-  const revenue = s.first + s.renewal - s.refunds;
+/** What customers paid, by days since their first payment, against what they cost. */
+export function paybackOf(byAge: ReadonlyMap<number, number>, cost: number): { later: number; paid_back: number | null; payback_days: number | null } {
   let later = 0;
   let payback: number | null = null;
-  for (const [age, amount] of [...s.byAge].sort((a, b) => a[0] - b[0])) {
+  for (const [age, amount] of [...byAge].sort((a, b) => a[0] - b[0])) {
     later += amount;
-    if (payback === null && s.cost > 0 && later >= s.cost) payback = age;
+    if (payback === null && cost > 0 && later >= cost) payback = age;
   }
   // Refunds since then may have taken it below again.
-  if (later < s.cost) payback = null;
+  return { later, paid_back: cost > 0 ? later / cost : null, payback_days: later < cost ? null : payback };
+}
+
+function numbersOf(s: Sums): ProfitNumbers {
+  const revenue = s.first + s.renewal - s.refunds;
+  const { later, ...payback } = paybackOf(s.byAge, s.cost);
   return {
     revenue,
     new_revenue: s.first,
@@ -175,8 +180,7 @@ function numbersOf(s: Sums): ProfitNumbers {
     new_customers: s.customers,
     cost_per_customer: s.cost > 0 && s.customers > 0 ? Math.round(s.cost / s.customers) : null,
     new_customers_revenue: later,
-    paid_back: s.cost > 0 ? later / s.cost : null,
-    payback_days: payback,
+    ...payback,
   };
 }
 
@@ -216,13 +220,47 @@ function adFields(a: AdCost, level: "campaign" | "ad_group" | "ad") {
   };
 }
 
-export async function profitReport(db: Database, q: StatsQuery, group: ProfitGroup, opts: { limit?: number; now?: number; /** With app installs. Share links don't show them. */ installs?: boolean } = {}): Promise<ProfitReport> {
+/** A visit's campaign as its ad platform calls it. */
+interface Tagged {
+  channel: string | null;
+  source: string | null;
+  campaign: string | null;
+  ad_platform: AdPlatform | null;
+  campaign_id: string | null;
+  /** The campaign's tag, where the row now has its name at the ad platform. */
+  tag?: string | null;
+}
+
+/** Visits of a connected account's campaign go by the campaign's name there, and to where its costs stand. */
+export function adNaming(accounts: { ad_platform: AdPlatform }[], names: Map<string, string>) {
+  const campaigns = new Map([...names].filter(([k]) => k.split("|")[1] === "campaign" && !k.endsWith(`|${UNLISTED}`)).map(([k, name]) => [k.replace("|campaign|", "|"), name]));
+  const visitsOf = new Map(accounts.map((a) => [a.ad_platform, adVisits(a.ad_platform)]));
+  const named = <T extends Tagged>(r: T): T => {
+    // Tagged with the campaign's id instead of its name
+    if (!r.campaign_id && r.campaign) for (const p of visitsOf.keys()) if (campaigns.has(`${p}|${r.campaign}`)) r = { ...r, ad_platform: p, campaign_id: r.campaign };
+    const name = r.campaign_id ? campaigns.get(`${r.ad_platform}|${r.campaign_id}`) : undefined;
+    return name === undefined ? r : { ...r, tag: r.campaign, campaign: name, ...visitsOf.get(r.ad_platform!)! };
+  };
+  return { campaigns, visitsOf, named };
+}
+
+/** Filters by channel, source and campaign go by the names a report shows, so they're applied to its rows. The rest only visits know. */
+export const splitFilters = (filters: Filter[]) => ({ own: filters.filter((x) => x.dim in COST_FIELDS), others: filters.filter((x) => !(x.dim in COST_FIELDS)) });
+
+/** Whether a visit that went through `named` fits those filters: a campaign by its name or its tag. */
+export const fitsFilters = (r: Pick<Tagged, "channel" | "source" | "campaign" | "tag">, own: Filter[]): boolean =>
+  own.every((x) => {
+    if (x.dim !== "utm_campaign" || r.tag === undefined) return matches(r[COST_FIELDS[x.dim]], x);
+    const either = [matches(r.campaign, x), matches(r.tag, x)];
+    return x.op === "is" || x.op === "contains" ? either.includes(true) : !either.includes(false);
+  });
+
+export async function profitReport(db: Database, q: StatsQuery, group: ProfitGroup, opts: { limit?: number; now?: number; /** With app installs. Share links don't show them. */ installs?: boolean; /** False: only the money. Then `visitors` and `note` mean nothing. */ visits?: boolean } = {}): Promise<ProfitReport> {
   if (!includesRevenue(q)) throw new Error("Costs are only for viewers who see revenue");
   const now = opts.now ?? Date.now();
   const attr = attributionColumn(q.site, q.attribution);
-  // Channel, source and campaign are filtered here, the same way for costs and payments. The rest only visits know.
-  const own = q.filters.filter((x) => x.dim in COST_FIELDS);
-  const others = q.filters.filter((x) => !(x.dim in COST_FIELDS));
+  // The same way for costs and payments.
+  const { own, others } = splitFilters(q.filters);
   const unmatched = [...new Set(others.map((x) => x.dim as string))];
   const f = sessionFilterSql(others);
   const join = others.length ? "JOIN" : "LEFT JOIN";
@@ -257,21 +295,8 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
     merged.set(key, m ? { ...m, cost: m.cost + a.cost, clicks: m.clicks + a.clicks, impressions: m.impressions + a.impressions } : { ...a, ad_group_id, ad_id });
   }
   const ads = [...merged.values()];
-  const campaigns = new Map([...names].filter(([k]) => k.split("|")[1] === "campaign" && !k.endsWith(`|${UNLISTED}`)).map(([k, name]) => [k.replace("|campaign|", "|"), name]));
-  const visitsOf = new Map(accounts.map((a) => [a.ad_platform, adVisits(a.ad_platform)]));
-  /** Visits of a connected account's campaign go by the campaign's name there, and to where its costs stand. */
-  const named = <T extends Paid>(r: T): T => {
-    // Tagged with the campaign's id instead of its name
-    if (!r.campaign_id && r.campaign) for (const p of visitsOf.keys()) if (campaigns.has(`${p}|${r.campaign}`)) r = { ...r, ad_platform: p, campaign_id: r.campaign };
-    const name = r.campaign_id ? campaigns.get(`${r.ad_platform}|${r.campaign_id}`) : undefined;
-    return name === undefined ? r : { ...r, tag: r.campaign, campaign: name, ...visitsOf.get(r.ad_platform!)! };
-  };
-  const tagged = (r: Paid, x: Filter) => {
-    if (x.dim !== "utm_campaign" || r.tag === undefined) return matches(r[COST_FIELDS[x.dim]], x);
-    const either = [matches(r.campaign, x), matches(r.tag ?? null, x)];
-    return x.op === "is" || x.op === "contains" ? either.includes(true) : !either.includes(false);
-  };
-  const kept = (r: Paid) => !own.length || (Number(r.found) === 1 && own.every((x) => tagged(r, x)));
+  const { campaigns, visitsOf, named } = adNaming(accounts, names);
+  const kept = (r: Paid) => !own.length || (Number(r.found) === 1 && fitsFilters(r, own));
   const ids = level === "campaign" ? "s.ad_platform, s.campaign_id" : `s.ad_platform, s.campaign_id, s.ad_group_id${level === "ad" ? ", s.ad_id" : ""}`;
   // found: 1 with its visit, 0 without one, -1 when the visit has been deleted since (RETENTION_DAYS)
   const paidRows = await db.all<Paid & { fresh: number; renewal: number; refunds: number }>(
@@ -288,23 +313,43 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   const deleted = paidRows.filter((r) => Number(r.found) === -1).reduce((sum, r) => sum + n(r.fresh) + n(r.renewal) - n(r.refunds), 0);
   const payments = paidRows.map(named).filter(kept);
   // The customers won in the range, credited to the visit behind their first payment, and all they've paid since.
-  // A customer is the same person as in the lifetime value report (customerLtv in stats.ts). Whose first payment here
-  // is a renewal or a refund was won before OpenRev knew the payments. `w` finds who bought in the range, so that only
-  // their payments are read, each kind of customer by its own index.
+  // A customer is the same person as in the lifetime value report (customerLtv in stats.ts), and as in the retention
+  // report, a subscription's payments are all of who started it: a renewal or a refund may only name the subscription.
+  // Whose first payment here is a renewal or a refund was won before OpenRev knew the payments.
   const customer = "COALESCE(p.visitor_id, p.customer_id, p.email, p.id)";
-  const columns = `p.id, ${customer} AS ck, p.ts, p.type, p.revenue, p.${attr} AS session_id`;
-  const won = await db.all<Paid & { age: number; revenue: number; customers: number }>(
-    `WITH w AS (
+  const columns = `p.id, ${customer} AS ck, p.ts, p.type, p.revenue, p.${attr} AS session_id, p.provider, COALESCE(p.subscription_id, '') AS sub`;
+  const upToNow = `SELECT ${columns} FROM payments p WHERE p.site_id = ? AND p.ts <= ${Math.trunc(now)}`;
+  // With payments from before the range, `w` finds who bought in it, so that only their payments are read, each kind of
+  // customer by its own index, and those of their subscriptions. Without, everyone was won since: one read has them all.
+  const since = await db.first("SELECT 1 AS yes FROM payments WHERE site_id = ? AND ts < ? LIMIT 1", [q.site.id, q.range.from]);
+  const theirs = since
+    ? `w AS (
        SELECT DISTINCT p.visitor_id, p.customer_id, p.email, ${customer} AS ck FROM payments p
        WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ? AND p.type = 'new'
-     ), h AS (
-       SELECT ${columns} FROM payments p WHERE p.site_id = ? AND p.ts <= ${Math.trunc(now)} AND p.visitor_id IN (SELECT visitor_id FROM w WHERE visitor_id IS NOT NULL)
+     ), own AS (
+       ${upToNow} AND p.visitor_id IN (SELECT visitor_id FROM w WHERE visitor_id IS NOT NULL)
        UNION ALL
-       SELECT ${columns} FROM payments p WHERE p.site_id = ? AND p.ts <= ${Math.trunc(now)} AND p.visitor_id IS NULL
+       ${upToNow} AND p.visitor_id IS NULL
          AND p.customer_id IN (SELECT customer_id FROM w WHERE visitor_id IS NULL AND customer_id IS NOT NULL)
        UNION ALL
-       SELECT ${columns} FROM payments p WHERE p.site_id = ? AND p.ts <= ${Math.trunc(now)} AND p.visitor_id IS NULL AND p.customer_id IS NULL
+       ${upToNow} AND p.visitor_id IS NULL AND p.customer_id IS NULL
          AND COALESCE(p.email, p.id) IN (SELECT ck FROM w WHERE visitor_id IS NULL AND customer_id IS NULL)
+     ), a AS (
+       SELECT * FROM own
+       UNION
+       ${upToNow} AND p.subscription_id IN (SELECT sub FROM own WHERE sub <> '')
+     )`
+    : `a AS (${upToNow})`;
+  const started = "PARTITION BY a.provider, a.sub ORDER BY CASE WHEN a.type <> 'refund' AND a.revenue > 0 THEN 0 ELSE 1 END, a.ts, a.id";
+  const won = await db.all<Paid & { age: number; revenue: number; customers: number }>(
+    `WITH ${theirs}, o AS (
+       SELECT a.*, FIRST_VALUE(CASE WHEN a.type <> 'refund' AND a.revenue > 0 THEN a.ck END) OVER (${started}) AS starter,
+              FIRST_VALUE(a.ts) OVER (${started}) AS start_ts, FIRST_VALUE(a.id) OVER (${started}) AS start_id
+       FROM a
+     ), h AS (
+       SELECT o.id, o.ts, o.type, o.revenue, o.session_id,
+              CASE WHEN o.sub <> '' AND o.starter IS NOT NULL AND (o.ts > o.start_ts OR (o.ts = o.start_ts AND o.id > o.start_id)) THEN o.starter ELSE o.ck END AS ck
+       FROM o
      ), x AS (
        SELECT h.ts, h.revenue,
               MIN(h.ts) OVER (PARTITION BY h.ck) AS first_ts,
@@ -318,7 +363,7 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
      FROM x ${join} sessions s ON s.id = x.session_id
      WHERE x.first_type = 'new' AND x.first_ts >= ? AND x.first_ts < ?${f.sql}
      GROUP BY CASE WHEN s.id IS NULL THEN 0 ELSE 1 END, s.channel, s.source, s.utm_campaign, ${ids}, (x.ts - x.first_ts) / 86400000`,
-    [q.site.id, q.range.from, q.range.to, q.site.id, q.site.id, q.site.id, q.range.from, q.range.to, ...f.params],
+    [...(since ? [q.site.id, q.range.from, q.range.to, q.site.id, q.site.id, q.site.id] : []), q.site.id, q.range.from, q.range.to, ...f.params],
   ).then((rows) => rows.map(named).filter(kept));
 
   // A filter on a campaign's tag also means the costs of that campaign, whose name may be another one. By platform and
@@ -443,14 +488,15 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   };
 
   const visits = new Map<string, number>();
-  const seenBy = { ...q, filters: await visitFilters(db, q), revenue: false };
-  const seen = level === "campaign" ? await breakdown(db, seenBy, group as "channel" | "source" | "utm_campaign", { limit: 1000, sort: "visitors" }) : [];
+  const withVisits = opts.visits !== false;
+  const seenBy = { ...q, filters: withVisits ? await visitFilters(db, q) : [], revenue: false };
+  const seen = withVisits && level === "campaign" ? await breakdown(db, seenBy, group as "channel" | "source" | "utm_campaign", { limit: 1000, sort: "visitors" }) : [];
   // Of days whose visits were deleted, those of people who paid are still there: counted alone, they'd say too little.
   const counting = rawWindow(q).range;
   // Visits that carry a campaign's id, whatever they're tagged with
   const byId = new Map<string, number>();
   const grouped = new Set<string>();
-  if (accounts.length) {
+  if (withVisits && accounts.length) {
     // Put together as in asRead before counting, or who came by two ads of one row would count twice.
     const days = [dayOf(Math.floor(span.from)), dayOf(Math.ceil(span.to) - 1)];
     const costsOf = (column: string, where: string) => `(SELECT c.${column} FROM ad_costs c WHERE c.site_id = ? AND c.ad_platform = 'meta_ads' AND c.day >= '${days[0]}' AND c.day <= '${days[1]}' AND ${where})`;
@@ -473,7 +519,7 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   }
   // Campaigns of one name are one row, and who came by several of them is one visitor. The ids are checked digits.
   const together = new Map<Sums, number>();
-  const several = group === "utm_campaign" ? [...sums.values()].filter((s) => s.campaigns.size > 1) : [];
+  const several = withVisits && group === "utm_campaign" ? [...sums.values()].filter((s) => s.campaigns.size > 1) : [];
   if (several.length) {
     const values = several.flatMap((s, i) => [...s.campaigns].map((c) => c.split("|")).filter(([, id]) => isAdId(id)).map(([p, id]) => `('${p}', '${id}', ${i})`));
     const counted = await db.all<{ nth: number; visitors: number }>(
@@ -496,7 +542,7 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   // Untagged ads arrive as the same source's free visits, so a source with a channel needs visits in that channel.
   const inChannel = new Map<string, Set<string>>();
   for (const s of sums.values()) {
-    if (gone || group !== "source" || !s.channel || !(s.cost > 0) || hasPaid(s) || inChannel.has(s.channel)) continue;
+    if (!withVisits || gone || group !== "source" || !s.channel || !(s.cost > 0) || hasPaid(s) || inChannel.has(s.channel)) continue;
     const some = await breakdown(db, { ...seenBy, filters: [...seenBy.filters, { dim: "channel", op: "is", values: [s.channel] }] }, "source", { limit: 1000, sort: "visitors" });
     inChannel.set(s.channel, new Set(some.map((v) => fold(v.value))));
   }

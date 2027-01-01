@@ -19,7 +19,7 @@ export interface Instance {
   googleAds?: boolean;
   /** META_ADS: Meta Ads can be connected. */
   metaAds?: boolean;
-  /** A demo instance (DEMO_MODE): share links can also show the Visitors tab. */
+  /** A demo instance (DEMO_MODE): share links can also show the tabs in DEMO_SECTIONS. */
   demoMode?: boolean;
   /** TRACKER_URL: where the tracking script is loaded from in snippets. Null: this instance's own address. */
   trackerUrl?: string | null;
@@ -33,6 +33,8 @@ export interface Instance {
 export type AttributionModel = "last_non_direct" | "last_touch" | "first_touch";
 
 export interface SiteSettings {
+  /** There since the first form went live. */
+  forms?: object;
   allowedHostnames?: string[];
   excludedIps?: string[];
   excludedPaths?: string[];
@@ -42,6 +44,9 @@ export interface SiteSettings {
   /** Measure how fast pages load for visitors. */
   speed?: boolean;
   siteCheck?: boolean;
+  uptime?: boolean;
+  uptimePath?: string;
+  errors?: boolean;
   allowLocalhost?: boolean;
   countTestPayments?: boolean;
   /** The set-up checklist was closed. */
@@ -49,18 +54,20 @@ export interface SiteSettings {
   strictHostnames?: boolean;
   kpiGoal?: string | null;
   attribution?: AttributionModel;
-  /** "Hide revenue on share links". Members follow their own "Can see revenue" instead. */
+  /** "Hide revenue on the public dashboard". Members follow their own "Can see revenue" instead. */
   hideRevenue?: boolean;
   shareCosts?: boolean;
   /** Mobile apps (bundle ids, package names) allowed to send events with the SDK. */
   appIds?: string[];
-  /** The tabs the public share link shows. Unset: all of them. */
+  /** The tabs the public dashboard shows. Unset: all of them. */
   shareSections?: ShareSection[];
 }
 
 /** The tabs a public share link can show, in the dashboard's order. */
-export const SHARE_SECTIONS = ["dashboard", "realtime", "visitors", "revenue", "mrr", "funnels", "social", "crawlers"] as const;
+export const SHARE_SECTIONS = ["dashboard", "realtime", "visitors", "recordings", "heatmaps", "revenue", "mrr", "funnels", "social", "crawlers", "speed", "health"] as const;
 export type ShareSection = (typeof SHARE_SECTIONS)[number];
+/** Tabs that share links have on a demo instance only (DEMO_MODE). The server decides it: services/sites.ts. */
+export const DEMO_SECTIONS: readonly ShareSection[] = ["visitors", "recordings", "heatmaps", "speed", "health"];
 
 export interface Site {
   id: string;
@@ -209,12 +216,11 @@ export interface SiteMeta {
     created_at: number;
   };
   /**
-   * Whether this viewer sees revenue: off on share links with "Hide revenue on share links", and for members without
+   * Whether this viewer sees revenue: off on share links that hide it, and for members without
    * "Can see revenue". The server then leaves revenue out of every response (amounts, payments, customer counts).
    */
   canSeeRevenue: boolean;
   funnels: Funnel[];
-  goals: string[];
   /** Completed history imports (Plausible, Google Analytics). */
   imports?: { source: "plausible" | "ga4"; date_from: string; date_to: string }[];
   /** Google Search Console is connected. */
@@ -229,6 +235,10 @@ export interface SiteMeta {
   social?: boolean;
   /** The dashboard has the Visitors tab: always for members, on share links only on a demo instance. */
   visitors?: boolean;
+  /** On a demo instance's share link: whether the website records visits, has heatmaps and measures speed. */
+  recordings?: boolean;
+  heatmaps?: boolean;
+  speed?: boolean;
   /** The tabs this viewer has: all for members; on a share link, the ones its website shares. */
   sections?: ShareSection[];
 }

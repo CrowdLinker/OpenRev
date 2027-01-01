@@ -1,16 +1,18 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { configPath, main, parseLogLine, TRACE_REASONS, VERSION } from "../packages/openrev/index.mjs";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { configPath, main, parseLogLine, AD_CHANNELS, TRACE_REASONS, VERSION } from "../packages/openrev/index.mjs";
 import cliPackage from "../packages/openrev/package.json";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
+import { refreshCrawlerLists } from "../src/server/services/crawler-lists";
 import { ingestEvent } from "../src/server/services/ingest";
 import { MATCH_REASONS } from "../src/server/services/match";
 import { recordPayment } from "../src/server/services/payments";
 import { getSite, invalidateSite } from "../src/server/services/sites";
+import { AD_CHANNELS as DASHBOARD_AD_CHANNELS } from "../src/shared/ads";
 import { traceReason } from "../src/shared/trace-reasons";
 import { testRuntime } from "./helpers";
 
@@ -76,6 +78,7 @@ describe("openrev CLI", () => {
 
   it("parses access log lines", () => {
     expect(parseLogLine(`1.2.3.4 - - [26/Oct/2026:09:12:00 +0000] "GET /pricing?x=1 HTTP/1.1" 200 5120 "-" "${GPTBOT}"`)).toEqual({
+      ip: "1.2.3.4",
       path: "/pricing?x=1",
       user_agent: GPTBOT,
       timestamp: Date.UTC(2026, 9, 26, 9, 12),
@@ -182,6 +185,28 @@ describe("openrev CLI", () => {
     const report = await cli(["crawlers", "-p", "today"]);
     expect(report.stdout).toMatch(/GPTBot\s+OpenAI\s+AI training\s+2\s+2/);
     expect((await cli(["crawls", "send", join(home, "missing.log")])).stderr).toContain("Can't read");
+
+    // The addresses only go along when asked: behind a proxy, a log may have the wrong ones.
+    const request = vi.spyOn(app, "request");
+    const sentIps = () => request.mock.calls.flatMap(([, init]) => (typeof init?.body === "string" ? (JSON.parse(init.body).hits ?? []) : [])).map((h: { ip?: string }) => h.ip);
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ prefixes: [{ ipv4Prefix: "20.171.206.0/24" }] })));
+    try {
+      await cli(["crawls", "send", log]);
+      expect(sentIps()).toEqual([undefined, undefined]);
+      request.mockClear();
+      await refreshCrawlerLists(rt);
+      await cli(["crawls", "send", log, "--ip"]);
+      expect(sentIps()).toEqual(["1.2.3.4", "1.2.3.4"]);
+      // Now with a real one in it: that shows that the log has the right addresses.
+      await appendFile(log, `\n20.171.206.7 - - [${stamp}] "GET /docs HTTP/1.1" 200 512 "-" "${GPTBOT}"`);
+      await cli(["crawls", "send", log, "--ip"]);
+    } finally {
+      request.mockRestore();
+      vi.unstubAllGlobals();
+    }
+    const checked = await cli(["crawlers", "-p", "today"]);
+    expect(checked.stdout).toMatch(/Not real, and not counted\s+2\s+GPTBot 2/);
+    expect(checked.stdout).toMatch(/GPTBot\s+OpenAI\s+AI training\s+7\s+1\s+2/);
   });
 
   it("leaves revenue out for a member who can't see it", async () => {
@@ -380,5 +405,26 @@ describe("openrev CLI", () => {
     const r = await cli(["stats", "--site", "other.example", "-p", "today"], env);
     expect(r.code).toBe(0);
     expect(r.stdout).toContain("other.example");
+  });
+
+  it("tells ads from free visits of the same source", async () => {
+    expect(AD_CHANNELS).toEqual([...DASHBOARD_AD_CHANNELS]);
+    const siteId = (await rt.db.first<{ id: string }>("SELECT id FROM sites WHERE domain = 'other.example'"))!.id;
+    const site = (await getSite(rt.db, siteId))!;
+    for (const [n, name, url] of [["1", "Paula", "https://other.example/?gclid=abc"], ["2", "Fred", "https://other.example/"]]) {
+      const visit = { visitorId: `visitor-ads-000${n}`, sessionId: `session-ads-000${n}` };
+      await ingestEvent(rt, { type: "pageview", websiteId: siteId, href: url, referrer: "https://www.google.com/", ...visit }, { ip: `7.7.7.${n}`, userAgent: CHROME, geo: { country: "CA" } });
+      await recordPayment(rt, site, { provider: "stripe", transactionId: `pi_ads_${n}`, type: "new", amount: 1000, currency: "EUR", visitorId: visit.visitorId, name });
+    }
+    const env = { OPENREV_URL: "https://openrev.test", OPENREV_API_KEY: accountKey };
+    const [live, payments] = [await cli(["live", "--site", "other.example"], env), await cli(["payments", "--site", "other.example", "-p", "today"], env)];
+    const lines = (text: string, of: string) => text.split("\n").filter((l) => l.includes(of));
+    // The live view has each of them twice: online, and as a buyer.
+    for (const [{ stdout }, times] of [[live, 2], [payments, 1]] as const) {
+      const [ad, free] = [lines(stdout, "Paula"), lines(stdout, "Fred")];
+      expect([ad.length, free.length]).toEqual([times, times]);
+      expect(ad.every((l) => l.includes("Google · ad"))).toBe(true);
+      expect(free.every((l) => l.includes("Google") && !l.includes("· ad"))).toBe(true);
+    }
   });
 });

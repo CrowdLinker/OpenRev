@@ -1,4 +1,6 @@
+import { createPace } from "../../shared/pace";
 import type { Database, SqlValue } from "../db/types";
+import { paced } from "../db/while-busy";
 import { SESSION_DIMENSIONS, type SessionDimension } from "../lib/dimensions";
 import { formatLocalDate, startOfLocalDay, type BucketPlan, type Interval } from "../lib/time";
 import { GAPS, OTHER, PROP_SEPARATOR, parseProps } from "./rollups";
@@ -22,6 +24,11 @@ const LATEST = 4 * DAY;
 
 /** Whether a month of the website's visits is too much for D1, so that its reports go one at a time (routes/stats.ts). */
 export const isBusy = (site: Site): boolean => (site.raw_days ?? Infinity) * DAY < LONG;
+
+/** Reports may keep D1 busy for this long before they rest, in milliseconds. */
+export const FREE_WORK = 1500;
+/** The database for one dashboard request (the API and MCP server share a pace, lib/report-pace.ts): on D1, a busy website's reports send one query at a time, with rests once they're a lot of work. */
+export const forReports = (db: Database, site: Site): Database => (db.limitedQueries && isBusy(site) ? paced(db, { pace: createPace(FREE_WORK), again: false }) : db);
 
 export interface Split {
   from: number;

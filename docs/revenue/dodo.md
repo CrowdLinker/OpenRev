@@ -2,19 +2,48 @@
 
 OpenRev records Dodo Payments one-time payments, subscription payments (first charge and renewals) and refunds, and attributes them to the visitor's traffic source.
 
-## 1. Connect Dodo Payments in OpenRev
+## 1. Connect with one key
 
-1. Open **Settings → Revenue → Connect → Dodo Payments** in OpenRev.
-2. Dodo generates the signing secret in the next step. Leave it empty, click **Connect**, and copy the webhook URL:
+Paste one API key, and OpenRev makes the webhook in Dodo Payments itself, with the right events and its signing secret.
+
+1. Open your website in OpenRev and go to **Settings → Revenue → Connect → Dodo Payments → With one key**.
+2. In the Dodo Payments dashboard, open **Developer → API Keys**, click **Create API key** and set only this access. Everything else stays on **None**:
+
+   | Resource | Access | Needed for |
+   | --- | --- | --- |
+   | **Webhooks** | **Write** | Making the webhook |
+   | **Payments** | **Read** | Past payments (optional) |
+   | **Refunds** | **Read** | Past refunds (optional) |
+   | **Subscriptions** | **Read** | How often past subscriptions bill, for [MRR](README.md) (optional) |
+   | **Products** | **Read** | Picking the [products to count](#products-to-count) by name (optional) |
+
+3. Leave **IP Allowlist** empty, unless your OpenRev always has the same address on the internet.
+4. Paste the key (`dodo_live_…`) and click **Connect**.
+5. Click **Import history** if you want your past payments too. The import needs **Payments**, **Refunds** and **Subscriptions**.
+
+Then [pass the visitor id at checkout](#2-pass-the-visitor-id-at-checkout).
+
+OpenRev has to run at a public `https` address for this, because Dodo Payments has to reach it.
+
+**Keys OpenRev refuses.** A key that can also change payments, refunds, subscriptions or customers, and an old key without `dodo_live_` or `dodo_test_` at the start. OpenRev doesn't need that much access. Make a key with only the access above.
+
+**Expiration.** When a key expires, sales still come in, but OpenRev can't import or look after the webhook any more. **Settings → Revenue** then says so. Paste a new key under **Change key**.
+
+**Test mode.** A key of test mode (`dodo_test_…`) works too. It's a connection of its own, and its payments stay [out of your revenue](README.md#test-payments).
+
+What OpenRev does with the key, removing it, going over from a webhook you made by hand, and moving OpenRev to another address: all of that works [as with Stripe](stripe.md#what-openrev-does-with-the-key).
+
+## Connect by hand
+
+You add the webhook in Dodo Payments yourself, and OpenRev needs no key. This way works just as well.
+
+1. Go to **Settings → Revenue → Connect → Dodo Payments → By hand**, leave the **Webhook signing secret** empty, click **Connect**, and copy the webhook URL:
 
    ```
    https://YOUR-OPENREV-DOMAIN/api/webhooks/<integration-id>
    ```
 
-## 2. Create the webhook endpoint in Dodo Payments
-
-1. In the Dodo Payments dashboard go to **Developer → Webhooks → Add endpoint**.
-2. Endpoint URL: the OpenRev webhook URL.
+2. In the Dodo Payments dashboard go to **Developer → Webhooks → Add endpoint**. Endpoint URL: the OpenRev webhook URL.
 3. Subscribe to:
 
    | Event | Used for |
@@ -34,7 +63,7 @@ customer email when possible. The import follows the Dodo Payments API reference
 yet: please [open an issue](https://github.com/CrowdLinker/OpenRev/issues) if its totals don't match your Dodo
 Payments dashboard.
 
-## 3. Pass the visitor id at checkout
+## 2. Pass the visitor id at checkout
 
 Dodo stores checkout `metadata` on the resulting payment. OpenRev reads `openrev_visitor_id` (and `openrev_session_id`) from the payment metadata or the customer metadata. The DataFast key `datafast_visitor_id` is accepted too, so an existing DataFast setup keeps working.
 
@@ -85,6 +114,16 @@ Overlay/inline checkout opens a checkout session created on your server, so pass
 ### Success page detection
 
 Dodo appends `?payment_id=…&status=succeeded` to your return/redirect URL. If that page runs the OpenRev script, the tracker reports the payment id and OpenRev links the payment to the visitor even without metadata.
+
+## Products to count
+
+If one Dodo Payments account sells for several websites, tell each website which products are its own. [How it works](README.md#several-products-in-one-account) is the same for every provider. This is special about Dodo Payments:
+
+- **It needs a key**, also when you connect by hand. A one-time sale names its products, but a subscription's payment doesn't, so OpenRev asks which product the subscription is for. The key needs **Payments: Read** and **Subscriptions: Read**. OpenRev checks that when you save the list. To pick products by name, also add **Products: Read**.
+- **If Dodo Payments doesn't answer**, or the key stops working, OpenRev answers the webhook with an error. The connection shows it, and Dodo Payments sends the sale again.
+- A subscription that moves to a product of another website ends here with its first payment for that product. Dodo Payments may change the plan just after that payment, so OpenRev waits three seconds before it asks which product it is.
+- **Import history** goes by the product a subscription has today, also for its older payments. Payments that are stored already stay.
+- An id looks like `pdt_0NbHLBjcDnVvJwBsLhGQj`. In Dodo Payments, open **Products**.
 
 ## How payments are counted
 

@@ -7,6 +7,7 @@ import { splitSql, unlimitedReads, type Database } from "./types";
  * Migrations are applied automatically on startup (or on the first request on
  * Cloudflare Workers) so self-hosters never have to run a migration command.
  * Never edit a migration that has shipped: append a new one instead.
+ * On D1 they run in batches, sometimes several in one, so each is only SQL that can run in a transaction.
  */
 export const migrations: { id: number; name: string; sql: string }[] = [
   {
@@ -1262,6 +1263,337 @@ CREATE INDEX IF NOT EXISTS payment_links_billed ON payment_links (site_id, bille
 ALTER TABLE sites ADD COLUMN raw_days INTEGER;
 `,
   },
+  {
+    id: 40,
+    name: "forms",
+    // Questions on the website, and what visitors answered (services/forms.ts, services/form-answers.ts).
+    // forms.version goes up when the questions change. `gone`: questions and options that were removed, for the names in
+    // the report.
+    // form_responses.id is made from the form and the visitor (or the visit), so nobody answers twice. `source` and
+    // `channel` are copied from the visit, which can be deleted before the answer. `request_id` is the request that wrote
+    // it: the answers in the same batch are only stored when that one did. `has_text`: someone wrote something.
+    // form_answers.choice is the option's id. `n` counts the options that were picked.
+    // form_days: how often a form was shown and answered on a day of the website, also for the daily limit.
+    sql: `
+CREATE TABLE IF NOT EXISTS forms (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  config TEXT NOT NULL,
+  gone TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS forms_site ON forms (site_id);
+
+CREATE TABLE IF NOT EXISTS form_responses (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  form_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  visitor_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  completed INTEGER NOT NULL,
+  has_text INTEGER NOT NULL,
+  request_id TEXT NOT NULL,
+  path TEXT,
+  source TEXT,
+  channel TEXT
+);
+CREATE INDEX IF NOT EXISTS form_responses_form ON form_responses (site_id, form_id, ts);
+CREATE INDEX IF NOT EXISTS form_responses_visitor ON form_responses (site_id, visitor_id, form_id, ts);
+CREATE INDEX IF NOT EXISTS form_responses_ts ON form_responses (ts);
+CREATE INDEX IF NOT EXISTS form_responses_text ON form_responses (site_id, ts) WHERE has_text = 1;
+
+CREATE TABLE IF NOT EXISTS form_answers (
+  response_id TEXT NOT NULL,
+  question_id TEXT NOT NULL,
+  n INTEGER NOT NULL,
+  site_id TEXT NOT NULL,
+  form_id TEXT NOT NULL,
+  choice TEXT,
+  score INTEGER,
+  text TEXT,
+  PRIMARY KEY (response_id, question_id, n)
+);
+CREATE INDEX IF NOT EXISTS form_answers_form ON form_answers (site_id, form_id, question_id);
+
+CREATE TABLE IF NOT EXISTS form_days (
+  site_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  form_id TEXT NOT NULL,
+  shown INTEGER NOT NULL,
+  responses INTEGER NOT NULL,
+  PRIMARY KEY (site_id, day, form_id)
+);
+`,
+  },
+  {
+    id: 41,
+    name: "errors on pages",
+    // What fails on the website's pages, for Site Health (services/page-errors.ts). error_days has each error's text and
+    // the page loads that had it, by day of the website, page and browser. Its row without an error has the day's sums:
+    // `loads` and `different` errors, for the limits, and what was `left_out`. `shared`: more than one visitor had it.
+    // error_visits says which visits had which error, for a week.
+    sql: `
+CREATE TABLE IF NOT EXISTS error_days (
+  site_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  error TEXT NOT NULL,
+  page TEXT NOT NULL,
+  browser TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  message TEXT NOT NULL,
+  file TEXT NOT NULL,
+  line INTEGER,
+  loads INTEGER NOT NULL,
+  left_out INTEGER NOT NULL,
+  different INTEGER NOT NULL,
+  shared INTEGER NOT NULL,
+  PRIMARY KEY (site_id, day, error, page, browser)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS error_visits (
+  site_id TEXT NOT NULL,
+  error TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  page TEXT NOT NULL,
+  visitor_id TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  PRIMARY KEY (site_id, error, session_id, page)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS error_visits_visitor ON error_visits (site_id, visitor_id);
+CREATE INDEX IF NOT EXISTS error_visits_ts ON error_visits (ts);
+`,
+  },
+  {
+    id: 42,
+    name: "real and fake crawlers",
+    // What the crawler's address said, when the website's server sent it (services/crawler-lists.ts). `hits` stays what
+    // is counted: `verified_hits` are the ones of them from an address of the operator. `fake_hits` aren't in `hits`.
+    sql: `
+ALTER TABLE crawler_stats ADD COLUMN verified_hits INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE crawler_stats ADD COLUMN fake_hits INTEGER NOT NULL DEFAULT 0;
+-- When a website last had a real one, before another is called fake.
+CREATE INDEX IF NOT EXISTS crawler_stats_verified ON crawler_stats (site_id, ts) WHERE verified_hits > 0;
+`,
+  },
+  {
+    id: 43,
+    name: "failed payments",
+    // Payments that failed (services/failed-payments.ts), one row for each invoice or one-time payment, however often it
+    // was tried. Never in `payments`: they aren't revenue.
+    // payment_id: the provider's id, which a later payment is recognized by. kind: 'renewal' or 'first'. status: 'open',
+    // 'paid', 'voided' or 'given_up'. counts: 0 until it's known that the payment is this website's.
+    // customer_id and subscription_id: only of someone who has paid here before. For anyone else, forget_at is when
+    // payment_id, visitor_id and the visits go. channel, source and campaign stay, as the visit they come from can be
+    // deleted before the row. look_at: when to look whether it's still a problem. alerted_at: when an alert was sent.
+    // failed_payment_days: how many failed first purchases came in on a day (UTC), for the limit on their rows.
+    sql: `
+CREATE TABLE IF NOT EXISTS failed_payments (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  integration_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  payment_id TEXT,
+  kind TEXT NOT NULL,
+  status TEXT NOT NULL,
+  counts INTEGER NOT NULL,
+  amount BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  value BIGINT NOT NULL,
+  value_currency TEXT NOT NULL,
+  reason TEXT,
+  attempts INTEGER NOT NULL,
+  first_failed_at BIGINT NOT NULL,
+  last_failed_at BIGINT NOT NULL,
+  next_try_at BIGINT,
+  closed_at BIGINT,
+  customer_id TEXT,
+  subscription_id TEXT,
+  visitor_id TEXT,
+  first_session_id TEXT,
+  last_session_id TEXT,
+  touch_session_id TEXT,
+  channel TEXT,
+  source TEXT,
+  campaign TEXT,
+  look_at BIGINT,
+  looks INTEGER NOT NULL DEFAULT 0,
+  forget_at BIGINT,
+  alerted_at BIGINT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS failed_payments_payment ON failed_payments (site_id, provider, payment_id);
+CREATE INDEX IF NOT EXISTS failed_payments_ts ON failed_payments (site_id, first_failed_at);
+CREATE INDEX IF NOT EXISTS failed_payments_visitor ON failed_payments (site_id, visitor_id);
+CREATE INDEX IF NOT EXISTS failed_payments_customer ON failed_payments (site_id, customer_id);
+CREATE INDEX IF NOT EXISTS failed_payments_old ON failed_payments (first_failed_at);
+CREATE INDEX IF NOT EXISTS failed_payments_look ON failed_payments (look_at) WHERE look_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS failed_payments_forget ON failed_payments (forget_at) WHERE forget_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS failed_payment_days (
+  site_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  seen INTEGER NOT NULL,
+  PRIMARY KEY (site_id, day)
+);
+`,
+  },
+  {
+    id: 44,
+    name: "share links for clients",
+    // More share links for a website, next to the one in sites.share_token, which stays where it is (services/share-links.ts).
+    // sections: the tabs, as a JSON list. show_revenue and show_costs: 0 or 1. active: 0 while it's switched off.
+    // share_opens: how often a link was opened and when last, and nothing about who did. link_id is '' for the website's
+    // own link. On its own, because a link's cached answers are kept until its row changes.
+    sql: `
+CREATE TABLE IF NOT EXISTS share_links (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  token TEXT NOT NULL,
+  name TEXT NOT NULL,
+  sections TEXT NOT NULL,
+  show_revenue INTEGER NOT NULL DEFAULT 0,
+  show_costs INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  password_hash TEXT,
+  expires_at BIGINT,
+  created_by TEXT,
+  created_at BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS share_links_token ON share_links (token);
+CREATE INDEX IF NOT EXISTS share_links_site ON share_links (site_id);
+
+CREATE TABLE IF NOT EXISTS share_opens (
+  site_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  opens BIGINT NOT NULL,
+  last_opened_at BIGINT NOT NULL,
+  PRIMARY KEY (site_id, link_id)
+);
+`,
+  },
+  {
+    id: 45,
+    name: "the part of a payment that counts",
+    // Of a sale stored without the app store's share: which part of the price it is, for its refund. NULL: all of it.
+    sql: `
+ALTER TABLE payments ADD COLUMN counted_share DOUBLE PRECISION;
+`,
+  },
+  {
+    id: 46,
+    name: "public numbers",
+    // Revenue an owner shows in public (services/public-numbers.ts). enabled: it's read once a day. shared: anyone with
+    // the token sees it. settings: what's shown. look: what the last look that worked found. tried_at: when the last look
+    // began, NULL for now. problem: why it failed. connections: a hash of the connected providers it was done with.
+    sql: `
+CREATE TABLE IF NOT EXISTS public_numbers (
+  site_id TEXT PRIMARY KEY,
+  token TEXT NOT NULL UNIQUE,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  shared INTEGER NOT NULL DEFAULT 0,
+  settings TEXT NOT NULL,
+  look TEXT,
+  tried_at BIGINT,
+  problem TEXT,
+  connections TEXT,
+  created_at BIGINT NOT NULL
+);
+`,
+  },
+  {
+    id: 47,
+    name: "whether the website is up",
+    // Site Health's look every few minutes (services/uptime-state.ts). uptime_days: for how long a day it was seen up and
+    // down; the rest wasn't measured. uptime_outages: an open one has no ended_at. sure: 0 when nobody saw it end.
+    sql: `
+CREATE TABLE IF NOT EXISTS uptime_days (
+  site_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  up_ms BIGINT NOT NULL DEFAULT 0,
+  down_ms BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, day)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS uptime_outages (
+  site_id TEXT NOT NULL,
+  started_at BIGINT NOT NULL,
+  ended_at BIGINT,
+  reason TEXT NOT NULL,
+  sure INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (site_id, started_at)
+) WITHOUT ROWID;
+`,
+  },
+  {
+    id: 48,
+    name: "assistants and names",
+    // Names, emails and single visitors have a permission of their own (lib/assistants.ts). Assistants connected before
+    // could read them, and keep that. They don't get what visitors wrote in forms.
+    sql: `
+UPDATE assistants SET scope = 'analytics:read people:read' WHERE scope = 'analytics:read';
+`,
+  },
+  {
+    id: 49,
+    name: "tests and flags",
+    // tests.key: what the version is calculated from (shared/tests.ts). `kind`: test or flag. `status`: draft, live, ended,
+    // or kept, when everyone gets the new version. `config`: versions, pages, goal and rules. `preview`: the secret in a
+    // draft's preview link. `kept_at`: since when everyone gets the new version, to remind the owner to build it in.
+    // `wrong`: how often a page said it showed another version than the calculated one. `late`: in how many visits the
+    // versions came too late to show one. `result`: what was decided, and the totals once the visitors' rows are gone.
+    // tests_ends: to find the ones that are over, on every website.
+    // test_visitors.unit: who saw it, by their id, or by their visit's where there are no cookies. `version`: its place in
+    // the list, from 0. The first row stays: whoever comes back counts once, from the first time. `goal_at`: when they
+    // reached the goal after that. Purchases aren't here: they're read from payments. No other index: each one would make
+    // every visitor cost another write.
+    sql: `
+CREATE TABLE IF NOT EXISTS tests (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  status TEXT NOT NULL,
+  config TEXT NOT NULL,
+  preview TEXT,
+  started_at BIGINT,
+  ends_at BIGINT,
+  ended_at BIGINT,
+  end_reason TEXT,
+  kept_at BIGINT,
+  wrong INTEGER NOT NULL DEFAULT 0,
+  late INTEGER NOT NULL DEFAULT 0,
+  result TEXT,
+  created_by TEXT,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS tests_key ON tests (site_id, key);
+CREATE INDEX IF NOT EXISTS tests_ends ON tests (status, ends_at);
+CREATE TABLE IF NOT EXISTS test_visitors (
+  test_id TEXT NOT NULL,
+  unit TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  first_at BIGINT NOT NULL,
+  goal_at BIGINT,
+  PRIMARY KEY (test_id, unit)
+) WITHOUT ROWID;
+`,
+  },
+  {
+    id: 50,
+    name: "assistants and tests",
+    // assistant_sites.tests: what the assistant may do with A/B tests on the website (lib/test-limits.ts). NULL: nothing.
+    // tests.app: the assistant that made or started it, as JSON. NULL: a person did.
+    sql: `
+ALTER TABLE assistant_sites ADD COLUMN tests TEXT;
+ALTER TABLE tests ADD COLUMN app TEXT;
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */
@@ -1314,7 +1646,7 @@ export const MIGRATION_LOCK = 4_170_301_990;
  * others wait for it, and it's released at commit or rollback, or when the connection drops, so a crash can't leave it
  * held. A transaction-level lock also works through PgBouncer's transaction pooling, where a session lock would not.
  * Elsewhere `fn` runs directly: SQLite has one writer. D1 can't hold a transaction open across calls, so there `migrate`
- * sends each migration as one batch.
+ * sends migrations as batches.
  */
 function migrationStep<T>(db: Database, fn: (db: Database) => Promise<T>): Promise<T> {
   if (db.dialect !== "postgres" || !db.transaction) return fn(db);
@@ -1323,6 +1655,13 @@ function migrationStep<T>(db: Database, fn: (db: Database) => Promise<T>): Promi
     return fn(tx);
   });
 }
+
+/**
+ * How many batches `migrate` plans on D1 at most. The Free plan allows 50 queries per request, a batch counts as one, and
+ * the request needs some for itself. A batch has several migrations only when more than these are missing, so that a big
+ * database has little to do in each.
+ */
+const MAX_BATCHES = 30;
 
 export async function migrate(db: Database): Promise<void> {
   // Like every migration statement, not under DATABASE_STATEMENT_TIMEOUT.
@@ -1341,23 +1680,30 @@ export async function migrate(db: Database): Promise<void> {
     await create();
     applied = await readApplied();
   }
-  for (const m of migrations) {
-    if (applied.has(m.id)) continue;
-    if (db.limitedQueries) {
-      // One query for each, and the change and its row together or not at all. If only the change was saved, every later
-      // start would fail on it. A query above D1's limit, a busy D1 or a lost connection could do that.
+  const missing = () => migrations.filter((m) => !applied.has(m.id));
+  if (db.limitedQueries) {
+    const size = Math.ceil(missing().length / MAX_BATCHES);
+    for (let next = missing().slice(0, size); next.length; next = missing().slice(0, size)) {
+      // Each change and its row together or not at all. If only the change was saved, every later start would fail on it.
+      // A query above D1's limit, a busy D1 or a lost connection could do that.
       try {
         // The row comes first: if another isolate applied it meanwhile, this fails on its key before anything changes.
-        await db.batch([
-          { sql: "INSERT INTO _migrations (id, name, applied_at) VALUES (?, ?, ?)", params: [m.id, m.name, Date.now()] },
-          ...splitSql(migrationSql(m, db.dialect)).map((sql) => ({ sql })),
-        ]);
+        await db.batch(
+          next.flatMap((m) => [
+            { sql: "INSERT INTO _migrations (id, name, applied_at) VALUES (?, ?, ?)", params: [m.id, m.name, Date.now()] },
+            ...splitSql(migrationSql(m, db.dialect)).map((sql) => ({ sql })),
+          ]),
+        );
+        for (const m of next) applied.add(m.id);
       } catch (err) {
         applied = await readApplied().catch(() => applied);
-        if (!applied.has(m.id)) throw err;
+        // Another isolate may have applied only some of them. Then the others are still missing, and come next.
+        if (!next.some((m) => applied.has(m.id))) throw err;
       }
-      continue;
     }
+    return;
+  }
+  for (const m of missing()) {
     await migrationStep(db, async (tx) => {
       // Another process may have applied it while this one waited for the lock.
       if (await tx.first("SELECT id FROM _migrations WHERE id = ?", [m.id])) return;

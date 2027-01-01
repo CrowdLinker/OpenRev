@@ -153,5 +153,8 @@ OpenRev stores one row per install: the visitor's random id, the time, the app, 
 It doesn't store click ids. Apple's code is deleted once Apple answered, or after 24 hours, and Meta's encrypted part
 once it's read, or after 90 days. Installs stay when `RETENTION_DAYS` deletes old visits, as payments do.
 
+On the phone, Google Play's referrer can have a click id in it. The SDKs delete it once OpenRev has the install: React Native in
+0.3.2 and later, Android in 0.1.1 and later.
+
 If you use this, say so in your privacy policy, and in the App Store's and Google Play's privacy forms: the app sends
 which ad or link led to the install.

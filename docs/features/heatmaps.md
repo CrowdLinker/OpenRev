@@ -30,7 +30,24 @@ time, and desktop, phone or tablet.
   load can be missing parts, or still show the page before it: delete the picture to get another.
 - Pictures and styles come from your website, as in [recordings](session-replay.md#watching).
 
-Owners and admins can see heatmaps. Viewers can if you allow it in the settings. Share links and API keys can't.
+Owners and admins can see heatmaps. Viewers can if you allow it in the settings. Share links can't, except on a [demo instance](team-and-sharing.md#demo-instances), which has made-up data only.
+
+## In the API and for assistants
+
+The numbers behind a heatmap are also in the [API](../api/README.md#heatmaps), and [assistants](../guides/assistants.md)
+such as ChatGPT and Claude can read them. You can ask "How far do people scroll on my pricing page?" or "Which
+button do people click in vain?"
+
+They get which pages are measured, and for a page and device the page views, how far people scrolled, and up to 20
+places with the most clicks, rage clicks and dead clicks. A page with fewer than 50 page views is marked as `few`: don't
+conclude much from it.
+
+- The same people as above can read them: the key of a viewer only works if you let viewers see heatmaps. Numbers of
+  visitors who bought need the right to see revenue.
+- They never get a picture of a page, a recording or a single page view.
+- A place is named by where it is in the page, such as `#plans>div:nth-of-type(2)>a:nth-of-type(1)@1.0/4.2`: the first link in the
+  second `div` in the element with the id `plans`. The part after `@` says where on it: column 1, row 0 of 4 columns and
+  2 rows, counted from 0.
 
 ## What's measured
 

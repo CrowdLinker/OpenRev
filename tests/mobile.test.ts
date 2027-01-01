@@ -314,6 +314,91 @@ describe("React Native SDK package", () => {
       expect(p.store.get("openrev:install")).not.toContain("token-from-apple");
     });
 
+    describe("Google Play's referrer", () => {
+      const REFERRER = "gclid=click-id-1&utm_source=google";
+      const read = async () => ({ ...PLAY, referrer: REFERRER, clickedAt: 1_749_999_000_000 });
+      const kept = (p: ReturnType<typeof phone>) => [...p.store.values()].some((v) => v.includes("click-id-1"));
+      const answers = (p: ReturnType<typeof phone>, status: number, body: string) => ({
+        fetch: (async (_url: string, init?: RequestInit) => (p.sent.push(JSON.parse(String(init?.body))), new Response(body, { status }))) as typeof fetch,
+      });
+
+      it("isn't kept once OpenRev has it, and the install is still there for a link that names the visitor", async () => {
+        const p = phone("android");
+        const client = p.launch(read);
+        await client.screen("Home");
+        await pass();
+        expect(p.installs()[0].install).toMatchObject({ referrer: REFERRER });
+        expect(kept(p)).toBe(false);
+        expect(p.store.get("openrev:install")).not.toContain("clickedAt");
+        await client.handleURL("lumen://open?_or_vid=visitor-web-0001");
+        await pass();
+        expect(p.installs()).toHaveLength(2);
+        expect(p.installs()[1].install).toEqual({ ...PLAY, id: p.installs()[0].install!.id });
+      });
+
+      it.each([
+        ["without a network", null, ""],
+        ["when the server is busy", 503, "{}"],
+        ["behind a sign-in page", 200, "<html>"],
+        ["when OpenRev refuses the report", 202, '{"ok":false,"reason":"unknown_site"}'],
+        ["when a firewall blocks it", 403, '{"error":"blocked"}'],
+      ])("stays %s, also after another launch", async (_when, status, body) => {
+        const p = phone("android");
+        if (status === null) p.network(false);
+        for (let i = 0; i < 2; i++) {
+          p.launch(read, status === null ? {} : answers(p, status, body));
+          await pass();
+          expect(JSON.parse(p.store.get("openrev:install")!).facts.referrer).toBe(REFERRER);
+        }
+      });
+
+      it("goes at the next launch from a phone where an older version left it", async () => {
+        const p = phone("android");
+        await p.launch(read).screen("Home");
+        await pass();
+        const saved = JSON.parse(p.store.get("openrev:install")!);
+        const { unanswered: _, ...old } = { ...saved, facts: { ...saved.facts, referrer: REFERRER } };
+        const leave = (value: object) => p.store.set("openrev:install", JSON.stringify(value));
+        // Still to be sent when the app was updated.
+        leave({ ...old, due: false });
+        p.store.set("openrev:queue", JSON.stringify([{ id: "event-000001", type: "install", websiteId: p.sent[0].websiteId, install: { ...old.facts, id: old.id } }]));
+        p.network(false);
+        p.launch(read);
+        await pass();
+        expect(kept(p)).toBe(true);
+        p.network(true);
+        await p.launch(read).screen("Home");
+        await pass();
+        expect(kept(p)).toBe(false);
+        // Sent by the older version.
+        leave({ ...old, due: false });
+        const before = p.installs().length;
+        p.launch(read);
+        await pass();
+        expect(kept(p)).toBe(false);
+        expect(p.installs()).toHaveLength(before);
+      });
+
+      it("isn't lost to a report from before it was known, and isn't kept when the store says it a second time", async () => {
+        const p = phone("android");
+        let answer!: () => void;
+        const slow = { fetch: (async (_url: string, init?: RequestInit) => (p.sent.push(JSON.parse(String(init?.body))), await new Promise<void>((r) => (answer = r)), new Response('{"ok":true}'))) as typeof fetch };
+        const client = p.launch(async () => ({ ...PLAY, askAgain: true }), slow);
+        await pass();
+        void client.setInstallReferrer(REFERRER);
+        await pass();
+        answer();
+        await pass();
+        expect(p.installs().map((e) => e.install!.referrer)).toEqual([undefined, REFERRER]);
+        expect(kept(p)).toBe(true);
+        answer();
+        await pass();
+        p.launch(read);
+        await pass();
+        expect(p.store.get("openrev:install")).not.toContain("click-id-1");
+      });
+    });
+
     it("takes the referrer from the app when the store gave none", async () => {
       const p = phone("android");
       const client = p.launch(async () => PLAY);

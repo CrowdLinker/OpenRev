@@ -189,15 +189,20 @@ describe("API: a busy database answers 503 with Retry-After", () => {
 
     const quiet = await report();
     expect(quiet.status).toBe(200);
-    expect(quiet.headers.get("Server-Timing")).toBeNull();
+    // The dashboard hears how much it was, in case it was a lot this time.
+    expect(quiet.headers.get("Server-Timing")).toMatch(/^db;dur=[1-9]\d*$/);
     expect(most).toBeGreaterThan(1);
 
     await db.run("UPDATE sites SET raw_days = 9");
     most = 0;
     const res = await report();
     expect(await res.json()).toEqual(await quiet.json());
-    expect(res.headers.get("Server-Timing")).toMatch(/^db;dur=[1-9]\d*$/);
+    expect(res.headers.get("Server-Timing")).toMatch(/^db;dur=[1-9]\d*, busy$/);
     expect(most).toBe(1);
+
+    // Other databases don't refuse, so they have nothing to say.
+    rt.db = db;
+    expect((await report()).headers.get("Server-Timing")).toBeNull();
   });
 
   it("answers /api/v1 in its own format when the migration check is busy", async () => {

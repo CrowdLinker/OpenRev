@@ -4,9 +4,12 @@ import type { AppEnv } from "../context";
 import type { Database } from "../db/types";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { REVENUE_HIDDEN, REVENUE_HIDDEN_PUBLIC } from "../lib/revenue";
+import { IMPROVEMENTS } from "../lib/test-size";
 import { resolveRange } from "../lib/time";
+import { sanitizeGoalName } from "../lib/validate";
 import { rangeNotes } from "../services/rollup-reports";
 import { FilterError, firstDataTimestamp, parseFilters, type StatsQuery } from "../services/stats";
+import { testPage, testSizeQuery, testSizeReport } from "../services/test-size";
 import { getMembership, getSite, proxySiteAccess, roleAtLeast, type Role, type Site } from "../services/sites";
 
 export function fail(status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 429 | 500, message: string): never {
@@ -135,6 +138,22 @@ export function rangeInfo(q: StatsQuery, kind?: Parameters<typeof rangeNotes>[1]
     timezone: q.site.timezone,
     ...rangeNotes(q, kind),
   };
+}
+
+/**
+ * Whether an A/B test would give an answer (services/test-size.ts), for the dashboard, the API and MCP. Without a goal
+ * it's about purchases: how many visitors buy is revenue data, so those are refused to viewers who can't see revenue.
+ */
+export async function testSizeAnswer(db: Database, site: Site, ask: { goal?: string; page?: string; improvement?: string }, opts: { revenue: boolean; isPublic?: boolean }) {
+  const goal = ask.goal?.trim() ? sanitizeGoalName(ask.goal) : null;
+  if (ask.goal?.trim() && !goal) fail(400, "Unknown goal");
+  if (!goal && !opts.revenue) fail(403, opts.isPublic ? REVENUE_HIDDEN_PUBLIC : REVENUE_HIDDEN);
+  const page = ask.page?.trim() ? testPage(site, ask.page) : null;
+  if (ask.page?.trim() && !page) fail(400, "That isn't a page's address. Use one like /pricing.");
+  const improvement = ask.improvement ? Number(ask.improvement) : 20;
+  if (!(IMPROVEMENTS as readonly number[]).includes(improvement)) fail(400, `improvement is one of ${IMPROVEMENTS.join(", ")} (percent)`);
+  const q = await testSizeQuery(db, site);
+  return { range: rangeInfo(q, page ? "visits" : "totals"), ...(await testSizeReport(db, q, { goal, page, improvement })) };
 }
 
 export function stringList(v: unknown, max = 200): string[] {

@@ -1,24 +1,48 @@
-import { AlertTriangle, Bell, CheckCircle2, Clock, Download, ExternalLink, KeyRound, Plus, RotateCcw, Trash2, Users, XCircle } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { AlertTriangle, Bell, BellOff, CheckCircle2, Clock, Download, ExternalLink, KeyRound, Plus, RotateCcw, Trash2, Users, XCircle } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { AdAccounts } from "../components/AdAccounts";
+import { AnswerAlert } from "../components/AnswerAlert";
+import { ExportData } from "../components/ExportData";
 import { ImportHistory } from "../components/ImportHistory";
 import { SearchConsoleSettings } from "../components/SearchConsole";
 import { InstallSettings } from "../components/Installs";
+import { OpenCount, ShareLinks, TabPicker, type ShareLinkList } from "../components/ShareLinks";
+import { NoteEffectModal } from "../components/NoteEffect";
 import { MobileAppsSettings } from "../components/MobileApps";
 import { SocialSettings } from "../components/Social";
-import { LastTest, TestAccount, type LastTestPayment } from "../components/TestPayments";
+import { checkoutFor } from "../../shared/checkout";
+import { LastTest, TestAccount } from "../components/TestPayments";
+import {
+  ConnectedView,
+  KeySettings,
+  managedBadge,
+  modeName,
+  ManagedNotes,
+  OneKeyForm,
+  useImport,
+  WayToConnect,
+  WebhooksLeft,
+  type Address,
+  type Connected,
+  type Integration,
+  type ProviderInfo,
+  type WebhookLeft,
+} from "../components/OneKey";
+import { LeftOutSale, ProductsInput } from "../components/Products";
 import { InstallGuide, QUEUE_SNIPPET, scriptUrl, snippet, useTrackerBase, VerifyInstall } from "../components/InstallGuide";
 import { LiveBadge } from "../components/LiveBadge";
+import { PublicNumbersSettings } from "../components/PublicNumbers";
 import { Badge, Button, Card, CodeBlock, CopyButton, cx, Empty, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
 import { AssistantsSection } from "../components/Assistants";
 import { api, useApi } from "../lib/api";
 import { SPEED_HELP } from "./Speed";
 import { publicBase, url } from "../lib/base";
-import { useAuth, useSite } from "../lib/context";
+import { canEdit, useAuth, useGoalNames, useSite } from "../lib/context";
 import { dateTime, timeAgo } from "../lib/format";
 import { ReplaySettings } from "../components/ReplaySettings";
-import { SHARE_SECTIONS, type Instance, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
+import { WeeklyEmail } from "../components/WeeklyEmail";
+import { SHARE_SECTIONS, type Instance, type Note, type Row, type ShareSection, type Site, type SiteSettings } from "../lib/types";
 import { CURRENCIES, timezones } from "./NewSite";
 import { SellerReportSettings } from "./SellerReports";
 
@@ -111,17 +135,6 @@ function SaveRow({ busy, saved, error, onSave }: { busy: boolean; saved: boolean
 
 // ---------------------------------------------------------------------------
 
-const SHARE_SECTION_LABELS: Record<ShareSection, { label: string; help: string }> = {
-  dashboard: { label: "Dashboard", help: "Traffic: visitors, pageviews, sources, pages, locations, devices, goals and search keywords." },
-  realtime: { label: "Realtime", help: "Who's on the site right now." },
-  visitors: { label: "Visitors", help: "Each visitor's profile and journey (demo instances only)." },
-  revenue: { label: "Revenue", help: "Revenue, payments and lifetime value, with revenue by source." },
-  mrr: { label: "MRR", help: "Recurring revenue, with new, expansion and churned MRR." },
-  funnels: { label: "Funnels", help: "Your funnels, step by step." },
-  social: { label: "Social", help: "Posts on X and Hacker News that sent visitors." },
-  crawlers: { label: "Crawlers", help: "AI crawlers and bots reading the site." },
-};
-
 /** Which tabs the public share link shows. The server refuses the other tabs' data, not just the page. */
 function ShareSectionsSettings({ site }: { site: Site }) {
   const { canSeeRevenue } = useSite();
@@ -131,40 +144,26 @@ function ShareSectionsSettings({ site }: { site: Site }) {
   const [costs, setCosts] = useState(!!site.settings.shareCosts);
   const { busy, error, saved: done, save } = useSave(site);
   const demo = !!instance.data?.demoMode;
-  const options = SHARE_SECTIONS.filter((s) => s !== "visitors" || demo);
-  const set = (s: ShareSection, on: boolean) => setPicked(SHARE_SECTIONS.filter((x) => (x === s ? on : picked.includes(x))));
   const badgeOff = !!site.share_token && !picked.includes("dashboard") && !picked.includes("realtime");
   return (
     <div className="mt-5 border-t border-zinc-200 pt-4 dark:border-zinc-800">
       <div className="text-sm font-medium">What the link shows</div>
       <p className="mt-0.5 text-xs text-zinc-500">Tabs you leave out disappear from the link, and their data isn't sent to it.</p>
-      <div className="mt-3 grid gap-3 sm:grid-cols-2">
-        {options.map((s) => {
-          const revenueTab = s === "revenue" || s === "mrr";
+      <div className="mt-3">
+        <TabPicker
+          picked={picked}
+          onChange={setPicked}
+          demo={demo}
           // Adding a revenue tab publishes revenue: only for members who can see it (removing is always allowed).
-          const locked = revenueTab && !canSeeRevenue && !saved.includes(s);
-          return (
-            <label
-              key={s}
-              className={cx("flex items-start gap-2 text-sm", locked ? "cursor-not-allowed opacity-60" : "cursor-pointer")}
-              title={locked ? "Only members who can see revenue can add this tab" : undefined}
-            >
-              <input type="checkbox" className="mt-1" checked={picked.includes(s)} disabled={locked} onChange={(e) => set(s, e.target.checked)} />
-              <span>
-                <span className="font-medium">{SHARE_SECTION_LABELS[s].label}</span>
-                <span className="block text-xs text-zinc-500">
-                  {revenueTab && site.settings.hideRevenue ? "Hidden while “Hide revenue on share links” is on." : SHARE_SECTION_LABELS[s].help}
-                </span>
-              </span>
-            </label>
-          );
-        })}
+          locked={(s) => !canSeeRevenue && !saved.includes(s)}
+          revenueOff={site.settings.hideRevenue ? "Hidden while “Hide revenue on the public dashboard” is on." : undefined}
+        />
       </div>
       {badgeOff && <p className="mt-3 text-xs text-amber-600">The live badge only shows its numbers while the link shows Dashboard or Realtime.</p>}
       {!site.settings.hideRevenue && (!picked.includes("revenue") || !picked.includes("mrr")) && (
         <p className="mt-3 text-xs text-zinc-500">
-          Revenue figures on the other tabs (the revenue cards and columns) still show. To leave out every revenue figure, turn on “Hide revenue on share
-          links” above.
+          Revenue figures on the other tabs (the revenue cards and columns) still show. To leave out every revenue figure, turn on “Hide revenue on
+          the public dashboard” above.
         </p>
       )}
       {!site.settings.hideRevenue && (
@@ -191,7 +190,8 @@ function ShareSectionsSettings({ site }: { site: Site }) {
 }
 
 function GeneralSettings({ site }: { site: Site }) {
-  const { meta, reloadSite } = useSite();
+  const { role, reloadSite } = useSite();
+  const goals = useGoalNames();
   const tzList = useMemo(timezones, []);
   const [form, setForm] = useState({
     name: site.name,
@@ -211,6 +211,20 @@ function GeneralSettings({ site }: { site: Site }) {
   const { busy, error, saved, save } = useSave(site);
   const set = (patch: Partial<typeof form>) => setForm({ ...form, ...patch });
   const [shareBusy, setShareBusy] = useState(false);
+  const [shareError, setShareError] = useState<unknown>();
+  const links = useApi<ShareLinkList>(canEdit(role) ? `/api/sites/${site.id}/share-links` : null);
+  const share = async (body: { enabled: boolean; new_address?: boolean }) => {
+    setShareBusy(true);
+    setShareError(undefined);
+    try {
+      await api(`/api/sites/${site.id}/share`, { body });
+      reloadSite();
+      links.reload();
+    } catch (err) {
+      setShareError(err);
+    }
+    setShareBusy(false);
+  };
 
   return (
     <>
@@ -250,7 +264,7 @@ function GeneralSettings({ site }: { site: Site }) {
             <Field label="#1 KPI" help="A goal shown as a headline metric next to revenue.">
               <input className="input" list="kpi-goals" value={form.kpiGoal} onChange={(e) => set({ kpiGoal: e.target.value })} placeholder="e.g. signup" />
               <datalist id="kpi-goals">
-                {meta?.goals.map((g) => (
+                {goals.map((g) => (
                   <option key={g} value={g} />
                 ))}
               </datalist>
@@ -265,8 +279,8 @@ function GeneralSettings({ site }: { site: Site }) {
           <Toggle
             checked={form.hideRevenue}
             onChange={(v) => set({ hideRevenue: v })}
-            label="Hide revenue on share links"
-            help="Public share links leave out revenue, payments and customer counts. Team members follow their own “Can see revenue” (Settings → Team)."
+            label="Hide revenue on the public dashboard"
+            help="Its link leaves out revenue, payments and customer counts. Links for clients have their own choice, and team members follow their own “Can see revenue” (Settings → Team)."
           />
           <Toggle checked={!form.hideSetup} onChange={(v) => set({ hideSetup: !v })} label="Show the set-up checklist" help="On the Dashboard, for owners and admins, until everything on it works." />
         </div>
@@ -312,19 +326,21 @@ function GeneralSettings({ site }: { site: Site }) {
                 </Button>
               </a>
             </div>
-            <Button
-              size="sm"
-              variant="ghost"
-              loading={shareBusy}
-              onClick={async () => {
-                setShareBusy(true);
-                await api(`/api/sites/${site.id}/share`, { body: { enabled: false } });
-                reloadSite();
-                setShareBusy(false);
-              }}
-            >
-              Disable public link
-            </Button>
+            {links.data && <OpenCount opens={links.data.own.opens} last={links.data.own.last_opened_at} />}
+            <div className="-ml-2.5 flex flex-wrap gap-1">
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={shareBusy}
+                onClick={() => confirm("Give this link a new address? The one it has now stops working, also where it's embedded and in the live badge.") && share({ enabled: true, new_address: true })}
+              >
+                New address
+              </Button>
+              <Button size="sm" variant="ghost" loading={shareBusy} onClick={() => share({ enabled: false })}>
+                Disable public link
+              </Button>
+            </div>
+            {!!shareError && <ErrorBox error={shareError} />}
             <LiveBadge token={site.share_token} />
           </div>
         ) : site.share_link_hidden ? (
@@ -332,22 +348,12 @@ function GeneralSettings({ site }: { site: Site }) {
             This website has a public link that shows revenue, so only members who can see revenue can see or change it.
           </p>
         ) : (
-          <Button
-            loading={shareBusy}
-            onClick={async () => {
-              setShareBusy(true);
-              try {
-                await api(`/api/sites/${site.id}/share`, { body: { enabled: true } });
-                reloadSite();
-              } catch (err) {
-                alert((err as Error).message);
-              } finally {
-                setShareBusy(false);
-              }
-            }}
-          >
-            Create public link
-          </Button>
+          <div className="space-y-3">
+            <Button loading={shareBusy} onClick={() => share({ enabled: true })}>
+              Create public link
+            </Button>
+            {!!shareError && <ErrorBox error={shareError} />}
+          </div>
         )}
         {!site.share_token && (
           <p className="mt-2 text-xs text-zinc-500">
@@ -358,6 +364,8 @@ function GeneralSettings({ site }: { site: Site }) {
         {/* Members who can't see a link that shows revenue don't manage it, its tabs included. */}
         {!site.share_link_hidden && <ShareSectionsSettings site={site} />}
       </Section>
+      {canEdit(role) && <ShareLinks site={site} list={links} />}
+      <PublicNumbersSettings />
       <SearchConsoleSettings />
       <SocialSettings />
       <NotesSection site={site} />
@@ -366,9 +374,10 @@ function GeneralSettings({ site }: { site: Site }) {
 }
 
 function NotesSection({ site }: { site: Site }) {
+  const [opened, setOpened] = useState<Note[]>([]);
   const { data, reload } = useApi<{ notes: Row[] }>(`/api/sites/${site.id}/notes`);
   return (
-    <Section title="Chart notes" description="Annotations shown on the main chart. Add them from the dashboard with the “Note” button.">
+    <Section title="Chart notes" description="Annotations shown on the main chart. Add them from the dashboard with the “Note” button. Click one to see what changed after it.">
       {!data?.notes.length ? (
         <p className="text-sm text-zinc-500">No notes yet.</p>
       ) : (
@@ -376,9 +385,12 @@ function NotesSection({ site }: { site: Site }) {
           {data.notes.map((n) => (
             <div key={String(n.id)} className="flex items-center gap-3 py-2 text-sm">
               <span className="w-28 shrink-0 text-zinc-500">{dateTime(Number(n.ts), site.timezone)}</span>
-              <span className="flex-1">{n.text}</span>
+              <button className="min-w-0 flex-1 cursor-pointer break-words text-left hover:underline" title="Compare before and after" onClick={() => setOpened([n as Note])}>
+                {n.text}
+              </button>
               <button
                 className="text-zinc-400 hover:text-red-500"
+                aria-label="Delete the note"
                 onClick={async () => {
                   await api(`/api/sites/${site.id}/notes/${n.id}`, { method: "DELETE" });
                   reload();
@@ -390,6 +402,7 @@ function NotesSection({ site }: { site: Site }) {
           ))}
         </div>
       )}
+      <NoteEffectModal notes={opened} statsBase={`/api/sites/${site.id}/stats`} onClose={() => setOpened([])} />
     </Section>
   );
 }
@@ -519,40 +532,34 @@ openrev("consent", false);`}
 
 // ---------------------------------------------------------------------------
 
-interface ProviderInfo {
-  id: string;
-  name: string;
-  website: string;
-  description: string;
-  fields: { key: string; label: string; type: string; required?: boolean; placeholder?: string; help?: string; options?: { value: string; label: string }[]; secret?: boolean }[];
-  events: string[];
-  metadataHint: string | null;
-  supportsImport: boolean;
-  marksTests: boolean;
-}
-
-interface Integration {
-  id: string;
-  provider: string;
-  name: string;
-  enabled: boolean;
-  last_event_at: number | null;
-  last_error: string | null;
-  missing: string[];
-  config: Record<string, string | null>;
-  webhook_url: string;
-  created_at: number;
-  test_mode: boolean;
-  last_test: LastTestPayment | null;
+/** RevenueCat also sends web sales, which another connection may count already. The names of those connections. */
+function countedElsewhere(provider: string, connected: Integration[]): string[] {
+  return provider === "revenuecat" ? [...new Set(connected.filter((c) => c.provider !== provider && c.enabled).map((c) => c.name))] : [];
 }
 
 function RevenueSettings({ site }: { site: Site }) {
-  const { data, reload, loading } = useApi<{ integrations: Integration[]; providers: ProviderInfo[] }>(`/api/sites/${site.id}/integrations`);
+  const { data, reload, loading } = useApi<{ integrations: Integration[]; providers: ProviderInfo[]; address: Address }>(`/api/sites/${site.id}/integrations`);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Integration | null>(null);
   const [created, setCreated] = useState<Integration | null>(null);
+  const [left, setLeft] = useState<WebhookLeft | null>(null);
   const providers = data?.providers ?? [];
+  const address = data?.address ?? { url: publicBase(), problem: null };
   const byId = (id: string) => providers.find((p) => p.id === id);
+
+  // Once per visit to this page: ask the providers how the webhooks that OpenRev made are doing.
+  const checked = useRef(false);
+  useEffect(() => {
+    if (!data || checked.current) return;
+    checked.current = true;
+    const ours = data.integrations.filter((i) => i.managed?.id && i.managed.has_key);
+    if (!ours.length) return;
+    // One after the other, because a website's connections are looked at one at a time.
+    void (async () => {
+      for (const i of ours) await api(`/api/sites/${site.id}/integrations/${i.id}/check`, { method: "POST" }).catch(() => {});
+      reload();
+    })();
+  }, [data, reload, site.id]);
 
   return (
     <>
@@ -568,11 +575,11 @@ function RevenueSettings({ site }: { site: Site }) {
         {loading && !data ? (
           <Loading />
         ) : !data?.integrations.length ? (
-          <Empty title="No payment provider connected">Stripe, Lemon Squeezy, Polar, Paddle, Shopify, Gumroad, Dodo, Creem, Paystack, Razorpay, WooCommerce or any custom webhook.</Empty>
+          <Empty title="No payment provider connected">Stripe, Lemon Squeezy, Polar, Paddle, Shopify, Gumroad, Dodo, Creem, Paystack, Razorpay, WooCommerce, RevenueCat or any custom webhook.</Empty>
         ) : (
           <div className="space-y-3">
             {data.integrations.map((i) => (
-              <IntegrationRow key={i.id} site={site} integration={i} provider={byId(i.provider)} onChange={reload} onEdit={() => setEditing(i)} />
+              <IntegrationRow key={i.id} site={site} integration={i} twice={i.config.stores === "apps" ? [] : countedElsewhere(i.provider, data.integrations)} provider={byId(i.provider)} address={address} onChange={reload} onEdit={() => setEditing(i)} onLeft={setLeft} />
             ))}
           </div>
         )}
@@ -602,7 +609,10 @@ function RevenueSettings({ site }: { site: Site }) {
         <ConnectModal
           site={site}
           providers={providers}
+          connected={data?.integrations ?? []}
+          address={address}
           onClose={() => setAdding(false)}
+          onKeyTried={reload}
           onCreated={(i) => {
             setAdding(false);
             setCreated(i);
@@ -614,8 +624,11 @@ function RevenueSettings({ site }: { site: Site }) {
         <ConnectModal
           site={site}
           providers={providers}
+          connected={data?.integrations ?? []}
+          address={address}
           integration={editing}
           onClose={() => setEditing(null)}
+          onKeyTried={reload}
           onCreated={() => {
             setEditing(null);
             reload();
@@ -623,46 +636,61 @@ function RevenueSettings({ site }: { site: Site }) {
         />
       )}
       {created && <SetupInstructions integration={created} provider={byId(created.provider)} onClose={() => setCreated(null)} />}
+      {left && <WebhooksLeft left={[left]} onClose={() => setLeft(null)} />}
     </>
   );
 }
 
-function IntegrationRow({ site, integration: i, provider, onChange, onEdit }: { site: Site; integration: Integration; provider?: ProviderInfo; onChange: () => void; onEdit: () => void }) {
-  const [importing, setImporting] = useState<string | null>(null);
-  const [importError, setImportError] = useState<unknown>(null);
+function IntegrationRow({
+  site,
+  integration: i,
+  twice,
+  provider,
+  address,
+  onChange,
+  onEdit,
+  onLeft,
+}: {
+  site: Site;
+  integration: Integration;
+  /** Connections that may count the same sales. */
+  twice: string[];
+  provider?: ProviderInfo;
+  address: Address;
+  onChange: () => void;
+  onEdit: () => void;
+  onLeft: (left: WebhookLeft) => void;
+}) {
+  const history = useImport(site.id, i.id, onChange);
   const [showSetup, setShowSetup] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const m = i.managed;
+  const problem = m && provider ? managedBadge(m, provider.name) : null;
 
-  const runImport = async () => {
-    setImportError(null);
-    let cursor: string | null = null;
-    let total: number | null = 0;
-    let tests = 0;
+  const disconnect = async () => {
+    const webhook = !m ? "" : m.has_key || m.unfinished ? ` OpenRev also deletes the webhook it made in ${provider?.name}.` : ` OpenRev has no key any more, so you then delete the webhook in ${provider?.name} yourself.`;
+    if (!confirm(`Disconnect ${i.name}?${webhook} Recorded payments are kept.`)) return;
+    setRemoving(true);
+    setError(null);
     try {
-      do {
-        setImporting(total === null ? "Importing…" : `Importing… ${total} payments`);
-        // Without "Can see revenue" the count is left out, and so is it here.
-        const r: { imported?: number; tests?: number; nextCursor: string | null } = await api(`/api/sites/${site.id}/integrations/${i.id}/import`, { body: { cursor } });
-        total = r.imported === undefined || total === null ? null : total + r.imported;
-        tests += r.tests ?? 0;
-        cursor = r.nextCursor;
-      } while (cursor);
-      const left = tests ? ` ${tests} test ${tests === 1 ? "payment" : "payments"} left out.` : "";
-      setImporting(total === null ? "Imported ✓" : `Imported ${total} payments ✓${left}`);
+      const r = await api<{ webhook_left: WebhookLeft | null }>(`/api/sites/${site.id}/integrations/${i.id}`, { method: "DELETE" });
+      if (r.webhook_left) onLeft(r.webhook_left);
       onChange();
     } catch (err) {
-      setImportError(err);
-      setImporting(null);
+      setError(err);
     }
+    setRemoving(false);
   };
 
   return (
     <div className="rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
       <div className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 font-medium">
+        <div className="min-w-0 flex-1 basis-52">
+          <div className="flex flex-wrap items-center gap-2 font-medium">
             {i.name}
-            {i.test_mode && <Badge>Test account</Badge>}
-            {!i.enabled ? <Badge>Paused</Badge> : i.missing.length ? <Badge color="amber">Add {i.missing.join(", ").toLowerCase()}</Badge> : i.last_error ? <Badge color="red">Error</Badge> : i.last_event_at ? <Badge color="green">Receiving events</Badge> : <Badge color="amber">Waiting for first event</Badge>}
+            {m && provider ? <Badge>{modeName(provider, m.test)}</Badge> : i.test_mode && <Badge>Test account</Badge>}
+            {!i.enabled ? <Badge>Paused</Badge> : problem ? <Badge color={problem.color}>{problem.text}</Badge> : i.missing.length ? <Badge color="amber">Add {i.missing.join(", ").toLowerCase()}</Badge> : i.last_error ? <Badge color="red">Error</Badge> : i.last_event_at ? <Badge color="green">Receiving events</Badge> : <Badge color="amber">Waiting for first event</Badge>}
           </div>
           <div className="mt-0.5 text-xs text-zinc-500">
             {provider?.name ?? i.provider} · {i.last_event_at ? `last event ${timeAgo(i.last_event_at)}` : "no events yet"}
@@ -670,10 +698,10 @@ function IntegrationRow({ site, integration: i, provider, onChange, onEdit }: { 
         </div>
         <div className="flex flex-wrap gap-1.5">
           <Button size="sm" onClick={() => setShowSetup(true)}>
-            Setup
+            {m ? "Checkout" : "Setup"}
           </Button>
-          {provider?.supportsImport && (
-            <Button size="sm" onClick={runImport} loading={!!importing && importing.startsWith("Importing")}>
+          {provider?.supportsImport && (!m || m.has_key) && (
+            <Button size="sm" onClick={history.run} loading={history.busy}>
               <Download className="h-3.5 w-3.5" /> Import history
             </Button>
           )}
@@ -693,40 +721,94 @@ function IntegrationRow({ site, integration: i, provider, onChange, onEdit }: { 
           <Button
             size="sm"
             variant="ghost"
-            onClick={async () => {
-              if (!confirm(`Disconnect ${i.name}? Recorded payments are kept.`)) return;
-              await api(`/api/sites/${site.id}/integrations/${i.id}`, { method: "DELETE" });
-              onChange();
-            }}
+            loading={removing}
+            aria-label="Disconnect"
+            title="Disconnect"
+            onClick={disconnect}
           >
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
       </div>
-      <div className="mt-3 flex items-center gap-2">
-        <code className="code flex-1 truncate">{i.webhook_url}</code>
-        <CopyButton text={i.webhook_url} label="Copy webhook URL" />
-      </div>
+      {m && provider ? (
+        <ManagedNotes siteId={site.id} integration={i} provider={provider} address={address} onChange={onChange} onKey={onEdit} />
+      ) : (
+        <div className="mt-3 flex items-center gap-2">
+          <code className="code flex-1 truncate">{i.webhook_url}</code>
+          <CopyButton text={i.webhook_url} label="Copy webhook URL" />
+        </div>
+      )}
       {i.last_error && (
         <div className="mt-2 flex items-start gap-1.5 text-xs text-red-600">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {i.last_error}
         </div>
       )}
+      {twice.length > 0 && (
+        <div className="mt-2 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-500">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            This counts sales from all stores, and {twice.join(" and ")} is connected too. If web sales reach both, they count twice.{" "}
+            <button onClick={onEdit} className="font-medium underline">
+              Choose “Only app stores”
+            </button>
+          </span>
+        </div>
+      )}
+      {i.left_out && provider && <LeftOutSale siteId={site.id} integration={i} provider={provider} onChange={onChange} />}
+      {i.add_events && i.enabled && (
+        <details className="mt-2 text-xs text-zinc-500">
+          <summary className="cursor-pointer">OpenRev can also show failed payments. For that, add {i.add_events.length} events to your webhook in {provider?.name ?? i.provider}.</summary>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {i.add_events.map((e) => (
+              <code key={e} className="code">
+                {e}
+              </code>
+            ))}
+          </div>
+          <p className="mt-1.5">Sales come in with or without them. Added them already? This note goes away with the first payment that fails.</p>
+        </details>
+      )}
       <LastTest test={i.last_test} provider={i.provider} counted={!!site.settings.countTestPayments} />
-      {importing && <div className="mt-2 text-xs text-zinc-500">{importing}</div>}
-      <ErrorBox error={importError} />
+      {history.status && <div className="mt-2 text-xs text-zinc-500">{history.status}</div>}
+      <ErrorBox error={history.error ?? error} />
       {showSetup && <SetupInstructions integration={i} provider={provider} onClose={() => setShowSetup(false)} />}
     </div>
   );
 }
 
-function ConnectModal({ site, providers, integration, onClose, onCreated }: { site: Site; providers: ProviderInfo[]; integration?: Integration; onClose: () => void; onCreated: (i: Integration) => void }) {
+function ConnectModal({
+  site,
+  providers,
+  connected: others,
+  address,
+  integration,
+  onClose,
+  onCreated,
+  onKeyTried,
+}: {
+  site: Site;
+  providers: ProviderInfo[];
+  /** The website's connections. */
+  connected: Integration[];
+  address: Address;
+  integration?: Integration;
+  onClose: () => void;
+  onCreated: (i: Integration) => void;
+  /** A key was tried, so the list may have changed. This stays open. */
+  onKeyTried: () => void;
+}) {
   const [providerId, setProviderId] = useState(integration?.provider ?? "");
   const provider = providers.find((p) => p.id === providerId);
   const [config, setConfig] = useState<Record<string, string>>(() => Object.fromEntries(Object.entries(integration?.config ?? {}).map(([k, v]) => [k, v ?? ""])));
   const [testMode, setTestMode] = useState(!!integration?.test_mode);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [way, setWay] = useState<"key" | "hand">(integration ? "hand" : "key");
+  const [connected, setConnected] = useState<Connected | null>(null);
+  const withKey = provider?.oneKey ? { ...provider, oneKey: provider.oneKey } : null;
+  const managed = integration?.managed;
+  // The key of a webhook that OpenRev made is changed on its own, because the webhook belongs to its account.
+  const fields = (provider?.fields ?? []).filter((f) => !managed || !withKey || ![withKey.oneKey.field, ...withKey.oneKey.sets].includes(f.key));
 
   const submit = async () => {
     setBusy(true);
@@ -744,23 +826,64 @@ function ConnectModal({ site, providers, integration, onClose, onCreated }: { si
   };
 
   return (
-    <Modal open onClose={onClose} title={integration ? `Edit ${integration.name}` : "Connect a payment provider"} wide={!provider}>
-      {!provider ? (
+    <Modal open onClose={onClose} title={integration ? `Edit ${integration.name}` : provider ? `Connect ${provider.name}` : "Connect a payment provider"} wide={!provider}>
+      {connected && provider ? (
+        <ConnectedView siteId={site.id} provider={provider} result={connected} onClose={onClose} checkout={<CheckoutStep provider={provider} id={provider.id} />} />
+      ) : !provider ? (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {providers.map((p) => (
-            <button key={p.id} onClick={() => setProviderId(p.id)} className="rounded-xl border border-zinc-200 p-4 text-left transition hover:border-brand-400 hover:bg-brand-50/40 dark:border-zinc-800 dark:hover:border-brand-600 dark:hover:bg-brand-500/5">
+            <button
+              key={p.id}
+              onClick={() => {
+                setProviderId(p.id);
+                setConfig(countedElsewhere(p.id, others).length ? { stores: "apps" } : {});
+              }} className="rounded-xl border border-zinc-200 p-4 text-left transition hover:border-brand-400 hover:bg-brand-50/40 dark:border-zinc-800 dark:hover:border-brand-600 dark:hover:bg-brand-500/5">
               <div className="flex items-center gap-2 font-medium">
                 <img src={url(`/api/favicon/${new URL(p.website).hostname}`)} alt="" className="h-4 w-4 rounded-sm" />
                 {p.name}
+                {p.beta && <Badge>Beta</Badge>}
               </div>
               <p className="mt-1 line-clamp-3 text-xs text-zinc-500">{p.description}</p>
+              {p.oneKey && <p className="mt-1.5 text-xs font-medium text-money-700 dark:text-money-500">Connects with one key</p>}
             </button>
           ))}
         </div>
       ) : (
         <div className="space-y-4">
-          <p className="text-sm text-zinc-600 dark:text-zinc-400">{provider.description}</p>
-          {provider.fields.map((f) => (
+          {way === "hand" && !managed && <p className="text-sm text-zinc-600 dark:text-zinc-400">{provider.description}</p>}
+          {provider.beta && !integration && (
+            <p className="text-sm text-zinc-600 dark:text-zinc-400">
+              <Badge>Beta</Badge> Built from {provider.name}'s documentation, and not yet used with a real account. Compare the first sales with {provider.name}, and{" "}
+              <a className="text-brand-600 hover:underline" href="https://github.com/CrowdLinker/OpenRev/issues" target="_blank" rel="noreferrer">
+                tell us
+              </a>{" "}
+              if something is off.
+            </p>
+          )}
+          {!integration && config.stores === "apps" && countedElsewhere(provider.id, others).length > 0 && (
+            <p className="text-sm text-zinc-600 dark:text-zinc-400">
+              “Only app stores” is selected below because {countedElsewhere(provider.id, others).join(" and ")} is connected too, and web sales could count twice.
+            </p>
+          )}
+          {withKey && !managed && <WayToConnect value={way} onChange={setWay} />}
+          {withKey && managed && <KeySettings siteId={site.id} integration={integration} provider={withKey} address={address} onDone={() => onCreated(integration)} />}
+          {withKey && way === "key" && !managed && (
+            <OneKeyForm
+              siteId={site.id}
+              provider={withKey}
+              integration={integration}
+              address={address}
+              onByHand={() => setWay("hand")}
+              onFailed={onKeyTried}
+              onConnected={(c) => {
+                setConnected(c);
+                // Someone can have gone back and picked another one meanwhile.
+                setProviderId(c.integration.provider);
+                onKeyTried();
+              }}
+            />
+          )}
+          {(way === "hand" || !withKey) && fields.map((f) => (
             <Field
               key={f.key}
               label={f.label + (f.required ? "" : /optional/i.test(f.label) ? "" : " (optional)")}
@@ -772,7 +895,20 @@ function ConnectModal({ site, providers, integration, onClose, onCreated }: { si
                 </>
               }
             >
-              {f.type === "select" ? (
+              {f.key === "productIds" ? (
+                <ProductsInput
+                  siteId={site.id}
+                  provider={provider}
+                  label={f.label}
+                  placeholder={f.placeholder}
+                  value={config[f.key] ?? ""}
+                  saved={integration ? (integration.config[f.key] ?? "") : undefined}
+                  onChange={(v) => setConfig({ ...config, [f.key]: v })}
+                  // The key as saved, or as typed in below.
+                  from={provider.oneKey && (config[provider.oneKey.field] || managed?.has_key) ? { integration_id: integration?.id, config } : null}
+                  keyHint={managed ? "Add a key above to pick your products by name." : "With an API key, you can pick your products by name."}
+                />
+              ) : f.type === "select" ? (
                 <select
                   className="input"
                   value={config[f.key] ?? ""}
@@ -795,7 +931,7 @@ function ConnectModal({ site, providers, integration, onClose, onCreated }: { si
               )}
             </Field>
           ))}
-          {(!provider.marksTests || testMode) && <TestAccount provider={provider.name} checked={testMode} onChange={setTestMode} />}
+          {(way === "hand" || !withKey) && !managed?.test && (!provider.marksTests || testMode) && <TestAccount provider={provider.name} checked={testMode} onChange={setTestMode} />}
           <ErrorBox error={error} />
           <div className="flex justify-between gap-2">
             {!integration ? (
@@ -804,6 +940,7 @@ function ConnectModal({ site, providers, integration, onClose, onCreated }: { si
                 onClick={() => {
                   setProviderId("");
                   setTestMode(false);
+                  setWay("key");
                 }}
               >
                 ← All providers
@@ -811,9 +948,11 @@ function ConnectModal({ site, providers, integration, onClose, onCreated }: { si
             ) : (
               <span />
             )}
-            <Button variant="money" loading={busy} onClick={submit}>
-              {integration ? "Save" : `Connect ${provider.name}`}
-            </Button>
+            {(way === "hand" || !withKey) && fields.length > 0 && (
+              <Button variant="money" loading={busy} onClick={submit}>
+                {integration ? "Save" : `Connect ${provider.name}`}
+              </Button>
+            )}
           </div>
         </div>
       )}
@@ -821,7 +960,39 @@ function ConnectModal({ site, providers, integration, onClose, onCreated }: { si
   );
 }
 
+function CheckoutStep({ provider, id }: { provider?: ProviderInfo; id: string }) {
+  const { app, plain } = checkoutFor(id);
+  return (
+    <div className="text-sm">
+      {app ? <p className="mb-2 text-zinc-600 dark:text-zinc-400">{plain}</p> : <p className="mb-2 text-zinc-600 dark:text-zinc-400">
+        Read the <code className="code">openrev_visitor_id</code> cookie on your server (or <code className="code">window.openrev.visitorId()</code> in the browser) and attach it to the checkout
+        {provider?.metadataHint ? (
+          <>
+            {" "}
+            as <code className="code">{provider.metadataHint}</code>
+          </>
+        ) : null}
+        . Payment links and checkout success pages are detected automatically by the tracker for Stripe, Lemon Squeezy, Polar, Dodo, Creem and Gumroad.
+      </p>}
+      <a className="text-brand-600 hover:underline" href={`https://github.com/CrowdLinker/OpenRev/blob/main/docs/revenue/${id}.md`} target="_blank" rel="noreferrer">
+        Read the {provider?.name ?? id} guide →
+      </a>
+    </div>
+  );
+}
+
 function SetupInstructions({ integration, provider, onClose }: { integration: Integration; provider?: ProviderInfo; onClose: () => void }) {
+  if (integration.managed)
+    return (
+      <Modal open onClose={onClose} title="Pass the visitor id at checkout">
+        <CheckoutStep provider={provider} id={integration.provider} />
+        <div className="mt-6 flex justify-end">
+          <Button variant="primary" onClick={onClose}>
+            Done
+          </Button>
+        </div>
+      </Modal>
+    );
   return (
     <Modal open onClose={onClose} title={`Finish setting up ${integration.name}`} wide>
       <ol className="space-y-5 text-sm">
@@ -845,20 +1016,8 @@ function SetupInstructions({ integration, provider, onClose }: { integration: In
           </li>
         )}
         <li>
-          <div className="mb-1.5 font-medium">3. Pass the visitor id at checkout</div>
-          <p className="mb-2 text-zinc-600 dark:text-zinc-400">
-            Read the <code className="code">openrev_visitor_id</code> cookie on your server (or <code className="code">window.openrev.visitorId()</code> in the browser) and attach it to the checkout
-            {provider?.metadataHint ? (
-              <>
-                {" "}
-                as <code className="code">{provider.metadataHint}</code>
-              </>
-            ) : null}
-            . Payment links and checkout success pages are detected automatically by the tracker for Stripe, Lemon Squeezy, Polar, Dodo, Creem and Gumroad.
-          </p>
-          <a className="text-brand-600 hover:underline" href={`https://github.com/CrowdLinker/OpenRev/blob/main/docs/revenue/${integration.provider}.md`} target="_blank" rel="noreferrer">
-            Read the {provider?.name ?? integration.provider} guide →
-          </a>
+          <div className="mb-1.5 font-medium">3. Pass the visitor id {checkoutFor(integration.provider).app ? "in your app" : "at checkout"}</div>
+          <CheckoutStep provider={provider} id={integration.provider} />
         </li>
       </ol>
       <div className="mt-6 flex justify-end">
@@ -965,7 +1124,7 @@ function TeamSettings({ site }: { site: Site }) {
             <p className="mt-0.5 text-amber-800/90 dark:text-amber-300/90">
               Since this update, only owners see revenue by default. Turn on <a href="#members" onClick={toMembers} className="font-medium underline">“Can see revenue”</a> for the members who
               should keep seeing it. Payment alerts and digests keep sending where they point, so check them under Alerts. “Hide revenue” now
-              only applies to public share links.
+              only applies to the public dashboard.
             </p>
           </div>
           <button
@@ -1268,14 +1427,18 @@ function ApiSettings({ site }: { site: Site }) {
 
 const ALERT_TYPE_LABELS: Record<string, string> = {
   payment: "New sale / refund",
+  failed_payment: "Payment failed for good",
   goal: "Goal completed",
   traffic_spike: "Traffic spike",
   digest: "Daily / weekly digest",
   health: "New problem (Site Health)",
+  answer: "New answer to a form",
 };
 const CHANNEL_LABELS: Record<string, string> = { slack: "Slack", discord: "Discord", telegram: "Telegram", email: "Email", webhook: "Webhook" };
 /** Alerts that send revenue, which only members with "Can see revenue" can set up or change. */
-const REVENUE_ALERT_TYPES = ["payment", "digest"];
+const REVENUE_ALERT_TYPES = ["payment", "failed_payment", "digest"];
+/** An alert about answers also has those from buyers, when someone who can see revenue set it up. */
+const needsRevenue = (a: Row) => REVENUE_ALERT_TYPES.includes(String(a.type)) || !!a.config.buyers;
 
 function AlertSettings({ site }: { site: Site }) {
   const { canSeeRevenue } = useSite();
@@ -1285,9 +1448,13 @@ function AlertSettings({ site }: { site: Site }) {
   const [testResult, setTestResult] = useState<{ id: string; ok: boolean; message?: string } | null>(null);
   return (
     <>
+      <Section title="Your weekly email" description="Why last week was better or worse, in a few sentences.">
+        {/* The alerts below can turn it on and off too: then it looks again. */}
+        {data && <WeeklyEmail key={data.alerts.map((a) => `${a.id}${a.enabled}${a.channel}${a.config.frequency}${a.config.email}`).join()} site={site} onChange={reload} />}
+      </Section>
       <Section
         title="Alerts"
-        description="Get notified about sales (with source, country and journey), goals, traffic spikes, new problems and daily digests."
+        description="Get notified about sales (with source, country and journey), bills that stay unpaid, goals, answers to forms, traffic spikes, new problems and daily digests."
         actions={
           <Button variant="primary" onClick={() => setEditing("new")}>
             <Plus className="h-4 w-4" /> New alert
@@ -1309,7 +1476,7 @@ function AlertSettings({ site }: { site: Site }) {
                   <div className="text-xs text-zinc-500">
                     {a.enabled ? "Active" : "Paused"} · {a.last_triggered_at ? `last sent ${timeAgo(Number(a.last_triggered_at))}` : "never sent"}
                   </div>
-                  {!canSeeRevenue && REVENUE_ALERT_TYPES.includes(String(a.type)) && (
+                  {!canSeeRevenue && needsRevenue(a) && (
                     <div className="mt-0.5 text-xs text-zinc-500">Only members who can see revenue can change this alert.</div>
                   )}
                   {testResult && testResult.id === a.id && (
@@ -1318,7 +1485,7 @@ function AlertSettings({ site }: { site: Site }) {
                     </div>
                   )}
                 </div>
-                {(canSeeRevenue || !REVENUE_ALERT_TYPES.includes(String(a.type))) && (
+                {(canSeeRevenue || !needsRevenue(a)) && (
                   <>
                     <Button
                       size="sm"
@@ -1375,6 +1542,8 @@ function AlertSettings({ site }: { site: Site }) {
               <div key={String(h.id)} className="flex items-center gap-2">
                 {h.status === "sent" ? (
                   <CheckCircle2 className="h-4 w-4 text-money-500" />
+                ) : h.status === "stopped" ? (
+                  <BellOff className="h-4 w-4 text-zinc-400" />
                 ) : String(h.status).startsWith("pending") ? (
                   <Clock className="h-4 w-4 text-zinc-400" />
                 ) : (
@@ -1393,7 +1562,8 @@ function AlertSettings({ site }: { site: Site }) {
 }
 
 function AlertEditor({ site, alert, emailEnabled, onClose, onSaved }: { site: Site; alert: Row | null; emailEnabled: boolean; onClose: () => void; onSaved: () => void }) {
-  const { meta, canSeeRevenue } = useSite();
+  const { canSeeRevenue } = useSite();
+  const goals = useGoalNames();
   const types = Object.entries(ALERT_TYPE_LABELS).filter(([k]) => canSeeRevenue || !REVENUE_ALERT_TYPES.includes(k));
   const [type, setType] = useState<string>(alert?.type ?? types[0][0]);
   const [channel, setChannel] = useState<string>(alert?.channel ?? "slack");
@@ -1429,7 +1599,9 @@ function AlertEditor({ site, alert, emailEnabled, onClose, onSaved }: { site: Si
         label="Recipients"
         help={
           emailEnabled
-            ? "Comma-separated. Members without “Can see revenue” get no payment alerts, and digests without revenue."
+            ? type === "answer"
+              ? "Comma-separated. Viewers only get what was answered if the settings of forms let them read single answers."
+              : "Comma-separated. Members without “Can see revenue” get no payment alerts, and digests without revenue."
             : "⚠️ Email isn't configured on this instance (set RESEND_API_KEY, or SMTP_HOST and OPENREV_EMAIL_FROM)."
         }
       >
@@ -1476,11 +1648,14 @@ function AlertEditor({ site, alert, emailEnabled, onClose, onSaved }: { site: Si
             </div>
           </div>
         )}
+        {type === "failed_payment" && (
+          <p className="text-sm text-zinc-500">Once for each bill of a subscription that failed, when your payment provider has stopped trying. Works with Stripe so far. Your customers get nothing from OpenRev.</p>
+        )}
         {type === "goal" && (
           <Field label="Goal">
             <input className="input" list="alert-goals" value={String(config.goal ?? "")} onChange={(e) => set("goal", e.target.value)} placeholder="signup" />
             <datalist id="alert-goals">
-              {meta?.goals.map((g) => (
+              {goals.map((g) => (
                 <option key={g} value={g} />
               ))}
             </datalist>
@@ -1515,6 +1690,7 @@ function AlertEditor({ site, alert, emailEnabled, onClose, onSaved }: { site: Si
             </Field>
           </div>
         )}
+        {type === "answer" && <AnswerAlert site={site} config={config} onChange={setConfig} />}
         {channelFields[channel]}
         <ErrorBox error={error} />
         <div className="flex justify-end gap-2">
@@ -1553,23 +1729,13 @@ function DataSettings({ site }: { site: Site }) {
   const [confirmText, setConfirmText] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [resetDone, setResetDone] = useState(false);
+  const [left, setLeft] = useState<WebhookLeft[] | null>(null);
+  const [deleteError, setDeleteError] = useState<unknown>(null);
   return (
     <>
       {(role === "owner" || role === "admin") && <ImportHistory />}
       {(role === "owner" || role === "admin") && <AdAccounts />}
-      {(role === "owner" || role === "admin") && (
-        <Section title="Export your data" description="Download raw data as CSV. It's your data — take it anywhere.">
-          <div className="flex flex-wrap gap-2">
-            {["sessions", "events", ...(canSeeRevenue ? ["payments", "costs"] : []), "visitors"].map((k) => (
-              <a key={k} href={url(`/api/sites/${site.id}/export/${k}`)} download>
-                <Button>
-                  <Download className="h-4 w-4" /> {k}.csv
-                </Button>
-              </a>
-            ))}
-          </div>
-        </Section>
-      )}
+      {(role === "owner" || role === "admin") && <ExportData siteId={site.id} canSeeRevenue={canSeeRevenue} />}
       {role === "owner" && (
         <Card className="border-red-200 p-6 dark:border-red-900/60">
           <h3 className="text-base font-semibold text-red-600">Danger zone</h3>
@@ -1596,14 +1762,25 @@ function DataSettings({ site }: { site: Site }) {
               loading={busy === "delete"}
               onClick={async () => {
                 setBusy("delete");
-                await api(`/api/sites/${site.id}`, { method: "DELETE" });
-                navigate("~/");
+                setDeleteError(null);
+                try {
+                  const r = await api<{ webhooks_left: WebhookLeft[] }>(`/api/sites/${site.id}`, { method: "DELETE" });
+                  if (r.webhooks_left.length) setLeft(r.webhooks_left);
+                  else navigate("~/");
+                } catch (err) {
+                  setDeleteError(err);
+                }
+                setBusy(null);
               }}
             >
               Delete website
             </Button>
           </div>
           {resetDone && <p className="mt-2 text-sm text-money-600">All analytics data was deleted.</p>}
+          <div className="mt-2 empty:hidden">
+            <ErrorBox error={deleteError} />
+          </div>
+          {left && <WebhooksLeft left={left} onClose={() => navigate("~/")} />}
         </Card>
       )}
     </>

@@ -1,5 +1,6 @@
 import { ExternalLink, Maximize2, Target } from "lucide-react";
-import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
+import { lazy, useMemo, useState, type ReactNode } from "react";
+import { Later } from "./Boundary";
 import { useApi, useLocalStorage } from "../lib/api";
 import { useSite } from "../lib/context";
 import { CHANNEL_COLORS, displayValue, UNATTRIBUTED } from "../lib/dims";
@@ -148,7 +149,18 @@ export function BreakdownList({
   );
 }
 
-export function BreakdownPanel({ id, title, tabs, extra }: { id: string; title: ReactNode; tabs: PanelTab[]; extra?: ReactNode }) {
+/** The room that so many rows take, until they're there. */
+export function RowsWait({ rows }: { rows: number }) {
+  return (
+    <div className="space-y-0.5" aria-hidden>
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="h-8" />
+      ))}
+    </div>
+  );
+}
+
+export function BreakdownPanel({ id, title, tabs, extra, usual = 10 }: { id: string; title: ReactNode; tabs: PanelTab[]; extra?: ReactNode; /** How many rows it mostly has. */ usual?: number }) {
   const { statsBase, site, meta, canSeeRevenue: showRevenue } = useSite();
   const [q, setQ] = useDashQuery();
   const [tabKey, setTabKey] = useLocalStorage(`openrev_tab_${id}`, tabs[0].key);
@@ -191,9 +203,11 @@ export function BreakdownPanel({ id, title, tabs, extra }: { id: string; title: 
       )}
       <div className="flex-1 lg:min-h-[300px]">
         {tab.map ? (
-          <Suspense fallback={<div className="h-[260px]" />}>
+          <Later fallback={<div className="aspect-[2/1]" />}>
             <WorldMap data={rows.map((r) => ({ country: r.value, visitors: r.visitors, revenue: r.revenue }))} onSelect={(c) => select({ value: c } as BreakdownRow)} />
-          </Suspense>
+          </Later>
+        ) : !data && loading ? (
+          <RowsWait rows={usual} />
         ) : rows.length === 0 && !loading ? (
           <Empty title="No data for this period" />
         ) : (

@@ -13,7 +13,7 @@ Click **Add a cost** and fill in:
 - **Channel.** Left open, OpenRev takes the paid channel most visits from that source or campaign came through in the last 30 days.
 - **What was it?** A name such as "Agency fee". Costs with different names are never taken for the same one.
 
-A cost needs a source, a campaign or a channel. Admins add, change and delete costs. Everyone who can see revenue sees them, and people who can't see revenue don't. Share links don't show costs, unless you turn on **Show costs and profit** in Settings → General → Public dashboard. They then show the totals and the profit table, never the single costs.
+A cost needs a source, a campaign or a channel. Admins add, change and delete costs. Everyone who can see revenue sees them, and people who can't see revenue don't. Share links don't show costs, unless you turn on **Show costs and profit** in Settings → General → Public dashboard, or on a [link for a client](../features/team-and-sharing.md#links-for-clients). They then show the totals and the profit table, never the single costs.
 
 ## Upload a file
 
@@ -35,6 +35,14 @@ It uses the tool `add_costs`, with a key of someone who is an admin of the websi
 ## From Google Ads and Meta Ads
 
 Connect your [Google Ads](ad-accounts.md) or [Meta Ads](meta-ads.md) account, and OpenRev reads what each campaign cost every day.
+
+## ChatGPT ads
+
+OpenRev doesn't read these costs itself. Type them in or upload a file, with the source **ChatGPT**. Leave the channel open, or choose **Paid Other**. If your ads' links say paid search or paid social in `utm_medium`, choose that channel.
+
+In the **Profit** card, open **Source**: the row **ChatGPT** with **Paid Other** has the costs, the revenue of [visits from these ads](../tracking/channels.md#chatgpt-ads) and the profit. Free visits from ChatGPT have a row of their own, with the channel **AI**. For profit by campaign, give the cost the `utm_campaign` of the ad's link.
+
+Visits from before OpenRev knew these ads count as **AI** or **Direct**. For those days the costs stand without visits, unless the links had a paid `utm_medium`. A cost you saved before then without a channel stands next to all visits from ChatGPT: edit it and choose **Paid Other**.
 
 ## The same cost never counts twice
 
