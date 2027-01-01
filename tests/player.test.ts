@@ -108,6 +108,73 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`the phone
     for (const box of await page.locator("button:visible").all()) expect((await box.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   });
 
+  it.each([
+    ["a computer's page on a phone", [1440, 900], [390, 740]],
+    ["a computer's page on a tablet", [1440, 900], [1024, 1266]],
+    ["a phone's page on a phone", [390, 844], [430, 800]],
+    ["a phone's page on a tablet", [390, 844], [1024, 1266]],
+    ["a phone's page on a phone on its side", [390, 844], [844, 250]],
+  ])("draws all of %s that's on the screen, from the top to the end", async (_name, [width, height], [screen, high]) => {
+    await page.setViewportSize({ width: screen, height: high });
+    await open("heatmap", heatmap({ few: false, places: [{ kind: "click", target: "#last@0.0/1.1", all: 9, buyers: 0 }] }));
+    const colour = (n: number) => `height:500px;background:rgb(${n * 20},0,200)`;
+    const parts = [...Array(10)].map((_, n) => tag("div", { style: colour(n) }, ...(n === 9 ? [tag("button", { id: "last", style: "position:absolute;top:4950px;left:0;width:100px;height:50px" }, text("Last"))] : [])));
+    await app("file", "picture", part([{ type: 4, data: { href: "https://example.com/", width, height }, timestamp: T }, full(T, pageOf(...parts))]));
+    await page.waitForSelector("canvas");
+    /** What's in the middle of the screen at the top and the bottom of what the page is drawn on, and how wide the page is there. */
+    const look = () =>
+      page.evaluate(() => {
+        const [stage, frame, sheet] = [".stage", "iframe", ".sheet"].map((s) => document.querySelector(s)!.getBoundingClientRect());
+        const held = document.querySelector(".held")!.getBoundingClientRect();
+        const scale = frame.width / (document.querySelector("iframe") as HTMLIFrameElement).offsetWidth;
+        const doc = (document.querySelector("iframe") as HTMLIFrameElement).contentWindow!;
+        const from = (held.top - frame.top) / scale + doc.scrollY;
+        return { isCovered: frame.top <= held.top + 1 && frame.bottom >= held.bottom - 1 && held.height > 50 && held.bottom >= stage.bottom - 1, top: Math.round(from), bottom: Math.round(from + held.height / scale), wide: Math.round(sheet.width) };
+      });
+    await vi.waitFor(async () => expect(await look()).toMatchObject({ isCovered: true, top: 0 }));
+    const { wide } = await look();
+    expect(wide).toBeLessThanOrEqual(screen);
+    // All of a phone's screen can be seen on a tablet. On a phone, the page is as wide as the screen.
+    if (high > 1000 && width < 500) expect((await look()).bottom).toBeGreaterThanOrEqual(height - 2);
+    else if (high > 500) expect(wide).toBe(screen);
+    await page.evaluate(() => document.querySelector(".stage")!.scrollTo(0, 99_999));
+    await vi.waitFor(async () => {
+      const end = await look();
+      expect(end.isCovered).toBe(true);
+      expect(Math.abs(end.bottom - 5000)).toBeLessThanOrEqual(4);
+    });
+    // A tap finds the place where it's seen.
+    const box = await page.evaluate(() => {
+      const [frame, el] = [document.querySelector("iframe")!, (document.querySelector("iframe") as HTMLIFrameElement).contentDocument!.getElementById("last")!];
+      const [outer, inner] = [frame.getBoundingClientRect(), el.getBoundingClientRect()];
+      const scale = outer.width / frame.offsetWidth;
+      return { x: outer.left + (inner.left + 50) * scale, y: outer.top + (inner.top + 25) * scale };
+    });
+    await page.touchscreen.tap(box.x, box.y);
+    await vi.waitFor(async () => expect(await page.textContent(".tip")).toBe("9 · Last"));
+  });
+
+  it("zooms into a computer's page on a phone, and keeps the place while it gets more room", async () => {
+    await open("heatmap", heatmap({ places: [] }));
+    await app("file", "picture", part([{ type: 4, data: { href: "https://example.com/", width: 1440, height: 900 }, timestamp: T }, full(T, pageOf(tag("div", { style: "height:4000px" })))]));
+    await page.waitForSelector("canvas");
+    await vi.waitFor(async () => expect(await page.evaluate(() => document.querySelector<HTMLElement>(".sheet")!.offsetWidth)).toBe(390));
+    /** Which place of the page is at this point of the screen, and how high the part is that shows it. */
+    const under = (x: number, y: number) =>
+      page.evaluate(([x, y]) => {
+        const box = document.querySelector(".sheet")!.getBoundingClientRect();
+        return { x: ((x - box.left) / box.width) * 1440, y: ((y - box.top) / box.width) * 1440, high: document.querySelector(".stage")!.clientHeight };
+      }, [x, y]);
+    // Not from the very top: there's nothing above it that could move down.
+    await page.evaluate(() => document.querySelector(".stage")!.scrollTo(0, 300));
+    const [x, y] = [250, 300];
+    const before = await under(x, y);
+    for (let n = 0; n < 6; n++) await page.evaluate(([x, y]) => document.querySelector(".room")!.dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, deltaY: -50, clientX: x, clientY: y, cancelable: true })), [x, y]);
+    const after = await under(x, y);
+    expect(after.high).toBeGreaterThan(before.high * 1.5);
+    expect([Math.abs(after.x - before.x) < 12, Math.abs(after.y - before.y) < 12]).toEqual([true, true]);
+  });
+
   it.each(["recording", "heatmap"])("has room for the controls of a %s on a phone on its side, below an app's header", async (kind) => {
     await open(kind, kind === "recording" ? recording() : heatmap());
     await app("file", kind === "recording" ? "1" : "picture", kind === "recording" ? part(visit()) : shop());

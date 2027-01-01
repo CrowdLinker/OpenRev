@@ -15,6 +15,8 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
 
 .stage { flex: 1 1 0; min-height: 120px; display: flex; overflow: auto; background: var(--stage); touch-action: pan-x pan-y; overscroll-behavior: contain; scrollbar-width: none; }
 .stage::-webkit-scrollbar { display: none; }
+.room { flex: 1 1 0; min-height: 120px; display: flex; flex-direction: column; justify-content: center; background: var(--stage); touch-action: pan-x pan-y; }
+.room .stage { flex: none; min-height: 0; }
 .sheet { flex: none; margin: auto; overflow: clip; background: #fff; position: relative; }
 .page { transform-origin: 0 0; pointer-events: none; }
 .page iframe { border: 0; }
@@ -63,7 +65,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
 
 @media (orientation: landscape) and (max-height: 500px) {
   /* On its side and below an app's header, a phone has about 220 points left: the rows go beside each other. */
-  .stage { min-height: 60px; }
+  .stage, .room { min-height: 60px; }
   .controls { display: flex; flex-wrap: wrap; align-items: center; padding: 4px 16px; gap: 4px 16px; }
   .controls > * { flex: 1 1 auto; }
   .controls > .line, .controls > .tip { flex-basis: 100%; }
