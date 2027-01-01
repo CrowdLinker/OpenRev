@@ -85,6 +85,12 @@ final class WatchingUITests: AppTestCase {
         Thread.sleep(forTimeInterval: 2)
         shot("heatmap-desktop")
         drewPage()
+        // Down to its end, and nothing of it stays white.
+        for _ in 0..<8 {
+            app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
+        }
+        shot("heatmap-desktop-end")
+        drewPage()
     }
 }
 
