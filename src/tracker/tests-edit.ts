@@ -238,7 +238,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
     }
 
     async function open(size: Size) {
-      if (t!.waits === false) {
+      if (!t!.waits) {
         [message, bad] = [OLD_LINE, true];
         return draw();
       }
@@ -500,7 +500,7 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
         saved = answer;
         if (answer.changes && "page" in answer.changes) page = answer.changes.page;
         else parts = answer.changes?.parts ?? [];
-        [message, bad] = t!.waits === false ? [OLD_LINE, true] : ["", false];
+        [message, bad] = !t!.waits ? [OLD_LINE, true] : ["", false];
         show();
         watch(() => change(run), true);
       })

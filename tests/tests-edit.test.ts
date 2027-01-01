@@ -38,6 +38,8 @@ async function newOwner(browser: Browser, files: Record<string, string>) {
     csp: "",
     /** The pages that the line knows. */
     line: ["/"],
+    /** A line from before it said whether it knows the page. */
+    old: false,
     /** How long the server takes for the editor, and for the tests of a page. */
     slow: { edit: 0, tests: 0 },
     /** Other tests on the website. */
@@ -66,7 +68,7 @@ async function newOwner(browser: Browser, files: Record<string, string>) {
       if (url.pathname.startsWith("/api/")) return json({ ok: true });
       if (files[url.pathname]) return void res.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "max-age=60" }).end(files[url.pathname]);
       if (url.pathname.endsWith(".png")) return void res.writeHead(404).end();
-      const line = testsLine("", "site", o.line).replace("<script>", '<script nonce="abc">');
+      const line = testsLine("", "site", o.line).replace("<script>", '<script nonce="abc">').replace(/^ *waits: .*\n/m, (waits) => (o.old ? "" : waits));
       res.writeHead(200, { "Content-Type": "text/html", ...(o.csp ? { "Content-Security-Policy": o.csp } : {}) });
       res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Shop</title><meta name="viewport" content="width=device-width"><script defer src="/js/script.js" data-website-id="site" data-allow-localhost="true"></script>${line}</head><body>${o.bodies[url.pathname] ?? PAGE}</body></html>`);
     });
@@ -136,8 +138,9 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     expect(o.errors).toEqual([]);
   });
 
-  test.concurrent("says when the line in the head doesn't know the page yet: visitors would never see the change", async ({ o }) => {
+  test.concurrent.for(["another page", "older, and doesn't say"])("says when the line in the head doesn't know the page yet: visitors would never see the change (%s)", async (which, { o }) => {
     o.line = ["/old"];
+    o.old = which !== "another page";
     await o.open(`openrev_edit=${KEY}`);
     await until(() => o.bar().textContent(), (text) => expect(text).toMatch(/Changing.*Copy the line again/));
     await o.page.locator("h1").click();
