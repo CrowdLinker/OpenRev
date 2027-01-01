@@ -21,6 +21,9 @@ use them:
 
 - **A test that changes the page in the browser** needs one more piece of code in the page's head. The test's page shows it.
   If your website shows the versions in its own code, it needs [a small file](../tracking/tests-in-code.md) instead.
+- **In an app:** it needs a new version of the SDK: 0.4.0 for React Native and Expo, 0.6.0 for Swift, 0.2.0 for Android
+  ([the guide](../tracking/tests-in-apps.md)). Update your server first. An app
+  without tests doesn't need the new version.
 - **The script through your own domain:** let through
   [the files and addresses for tests](../tracking/proxy.md#files-and-addresses-for-optional-features), and keep the files' names.
 - **What others can see:** your website needs to know which tests are on, so their key, pages and changes are public while
@@ -33,9 +36,12 @@ use them:
   change that, disconnect the assistant and connect it again ([more](../guides/assistants.md#let-an-assistant-run-ab-tests)).
 - **Errors on pages:** an assistant without the box for names and emails still sees which pages have errors, but no longer
   the errors' texts. A text can have a name in it.
-- **The phone app:** there's a new box next to its QR code, for the next version of the app. With it, the phone may stop tests
-  and turn flags on or off ([more](../api/README.md#tests-and-flags)). It's off. To allow it on a phone that's connected
-  already, tick the box and connect the phone again. Until then it can only look at them, and so can every other key.
+- **The phone app:** two new boxes next to its QR code say what a phone may do, once its version of the app can do it:
+  [stop tests and turn flags on or off](../api/README.md#tests-and-flags), and watch recordings and see heatmaps. Both are off.
+  For a phone that's connected already, tick what you want and connect it again. Whoever has the phone in their hand then sees
+  what was on your pages: a name in a page's text too, unless you
+  [hide it](../features/session-replay.md#what-is-hidden). All other keys can read tests and flags, but not change them, and get
+  no recordings and no pictures of pages.
 - **`payments` includes renewals,** as before. For new sales only, there's now `new_payments` and `new_revenue`.
 - **Busy websites on Cloudflare:** reports through the API and for assistants now take turns. When one can't begin within
   20 seconds, the answer is `503` with `Retry-After`. A script of yours should then wait that long and ask again.
