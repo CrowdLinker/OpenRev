@@ -302,7 +302,7 @@ An emulator can't show these.
 5. **Tests.** Turn a flag that nobody uses on and off again, and look at it in the dashboard.
 6. **Widget.** Put it on the home screen. Look again the next morning: it should have the new day.
 7. **Offline.** Turn on airplane mode and open the app. The last figures are there, and it says that they're old.
-8. **TalkBack.** Turn it on, scroll through Today, and check that it reads what's on the screen.
+8. **TalkBack.** Turn it on, scroll through Today, and check that it reads what's on the screen. Then open a heatmap and switch to Computers and back to Phones: it should still read the buttons below the page, such as "Scrolling".
 
 ## Later versions
 
