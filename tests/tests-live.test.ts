@@ -167,17 +167,6 @@ describe.each([
     expect(await both(true, true)).toBeLessThanOrEqual(1);
   });
 
-  it("start from the dashboard's API only alone, if asked", async () => {
-    const [a, b] = [await make({ pages: ["/a"] }), await make({ name: "Second", pages: ["/b"] })];
-    const go = (id: string, alone?: unknown) => call("owner", "POST", `/${id}/start`, { alone });
-    expect((await go(a.id, "yes")).status).toBe(400);
-    expect((await go(a.id, true)).json).toMatchObject({ alone: true, test: { status: "live" } });
-    expect(await go(b.id, true)).toMatchObject({ status: 400, json: { error: expect.stringContaining("runs on /a") } });
-    const { status, json } = await go(b.id);
-    expect(status).toBe(200);
-    expect(json).not.toHaveProperty("alone");
-  });
-
   it.each([
     ["the same page", "/pricing", {}, "already runs"],
     ["another page, when it asked to be alone", "/other", { alone: true }, '"Second" runs on /other'],

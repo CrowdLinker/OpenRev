@@ -289,7 +289,7 @@ function notReady(test: Test, others: Test[], { retentionDays, by, alone }: Star
     if (page) return no(`"${other.name}" already runs on ${page === "*" ? "the same pages" : page}. Two tests on a page would disturb each other: wait for it to end, or pick other pages`, "page_taken");
   }
   const running = alone ? others.find((t) => t.kind === "test" && t.status === "live") : undefined;
-  if (running) return no(`"${running.name}" runs on ${pagesOf(running)}, and this one should only start when no other test runs on the website. Wait for it to end, or start without alone`, "not_alone");
+  if (running) return no(`"${running.name}" runs on ${pagesOf(running)}, and this one should only start when no other test runs on the website. Wait for it to end`, "not_alone");
   return null;
 }
 
