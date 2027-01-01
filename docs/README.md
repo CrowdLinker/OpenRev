@@ -15,6 +15,7 @@
 - [Script reference](tracking/script-reference.md)
 - [Custom goals](tracking/goals.md) · [Identify users](tracking/identify.md)
 - [Show the versions of an A/B test in your own code](tracking/tests-in-code.md) (servers, Next.js, edge, browser)
+- [A/B tests and feature flags in your app](tracking/tests-in-apps.md) (React Native and Expo)
 - [Page speed](tracking/page-speed.md) (Core Web Vitals from real visitors)
 - [Channels & UTM parameters](tracking/channels.md)
 - [Proxy through your domain](tracking/proxy.md) (bypass ad blockers)

@@ -1,7 +1,8 @@
 # Shared SDK test cases
 
-`cases.json` describes what an app does and what OpenRev must receive. The React Native, Swift and Kotlin SDKs each run
-every case, so they can't drift apart: change a behaviour here first, then in all three.
+`cases.json` describes what an app does and what OpenRev must receive, and `tests.json` does the same for A/B tests and
+feature flags. The React Native, Swift and Kotlin SDKs each run every case, so they can't drift apart: change a behaviour
+here first, then in all three.
 
 | SDK | Runner |
 | --- | --- |
@@ -26,3 +27,19 @@ Every case starts on a new install of `com.example.app` with a virtual clock, an
 or as `[that, fields]` to check other fields too. `v1`, `v2`… are the visitor ids the SDK made and `s1`, `s2`… its
 session ids, numbered as they appear; ids from links are written as they are. The fake server counts an event `id` once,
 as OpenRev does. `skip` names the SDKs a case doesn't apply to, and why.
+
+## A/B tests and feature flags
+
+`places` in `tests.json` says which place from 0 to 9,999 a visitor has in a test. `npm test` compares them with the
+server's own (`src/shared/tests.ts`), so a visitor gets the same version everywhere. `cases` have these steps too:
+
+| Step | What happens |
+| --- | --- |
+| `["tests", list, visits]` | What `/api/tests` answers from now on. `endsIn` becomes `until`, that many milliseconds from now. With `visits`, versions hold for a visit |
+| `["draft", secret, test]` | A test that only a preview with this secret gets |
+| `["testsReady"]` | The app waits for the first answer, a second at most |
+| `["version", key, expected]`, `["on", key, expected]` | The SDK call, and what it must answer |
+| `["seen", key]` | The person sees the test |
+
+`asked` is how often the SDK must have asked for the list. `versionOf` checks that the last event's version is the one of
+its visit.

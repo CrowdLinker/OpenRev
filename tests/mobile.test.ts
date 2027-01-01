@@ -555,6 +555,32 @@ describe.each([
     expect(t).toEqual({ os: "Android", os_version: "14", device: "tablet" });
   });
 
+  it("shows an app the versions that the server calculates, and counts who saw them", async () => {
+    const make = async (body: object) => {
+      const { json } = await call(`/api/sites/${siteId}/tests`, { body });
+      expect((await call(`/api/sites/${siteId}/tests/${json.test.id}/start`, { body: {} })).status).toBe(200);
+      return json.test.id as string;
+    };
+    const id = await make({ name: "Paywall", goal: "subscribed", pages: ["/Paywall"] });
+    await make({ kind: "flag", name: "New books", share: 10_000 });
+    invalidateSite(siteId);
+    const shown = { original: 0, new: 0 };
+    for (let i = 0; i < 12; i++) {
+      const client = sdk();
+      await client.testsReady();
+      expect(client.on("new-books")).toBe(true);
+      const version = client.version("paywall") as keyof typeof shown;
+      shown[version]++;
+      client.seen("paywall");
+      await client.screen("Paywall");
+      client.seen("new-books"); // a flag counts nobody
+    }
+    const { json } = await call(`/api/sites/${siteId}/tests/${id}`);
+    expect(json.report.versions.map((v: { name: string; visitors: number }) => [v.name, v.visitors])).toEqual(Object.entries(shown));
+    expect(json.report.problem).toBeNull();
+    expect(json.test.wrong).toBe(0);
+  });
+
   it("shows a Mac app as macOS on a desktop", async () => {
     const event = { type: "pageview", websiteId: siteId, href: "app://com.lumen.app/Library", visitorId: "visitor-mac-0001", sessionId: "session-mac-0001" };
     const meta = { ip: "1.2.3.4", userAgent: "openrev-swift/0.1.0", geo: null };

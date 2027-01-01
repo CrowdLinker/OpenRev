@@ -12,6 +12,7 @@
 //   GET /e2e/pay?user=             the payment a backend would record for a user the app identified
 //   GET /e2e/visitor?user= or ?id= what the reports show for that visitor
 //   GET /e2e/installs              the report of app installs
+//   GET /e2e/tests                 how many saw each version of the A/B test "paywall" (the flag "new-books" is on)
 //   GET /e2e/breakdown/<dimension> a report, as [name, visitors, revenue] rows
 //   GET /e2e/check-sample?user=&os=&device=  checks the events of the sample apps' demo (packages/*/sample)
 //   GET /e2e/screenshots?dir=      saves pictures of the dashboard (needs Playwright)
@@ -61,6 +62,9 @@ await api("/api/auth/signup", { email: EMAIL, password: PASSWORD });
 const { site } = await api("/api/sites", { domain: "example.com", timezone: "UTC", currency: "USD" });
 await api(`/api/sites/${site.id}`, { settings: { appIds: APP_IDS } }, "PATCH");
 const key = (await api(`/api/sites/${site.id}/keys`, { name: "backend" })).key;
+const { test: paywall } = await api(`/api/sites/${site.id}/tests`, { name: "Paywall", goal: "subscribed", pages: ["/Paywall"] });
+const { test: flag } = await api(`/api/sites/${site.id}/tests`, { kind: "flag", name: "New books", share: 10_000 });
+for (const { id } of [paywall, flag]) await api(`/api/sites/${site.id}/tests/${id}/start`, {});
 const stats = (path) => api(`/api/sites/${site.id}/stats/${path}${path.includes("?") ? "&" : "?"}period=today`);
 
 async function webVisit(visitor) {
@@ -169,6 +173,10 @@ let network = "ok";
 let events = 0;
 const doneOffline = new Set();
 const routes = {
+  tests: async () => {
+    const { report, test } = await api(`/api/sites/${site.id}/tests/${paywall.id}`);
+    return { ...Object.fromEntries(report.versions.map((v) => [v.name, v.visitors])), wrong: test.wrong };
+  },
   site: () => ({ websiteId: site.id, dashboard: `${server}/sites/${site.id}`, email: EMAIL, password: PASSWORD }),
   network: (q) => ({ network: (network = q.get("mode") ?? network), events }),
   // The sample apps wait here until the network is cut, and say when they've tracked their offline event.
