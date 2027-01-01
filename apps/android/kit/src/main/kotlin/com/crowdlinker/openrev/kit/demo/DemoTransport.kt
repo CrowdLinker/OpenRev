@@ -9,7 +9,9 @@ import com.crowdlinker.openrev.kit.ServerAddress
 import com.crowdlinker.openrev.kit.ServerVersion
 import com.crowdlinker.openrev.kit.Transport
 import com.crowdlinker.openrev.kit.Website
+import com.crowdlinker.openrev.kit.flag
 import com.crowdlinker.openrev.kit.parse
+import com.crowdlinker.openrev.kit.text
 import com.crowdlinker.openrev.kit.unescaped
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
@@ -47,6 +49,14 @@ class DemoTransport(private val clock: () -> Instant = Instant::now, private val
             if ('=' in item) query.putIfAbsent(unescaped(item.substringBefore('=')), unescaped(item.substringAfter('=')))
         }
         val path = request.url.substringBefore('?').substringAfter("://").split('/').drop(1).filter { it.isNotEmpty() }
+        if (path.take(2) == listOf("api", "v1") && path.getOrNull(2) in setOf("recordings", "heatmaps") && request.method == "GET") {
+            val catalog = DemoCatalog.all.firstOrNull { it.id == query["websiteId"] }
+            if (catalog != null) {
+                val date = clock()
+                val world = world(catalog, date)
+                return@withContext DemoRecordings(catalog.id, date.toEpochMilli()) { world.visitorLike(it, date.toEpochMilli()) }.answer(path.drop(2), query)
+            }
+        }
         val answer = answer(path, query, request)
         ensureActive()
         Response(answer.status, StringBuilder().json(answer.body).toString().encodeToByteArray(), mapOf("Content-Type" to "application/json"))
@@ -168,4 +178,18 @@ class DemoTransport(private val clock: () -> Instant = Instant::now, private val
         val TOKEN = "ort_" + "0".repeat(48)
         val websites: List<Website> by lazy { DemoCatalog.all.map { Website(it.id, it.domain, it.name, it.timeZone, it.currency) } }
     }
+}
+
+/** Somebody in this demo who could have been recorded: the last one with such a visit, and with such a sale. The same one for an hour. */
+private fun DemoWorld.visitorLike(recording: JsonObject, now: Long): String? {
+    val until = now - now % 3_600_000 - 3 * 3_600_000
+    val isPaid = recording.flag("paid")
+    val sold = if (isPaid) sales.filter { it.time < until && it.kind == DemoWorld.Sale.Kind.NEW && it.amount == 4900.0 }.mapNotNull { it.visitor }.toSet() else emptySet()
+    val buyers = sales.mapNotNull { it.visitor }.toSet()
+    fun last(isLike: (DemoWorld.Visit) -> Boolean): Int? = visits.lastOrNull { it.start < until && it.start > until - 30 * DemoWorld.DAY && (if (isPaid) it.visitor in sold else it.visitor !in buyers) && isLike(it) }?.visitor
+    fun isSource(visit: DemoWorld.Visit) = catalog.sources[visit.source].run { name == recording.text("source") && channel == recording.text("channel") }
+    fun isDevice(visit: DemoWorld.Visit) = catalog.machines[visit.machine].run { device == recording.text("device") && os == recording.text("os") }
+    fun isPlace(visit: DemoWorld.Visit) = catalog.places[visit.place].city == recording.text("city")
+    val visitor = last { isSource(it) && isDevice(it) && isPlace(it) } ?: last { isSource(it) && isDevice(it) } ?: last(::isSource) ?: return null
+    return DemoWorld.id("visitor", catalog.id, visitor)
 }

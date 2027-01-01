@@ -104,6 +104,8 @@ fun PlaceScreen(place: Place) = when (place) {
     Place.TESTS -> TestsScreen()
     Place.FUNNELS -> FunnelsScreen()
     Place.FORMS -> FormsScreen()
+    Place.RECORDINGS -> RecordingsScreen()
+    Place.HEATMAPS -> HeatmapsScreen()
     Place.SEARCHES -> KeywordsScreen()
     Place.SOCIAL -> SocialScreen()
     Place.CRAWLERS -> CrawlersScreen()

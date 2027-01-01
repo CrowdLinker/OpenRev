@@ -10,9 +10,10 @@ import kotlinx.serialization.json.put
 /**
  * A read of the API, and how its answer is understood.
  *
+ * @param isPrivate the answer is never saved on the device.
  * @param isWhole `read` gets the whole answer instead of its `data`, for reports whose totals are next to their rows.
  */
-class Endpoint<T>(val path: String, val query: List<Pair<String, String>> = emptyList(), val isWhole: Boolean = false, val read: (JsonElement) -> T) {
+class Endpoint<T>(val path: String, val query: List<Pair<String, String>> = emptyList(), val isWhole: Boolean = false, val isPrivate: Boolean = false, val read: (JsonElement) -> T) {
     override fun equals(other: Any?) = other is Endpoint<*> && other.path == path && other.query == query
     override fun hashCode() = 31 * path.hashCode() + query.hashCode()
     override fun toString() = "$path?" + query.joinToString("&") { "${it.first}=${it.second}" }
@@ -169,7 +170,38 @@ object Endpoints {
             read = CrawlerReport::read,
         )
 
+    // Recordings and heatmaps. They only work with the token of a phone that may watch, and nothing of them is saved.
+
+    /** Whether the website records, asked for with the newest one. */
+    fun recordingState(websiteId: String?) =
+        Endpoint("recordings", item("websiteId", websiteId) + item("period", "all") + item("limit", "1"), isWhole = true, isPrivate = true, read = RecordingState::read)
+
+    fun recordings(scope: Scope, show: Recording.Show = Recording.Show.ALL, device: DeviceKind? = null, page: String? = null, limit: Int = 30, offset: Int = 0) =
+        Endpoint(
+            "recordings", scope.unfiltered.parameters + item("show", show.code) + item("device", device?.code) + item("page", page) + item("limit", "$limit") + item("offset", "$offset"),
+            isPrivate = true,
+        ) { Rows.read(it, Recording::read) }
+
+    /** One visitor's, whenever they were. */
+    fun recordingsOf(visitor: String, websiteId: String?, limit: Int = 30, offset: Int = 0) =
+        Endpoint("recordings", item("websiteId", websiteId) + item("visitor", visitor) + item("limit", "$limit") + item("offset", "$offset"), isPrivate = true) { Rows.read(it, Recording::read) }
+
+    fun recording(id: String, websiteId: String?) = Endpoint("recordings/${escaped(id)}", item("websiteId", websiteId), isPrivate = true, read = RecordingDetail::read)
+    fun heatmapPages(scope: Scope) = Endpoint("heatmaps", scope.unfiltered.parameters, isPrivate = true, read = HeatmapPages::read)
+
+    /** Without a device it's about phones, or the device with the most page views. */
+    fun heatmap(path: String, scope: Scope, device: DeviceKind? = null) =
+        Endpoint("heatmaps/page", scope.unfiltered.parameters + item("path", path) + item("device", device?.code), isPrivate = true, read = Heatmap::read)
+
     /** Posts that mention the website, and what they brought. */
     fun social(scope: Scope, platform: SocialPost.Platform? = null) =
         Endpoint("analytics/social", scope.unfiltered.parameters + item("platform", platform?.code), read = SocialReport::read)
+}
+
+/** Bytes that the player asks for. They're handed on as they came, and never saved. */
+class RemoteFile private constructor(internal val path: String, internal val query: List<Pair<String, String>>) {
+    companion object {
+        fun part(recording: String, number: Int, websiteId: String?) = RemoteFile("recordings/${escaped(recording)}/parts/$number", listOfNotNull(websiteId?.let { "websiteId" to it }))
+        fun picture(id: String, websiteId: String?) = RemoteFile("heatmaps/pictures/${escaped(id)}", listOfNotNull(websiteId?.let { "websiteId" to it }))
+    }
 }

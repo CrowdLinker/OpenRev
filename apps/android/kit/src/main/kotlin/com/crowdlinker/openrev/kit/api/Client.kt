@@ -24,7 +24,7 @@ internal fun parse(data: ByteArray): JsonElement? = try {
 internal fun errorMessage(data: ByteArray): String? = ((parse(data) as? JsonObject)?.child("error"))?.text("message")
 
 /**
- * Reads one OpenRev with one key. Answers are saved, so they show at once next time, and offline.
+ * Reads one OpenRev with one key. Answers are saved, so they show at once next time, and offline. Private ones aren't.
  *
  * @param cacheId which saved answers are this client's: a key's, or `key/website`.
  */
@@ -39,6 +39,7 @@ class Client(
 ) {
     /** The last answer to this read, however old. */
     suspend fun <T> saved(endpoint: Endpoint<T>): Loaded<T>? = withContext(Dispatchers.Default) {
+        if (endpoint.isPrivate) return@withContext null
         val entry = cache?.read(key(endpoint)) ?: return@withContext null
         val report = report(endpoint, entry.data) ?: return@withContext null
         Loaded(report, entry.date)
@@ -62,9 +63,13 @@ class Client(
             throw problem
         }
         val report = report(endpoint, data) ?: throw LoadProblem.Unreadable
-        cache?.write(data, key(endpoint), asked)
+        if (!endpoint.isPrivate) cache?.write(data, key(endpoint), asked)
         Loaded(report, asked)
     }
+
+    /** A file as it came. Nothing of it is saved. */
+    @Throws(LoadProblem::class)
+    suspend fun file(file: RemoteFile): ByteArray = withContext(Dispatchers.Default) { send("GET", "api/v1/" + file.path, file.query) }
 
     /** Changes something on the server, and answers what it is now. What was saved of it is forgotten. */
     @Throws(LoadProblem::class)

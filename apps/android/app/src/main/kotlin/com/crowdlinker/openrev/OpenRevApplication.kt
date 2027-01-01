@@ -6,10 +6,12 @@ import com.crowdlinker.openrev.model.AppModel
 import com.crowdlinker.openrev.model.accountStore
 import com.crowdlinker.openrev.model.showShortcuts
 import com.crowdlinker.openrev.model.watchNetwork
+import com.crowdlinker.openrev.views.forgetPlayed
 import com.crowdlinker.openrev.widget.Widgets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class OpenRevApplication : Application() {
     /** What must finish even when the window that started it is gone. */
@@ -25,5 +27,6 @@ class OpenRevApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         watchNetwork()
+        scope.launch(Dispatchers.IO) { forgetPlayed(this@OpenRevApplication) }
     }
 }

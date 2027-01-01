@@ -116,6 +116,16 @@ fun ListPage(title: String, tag: String, controls: Controls? = null, header: (@C
     }
 }
 
+/** A screen that one thing fills, which has gestures of its own. */
+@Composable
+fun FullPage(title: String, tag: String, header: @Composable () -> Unit, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize().background(palette.page).testTag(tag)) {
+        TopBar(title) {}
+        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) { header() }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = LocalBottomRoom.current), Alignment.Center) { content() }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Frame(title: String, tag: String, controls: Controls?, actions: @Composable RowScope.() -> Unit, header: (@Composable () -> Unit)?, content: @Composable (bottom: Dp) -> Unit) {

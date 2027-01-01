@@ -87,6 +87,7 @@ import com.crowdlinker.openrev.model.PlaceGroup
 import com.crowdlinker.openrev.model.Route
 import com.crowdlinker.openrev.model.Sheet
 import com.crowdlinker.openrev.model.Site
+import com.crowdlinker.openrev.model.Watch
 import com.crowdlinker.openrev.model.Watched
 import com.crowdlinker.openrev.model.WindowModel
 import com.crowdlinker.openrev.model.formats
@@ -168,6 +169,7 @@ private fun SiteLayout(sections: List<AppSection>, isWide: Boolean) {
     val id = LocalSite.current.websiteId
     val watched = Watched(
         window.watch.health.read(Endpoints.health(id), 300.seconds), window.watch.tests.read(Endpoints.tests(id), 300.seconds), window.watch.forms.read(Endpoints.forms(id)),
+        window.watch.recordings.read(Endpoints.recordingState(id)),
     )
     LaunchedEffect(watched.missing, isWide, window.section, window.place) {
         // An older server doesn't have every screen.
@@ -188,7 +190,11 @@ private fun PhoneLayout(sections: List<AppSection>) {
     val sides = WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)
     val below = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(Modifier.fillMaxSize().windowInsetsPadding(sides)) {
-        CompositionLocalProvider(LocalBottomRoom provides below + 74.dp) { SectionStack(window.section) }
+        // The player needs all of a phone's screen.
+        val route = window.stack(window.section).last().route
+        val isWatching = route is Route.Watch || route is Route.Heat
+        CompositionLocalProvider(LocalBottomRoom provides if (isWatching) below else below + 74.dp) { SectionStack(window.section) }
+        if (isWatching) return@Box
         Row(
             Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = below + 8.dp).widthIn(max = 480.dp).fillMaxWidth()
                 .shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.35f)).clip(CircleShape).background(palette.floating)
@@ -345,6 +351,9 @@ private fun Screen(section: AppSection, route: Route?) {
         Route.FailedPayments -> FailedPaymentsScreen()
         Route.Traced -> TracedScreen()
         Route.AiPages -> AiPagesScreen()
+        is Route.Watch -> WatchScreen(route.recording)
+        is Route.Visits -> RecordingsScreen(route.page, route.device)
+        is Route.Heat -> HeatmapScreen(route.page)
         is Route.BeforeAndAfter -> NoteEffectScreen(route.note)
     }
 }

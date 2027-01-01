@@ -14,6 +14,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import com.crowdlinker.openrev.R
+import com.crowdlinker.openrev.kit.DeviceKind
 import com.crowdlinker.openrev.kit.Filter
 import com.crowdlinker.openrev.kit.Funnel
 import com.crowdlinker.openrev.kit.Granularity
@@ -53,6 +54,11 @@ sealed interface Route {
     data object FailedPayments : Route
     data object Traced : Route
     data object AiPages : Route
+    data class Watch(val recording: String) : Route
+
+    /** Recorded visits that saw this page. */
+    data class Visits(val page: String, val device: DeviceKind) : Route
+    data class Heat(val page: String) : Route
     data class BeforeAndAfter(val note: Note) : Route
 }
 

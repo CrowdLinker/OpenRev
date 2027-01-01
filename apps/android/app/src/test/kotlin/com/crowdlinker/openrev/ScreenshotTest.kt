@@ -2,8 +2,10 @@ package com.crowdlinker.openrev
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.onNodeWithText
@@ -133,6 +135,20 @@ class ScreenshotTest {
         rule.onNodeWithText("Single answers").performClick()
         settle()
         shot("form-answers")
+    }
+    @Test fun recordings() = place("recordings", Place.RECORDINGS).open("recording", "watch")
+    @Test @Config(qualifiers = TABLET) fun recordingsTablet() { place("tablet-recordings", Place.RECORDINGS, isDark = true) }
+    @Test fun heatmaps() = place("heatmaps", Place.HEATMAPS).open("heatmap-link", "heatmap")
+    @Test fun visitorWithRecording() {
+        draw("visitor-recorded") { at(AppSection.MORE, Route.At(Place.RECORDINGS)) }.run {
+            rule.onAllNodesWithTag("recording").onFirst().performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            rule.onNodeWithTag("watched-visitor").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            rule.waitUntil(20_000) { rule.onAllNodesWithTag("visitor-recording").fetchSemanticsNodes().isNotEmpty() }
+            rule.onAllNodesWithTag("visitor-recording").onFirst().performScrollTo().assertIsDisplayed()
+            shot("visitor-recorded")
+        }
     }
     @Test fun keywords() { place("keywords", Place.SEARCHES) }
     @Test fun social() { place("social", Place.SOCIAL) }

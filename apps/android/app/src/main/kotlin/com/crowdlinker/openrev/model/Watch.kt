@@ -8,6 +8,7 @@ import com.crowdlinker.openrev.kit.FormSummary
 import com.crowdlinker.openrev.kit.HealthReport
 import com.crowdlinker.openrev.kit.LoadProblem
 import com.crowdlinker.openrev.kit.Reading
+import com.crowdlinker.openrev.kit.RecordingState
 import com.crowdlinker.openrev.kit.Rows
 import com.crowdlinker.openrev.kit.Uptime
 import com.crowdlinker.openrev.kit.WebsiteTest
@@ -23,6 +24,8 @@ enum class Place(val title: String, @param:DrawableRes val icon: Int, val group:
     TESTS("Tests", R.drawable.ic_tests, PlaceGroup.VISITORS),
     FUNNELS("Funnels", R.drawable.ic_filter, PlaceGroup.VISITORS),
     FORMS("Forms", R.drawable.ic_forms, PlaceGroup.VISITORS),
+    RECORDINGS("Recordings", R.drawable.ic_play, PlaceGroup.VISITORS),
+    HEATMAPS("Heatmaps", R.drawable.ic_fire, PlaceGroup.VISITORS),
     SEARCHES("Searches", R.drawable.ic_search, PlaceGroup.FOUND),
     SOCIAL("Social", R.drawable.ic_social, PlaceGroup.FOUND),
     CRAWLERS("Crawlers", R.drawable.ic_sparkles, PlaceGroup.FOUND),
@@ -33,6 +36,7 @@ class Watch {
     val health = Reading<HealthReport>()
     val tests = Reading<WebsiteTests>()
     val forms = Reading<Rows<FormSummary>>()
+    val recordings = Reading<RecordingState>()
 }
 
 /** The server is too old to know this report. */
@@ -44,12 +48,14 @@ data class Attention(val id: String, @param:DrawableRes val icon: Int, val isPro
 /** What `Watch` knows right now. */
 data class Watched(
     val health: Reading.State<HealthReport> = Reading.State(), val tests: Reading.State<WebsiteTests> = Reading.State(), val forms: Reading.State<Rows<FormSummary>> = Reading.State(),
+    val recordings: Reading.State<RecordingState> = Reading.State(),
 ) {
     /** Screens that this server is too old for. Speed came with Health. */
     val missing: Set<Place> = buildSet {
         if (health.isUnknown) addAll(listOf(Place.HEALTH, Place.SPEED))
         if (tests.isUnknown) add(Place.TESTS)
         if (forms.isUnknown) add(Place.FORMS)
+        if (recordings.isUnknown) addAll(listOf(Place.RECORDINGS, Place.HEATMAPS))
     }
 
     fun places(group: PlaceGroup): List<Place> = Place.entries.filter { it.group == group && it !in missing }

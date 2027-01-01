@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.crowdlinker.openrev.kit.Account
+import com.crowdlinker.openrev.kit.DeviceKind
 import com.crowdlinker.openrev.kit.NoAnswer
 import com.crowdlinker.openrev.kit.PairingLink
 import com.crowdlinker.openrev.kit.Period
@@ -334,14 +335,44 @@ class FlowTest {
         }
     }
 
-    @Test fun olderServersShowWhatTheyHave() {
+    /** The server says who may watch, and where to allow it. */
+    @Test fun showsWhyItCantWatch() {
+        val words = "Connect this phone again and tick the box."
         val transport = Transport { request ->
-            if (listOf("/health", "/tests", "/forms", "/speed", "/profit", "/timing").any { it in request.url }) Response(404, """{"status":"error","error":{"code":404,"message":"Not found"}}""".encodeToByteArray())
+            if (listOf("/recordings", "/heatmaps").any { it in request.url }) Response(403, """{"status":"error","error":{"code":403,"message":"$words"}}""".encodeToByteArray())
             else DemoTransport.shared.send(request)
         }
         changing(transport).run {
             tap("section-more")
-            for (place in listOf("health", "speed", "tests", "forms")) assertEquals(place, 0, rule.onAllNodesWithTag("place-$place").fetchSemanticsNodes().size)
+            tap("place-recordings")
+            rule.onNodeWithText(words).assertIsDisplayed()
+            shot("recordings-refused")
+            tap("section-more")
+            tap("place-heatmaps")
+            rule.onNodeWithText(words).assertIsDisplayed()
+        }
+    }
+
+    /** Where phones weren't recorded, the other devices are one tap away. */
+    @Test fun offersOtherDevices() {
+        demo().run {
+            window.section = AppSection.MORE
+            window.go(Route.Visits("/nowhere", DeviceKind.DESKTOP))
+            settle()
+            rule.onNodeWithText("No recordings from computers").assertIsDisplayed()
+            tap("all-devices")
+            rule.onNodeWithText("No recordings here").assertIsDisplayed()
+        }
+    }
+
+    @Test fun olderServersShowWhatTheyHave() {
+        val transport = Transport { request ->
+            if (listOf("/health", "/tests", "/forms", "/speed", "/profit", "/timing", "/recordings", "/heatmaps").any { it in request.url }) Response(404, """{"status":"error","error":{"code":404,"message":"Not found"}}""".encodeToByteArray())
+            else DemoTransport.shared.send(request)
+        }
+        changing(transport).run {
+            tap("section-more")
+            for (place in listOf("health", "speed", "tests", "forms", "recordings", "heatmaps")) assertEquals(place, 0, rule.onAllNodesWithTag("place-$place").fetchSemanticsNodes().size)
             rule.onNodeWithTag("place-funnels").assertIsDisplayed()
             shot("more-older")
             tap("section-revenue")

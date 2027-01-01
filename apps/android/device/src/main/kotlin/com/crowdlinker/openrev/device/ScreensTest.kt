@@ -102,6 +102,48 @@ class ScreensTest : DeviceTest() {
         visit("all-failed-payments", "failed-payments")
     }
 
+    /** The demo's recording in the real web view: with two fingers, on its side, and after a while in the background. */
+    @Test fun watchesARecording() {
+        open()
+        tap("demo")
+        wait("headline")
+        goTo("recordings")
+        wait("recording")
+        shot("recordings")
+        tap("recording")
+        wait("player")
+        if (Build.VERSION.SDK_INT < 30) {
+            // That emulator's web view is from 2017, and can't be updated.
+            waitForText("needs an update")
+            shot("player-too-old")
+            return
+        }
+        waitForText("What happened")
+        Thread.sleep(6_000)
+        shot("watch")
+        val player = wait("player")
+        player.pinchOpen(0.6f)
+        Thread.sleep(1_500)
+        shot("watch-zoomed")
+        device.pressHome()
+        Thread.sleep(4_000)
+        open()
+        waitForText("What happened")
+        shot("watch-back")
+        device.setOrientationLeft()
+        Thread.sleep(3_000)
+        waitForText("What happened")
+        shot("watch-sideways")
+        device.unfreezeRotation()
+        device.setOrientationNatural()
+        device.pressBack()
+        wait("recordings")
+        goTo("heatmaps")
+        wait("heatmap-link").click()
+        waitForText("page views. Tap a spot")
+        Thread.sleep(3_000)
+        shot("heatmap")
+    }
     @Test fun turnsAFlagOff() {
         open()
         tap("demo")

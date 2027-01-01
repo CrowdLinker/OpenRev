@@ -85,12 +85,14 @@ fun VisitorScreen(id: String, name: String) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Column(Modifier.width(330.dp), Arrangement.spacedBy(16.dp)) {
                         Header(profile, currency)
+                        VisitorRecordings(id)
                         About(profile)
                     }
                     JourneyCard(profile, currency, Modifier.weight(1f))
                 }
             } else {
                 Header(profile, currency)
+                VisitorRecordings(id)
                 JourneyCard(profile, currency)
                 About(profile)
             }
