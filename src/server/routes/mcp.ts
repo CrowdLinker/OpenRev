@@ -420,7 +420,8 @@ async function formTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
     form: { id: form.id, name: form.name },
     answers: responses.map(({ visitor_id, answers, ...r }) => ({
       ...r,
-      path: r.path && namedLinks(r.path),
+      // A real path stays as it is: it can be asked for again.
+      path: r.path && !/^\/(?!\/)(?!.*:\/\/)[^\s\p{Cc}]*$/u.test(r.path) ? namedLinks(r.path) : r.path,
       ...(people ? { visitor_id } : {}),
       answers: answers.map(({ text, ...a }) => ({ ...a, ...(text === null ? {} : { text_from_visitor: withoutLinks(people ? text : withoutEmails(text)) }) })),
     })),

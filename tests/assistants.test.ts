@@ -390,6 +390,12 @@ describe("attacks on connecting an assistant", () => {
     const { visitor, sessions } = await tool(key, "get_visitor", all);
     expect(visitor).toMatchObject({ name: "Jo [link to links.example]", props: { plan: "[link to links.example]" } });
     expect(sessions[0]).toMatchObject({ source: "links.example", utm_campaign: "[link to links.example]", ref: "[link to links.example]", entry_page: "/pricing" });
+    // A plain name stays as it is, so an assistant can filter by it.
+    const { rows } = await tool(key, "get_breakdown", { ...all, dimension: "source" });
+    expect(rows[0].value).toBe("links.example");
+    expect((await tool(key, "get_overview", { ...all, filters: [{ dim: "source", op: "is", values: [rows[0].value] }] })).current.visitors).toBe(1);
+    await rt.db.run("UPDATE form_responses SET path = '/a/b.html/c'");
+    expect((await tool(key, "get_form_answers", all)).answers[0].path).toBe("/a/b.html/c");
     // A report of addresses has them.
     expect((await tool(key, "get_breakdown", { ...all, dimension: "outbound" })).rows[0].value).toBe(link("clicked"));
     expect((await tool(key, "get_breakdown", { ...all, dimension: "page" })).rows[0].value).toBe("/pricing");
