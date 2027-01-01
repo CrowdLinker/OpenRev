@@ -81,7 +81,15 @@ Tick VoiceOver, Voice Control, Larger Text and the others only after somebody ha
 
 Under iOS App, **1.0 Prepare for Submission**.
 
-**Pictures.** Drag the files that start with `iphone-6.9` from [screenshots](screenshots) onto the largest iPhone, and the ones with `ipad-13` onto the 13-inch iPad. Keep their order. Apple scales them for the smaller devices. iPhone Duo is optional: it becomes required in April 2027, and only for apps built with the iOS 27.1 SDK.
+**Pictures**, from [screenshots](screenshots). Keep their order:
+
+| Files that start with | Where | Size |
+|---|---|---|
+| `iphone-medium` | iPhone with Dynamic Island (medium display), the tab that opens first. Apple wants this one | 1206 × 2622 |
+| `ipad-13` | iPad, 13" display | 2752 × 2064 |
+| `iphone-large` | **View All Sizes in Media Manager**, then iPhone with Dynamic Island (large display). Optional, and sharper on large iPhones | 1320 × 2868 |
+
+"File dimensions are invalid" means that a picture is on the wrong display. Apple scales these for all other devices. iPhone Duo is optional: it becomes required in April 2027, and only for apps built with the iOS 27.1 SDK.
 
 Promotional text:
 

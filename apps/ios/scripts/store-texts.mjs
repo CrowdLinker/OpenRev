@@ -42,8 +42,14 @@ function size(data) {
 
 const sets = [
   {
+    display: "IPHONE_DYNAMIC_ISLAND_MEDIUM_DISPLAY",
+    prefix: "iphone-medium-",
+    width: 1206,
+    height: 2622,
+  },
+  {
     display: "IPHONE_DYNAMIC_ISLAND_LARGE_DISPLAY",
-    prefix: "iphone-6.9-",
+    prefix: "iphone-large-",
     width: 1320,
     height: 2868,
   },
@@ -200,6 +206,9 @@ async function upload() {
   const info = (await call("GET", `apps/${app.id}/appInfos`)).data.find((item) => preparing.includes(item.attributes.state));
   if (!info) throw new Error("The app's information can't be changed now. Nothing was changed.");
   console.log(`Version ${version.attributes.versionString}`);
+  // Before anything is changed: does App Store Connect still take all of our sizes?
+  const reference = (await call("GET", "appAssetLibraryRefData?filter[features]=APP_STORE_VERSIONS")).data[0].attributes;
+  const groups = sets.map((set) => placementGroup(reference, set));
 
   await localized("appInfo", "appInfos", info.id, "appInfoLocalizations", {
     name: texts.name,
@@ -225,14 +234,13 @@ async function upload() {
   console.log("Texts are in.");
 
   const library = (await call("GET", `apps/${app.id}/assetLibrary`)).data.id;
-  const reference = (await call("GET", "appAssetLibraryRefData?filter[features]=APP_STORE_VERSIONS")).data[0].attributes;
   const surface = {
     appStoreVersionLocalization: {
       data: { type: "appStoreVersionLocalizations", id },
     },
   };
-  for (const set of sets) {
-    const group = placementGroup(reference, set);
+  for (const [index, set] of sets.entries()) {
+    const group = groups[index];
     // All pictures are there before the old ones leave the page.
     const images = [];
     for (const name of set.files) images.push(await picture(library, name));
