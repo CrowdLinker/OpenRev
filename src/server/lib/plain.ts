@@ -70,7 +70,7 @@ export const cut = (v: unknown, max: number) => new Ready(nameText(v, max));
 /** What there is of `values`, each as plain text, with `by` in between. */
 export const joined = (values: Value[], by: string) => new Ready(values.map((v) => nameText(v, NAME_MAX)).filter(Boolean).join(by));
 /** An email address as it is, so that it can be copied, when it's nothing but one. */
-export const address = (v: string) => (/^[\p{L}\p{N}_.+-]{1,64}@(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}$/u.test(v) && v.length <= 254 ? new Ready(v) : cut(v, NAME_MAX));
+export const address = (v: string) => (/^[\p{L}\p{N}_.+'-]{1,64}@(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}$/u.test(v) && v.length <= 254 ? new Ready(v) : cut(v, NAME_MAX));
 
 /** A line of a message: say`Source: ${source}`. What's put in becomes short text on the same line, without links. */
 export function say(parts: TemplateStringsArray, ...values: (Value | Ready)[]): Said {

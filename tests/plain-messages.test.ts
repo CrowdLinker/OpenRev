@@ -146,6 +146,7 @@ describe("text from outside in messages", () => {
     expect((await paymentMessage(rt, site, { ...payment, type: "new" } as never)).lines).toContain("💳 stripe");
     expect(title).toBe("💰 New renewal: $1,234.50");
     expect(lines).toContain("👤 Ann · ann+shop@mail.example");
+    expect((await paymentMessage(rt, site, { ...payment, email: "o'connor@mail.example" } as never)).lines).toContain("👤 Ann · o'connor@mail.example");
     expect(lines).toContain("💳 stripe · renewal");
     expect(lines.map((l) => l.replaceAll("\u200b", ""))).toContain('📣 Source: news.example (Referral) · campaign "news.example"');
     await alert("health", {});
