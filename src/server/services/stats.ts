@@ -554,11 +554,13 @@ function withoutEmailRows(rows: BreakdownRow[]): BreakdownRow[] {
 const LATE = 60 * 60 * 1000;
 
 /**
- * Whether a report on pages with filters takes the visits first, and then the pages of those that fit. That reads far less
- * than looking up the visit of every page. But it goes through all visits since the range began, so not for a short range
- * long ago.
+ * Whether the page report takes the visits that fit the filters first, and then their pages. That reads far less than
+ * looking up the visit of every page. Two cases are better off the other way round: a filter that picks pages, which
+ * leaves few to look up, and a short range long ago, as this goes through all visits since the range began.
  */
-const fromVisits = (range: ResolvedRange, now = Date.now()) => now - range.from <= 10 * (range.to - range.from);
+const visitsFirst = ({ filters, range }: StatsQuery, now = Date.now()) =>
+  filters.length > 0 && !filters.some((f) => f.dim === "page" && (f.op === "is" || f.op === "contains")) && now - range.from <= 10 * (range.to - range.from);
+
 /** How long before the goal a page may have been seen. */
 const BEFORE_GOAL = 30 * 24 * 60 * 60 * 1000;
 /** More pages than any list shows. A website can have an address of its own for each visitor. */
@@ -712,15 +714,26 @@ export async function breakdown(
       ? pageFilter.map((x) => valueCondition("e.path", x)).reduce((acc, c) => ({ sql: acc.sql + " AND " + c.sql, params: [...acc.params, ...c.params] }), { sql: "", params: [] as SqlValue[] })
       : { sql: "", params: [] as SqlValue[] };
     const needsJoin = q.filters.length > 0;
-    const visitsFirst = needsJoin && fromVisits(q.range);
+    // CROSS JOIN, `+ 0`, `|| ''` and COALESCE keep SQLite on the order and the indexes that are meant here.
+    const seen = visitsFirst(q)
+      ? {
+          from: `sessions s CROSS JOIN events e
+       WHERE s.site_id = ? AND s.last_seen_at >= ? AND s.started_at + 0 < ?${f.sql}
+         AND e.session_id = s.id AND e.site_id || '' = ? AND COALESCE(e.type, '') = 'pageview' AND e.ts + 0 >= ? AND e.ts + 0 < ?`,
+          params: [q.site.id, q.range.from - LATE, q.range.to, ...f.params, ...base],
+        }
+      : {
+          from: `events e ${needsJoin ? "JOIN sessions s ON s.id = e.session_id" : ""}
+       WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ? AND e.ts < ?${needsJoin ? f.sql : ""}`,
+          params: [...base, ...(needsJoin ? f.params : [])],
+        };
     const visitors = split ? await valueTotals(db, q.site, split, dim) : await db.all<Record<string, unknown>>(
       `SELECT e.path AS value, COUNT(DISTINCT e.visitor_id) AS visitors, COUNT(*) AS pageviews
-       FROM ${visitsFirst ? "sessions s CROSS JOIN events e" : `events e ${needsJoin ? "JOIN sessions s ON s.id = e.session_id" : ""}`}
-       WHERE ${visitsFirst ? "s.site_id = ? AND s.last_seen_at >= ? AND s.started_at + 0 < ? AND e.session_id = s.id AND e.site_id || '' = ? AND COALESCE(e.type, '') = 'pageview' AND e.ts + 0 >= ? AND e.ts + 0 < ?" : "e.site_id = ? AND e.type = 'pageview' AND e.ts >= ? AND e.ts < ?"}${needsJoin ? f.sql : ""}${pf.sql}
+       FROM ${seen.from}${pf.sql}
        GROUP BY e.path
        ORDER BY visitors DESC
        LIMIT 1000`,
-      [...(visitsFirst ? [q.site.id, q.range.from - LATE, q.range.to] : []), ...base, ...(needsJoin ? f.params : []), ...pf.params],
+      [...seen.params, ...pf.params],
     );
     for (const v of visitors) {
       const r = get(String(v.value ?? ""));
@@ -758,10 +771,10 @@ export async function breakdown(
     const goal = opts.goalVisitors ? goalOfPages(q, dim) : null;
     if (goal !== null) {
       // A page that they only saw in an earlier visit has no row yet.
-      const seen = await peopleBeforeGoal(db, q, goal, pf);
-      for (const v of seen) get(String(v.value ?? "")).goal_visitors = n(v.people);
+      const before = await peopleBeforeGoal(db, q, goal, pf);
+      for (const v of before) get(String(v.value ?? "")).goal_visitors = n(v.people);
       // Past the limit, nobody knows whether it's none or a few.
-      if (seen.length < GOAL_PAGES) for (const r of rows.values()) r.goal_visitors ??= 0;
+      if (before.length < GOAL_PAGES) for (const r of rows.values()) r.goal_visitors ??= 0;
     }
   } else {
     // goal / outbound: events by name
