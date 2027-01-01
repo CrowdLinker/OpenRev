@@ -213,7 +213,7 @@ class ScreensTest : DeviceTest() {
         tap("confirm")
         settle()
         shot("real-stopped")
-        assertTrue("Nothing is left to stop", device.wait(Until.gone(tag("change-test")), 20_000))
+        assertNotNull("Nothing is left to stop", until(20) { device.wait(Until.gone(tag("change-test")), 3_000).takeIf { it } })
         back()
         wait(By.text("Feature flags")).click()
         scrollTo(tag("test-beta-search")).click()

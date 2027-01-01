@@ -326,7 +326,7 @@ phone-3-test.jpg
 An A/B test that the new version won, with both versions' figures.
 
 phone-4-recording.jpg
-The recording of a visit to a pricing page, with a timeline and a pause button.
+The recording of a visit to a sign-up page, with a timeline and a pause button.
 
 phone-5-revenue.jpg
 Revenue of the last 30 days as a chart, with new sales, renewals and refunds.
