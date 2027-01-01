@@ -98,14 +98,14 @@ With a real OpenRev
 - Username: the address of an OpenRev with made-up data for the reviewer, such as `https://...`
 - Password: `<token>`, which you get separately. It must work from every country, at any time, and not expire.
 
-Any other instructions. Replace the line with `<...>` in the Play Console, never in the repository:
+Any other instructions:
 
 <!-- signInServer -->
 
 ```
 The app shows reports of an OpenRev (web analytics) its user already has. It creates no accounts.
-Tap "Connect your OpenRev". Address: the username given here, then Continue. Token: the password given here, then Connect.
-All data in it is made up. <what the token can do>
+Tap "Connect your OpenRev". Address: the username given here, then Continue. Token: the password given here, then Connect. With it you can also stop the test and change the feature flag.
+All data in it is made up.
 The camera only scans a code that connects the app. Typing works too.
 The app sells nothing and links to no purchase. Payments in it are sales on the user's own website.
 ```
