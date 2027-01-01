@@ -35,9 +35,10 @@ struct AppCommands: Commands {
             Button("Settings…") { window?.sheet = .settings }.keyboardShortcut(",").disabled(window == nil)
         }
         CommandMenu("Show") {
-            ForEach(Array(AppSection.allCases.enumerated()), id: \.element) { index, section in
+            // "More" only exists on the iPhone. The digits are enough for the first nine.
+            ForEach(Array(AppSection.allCases.filter { $0 != .more }.enumerated()), id: \.element) { index, section in
                 Button { window?.section = section } label: { Text(section.title) }
-                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1)))).disabled(window == nil)
+                    .keyboardShortcut(index < 9 ? KeyboardShortcut(KeyEquivalent(Character(String(index + 1)))) : nil).disabled(window == nil)
             }
             Divider()
             Button("Refresh") { window?.refresh() }.keyboardShortcut("r").disabled(window == nil)
