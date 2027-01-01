@@ -388,6 +388,5 @@ struct HeatmapScreen: View {
                 (watched, shown) = (found, asked)
             } catch { if let found = error as? LoadProblem, !Task.isCancelled { problem = found } }
         }
-        .accessibilityIdentifier("heatmap-screen")
     }
 }
