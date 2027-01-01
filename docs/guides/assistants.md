@@ -97,7 +97,9 @@ tick **Make and run A/B tests**. You need to be an owner or admin of the website
 
 OpenRev checks this on every call. The assistant can't change its limits, can't send visitors to a second page, can't turn
 on [flags](../features/tests.md#feature-flags), and can't start or stop tests of people or other assistants. It can start at most 10 tests
-on a website within 7 days, so that a page doesn't change all the time.
+on a website within 7 days, so that a page doesn't change all the time. If you want only one test at a time on the whole
+website, tell the assistant: it can ask OpenRev to start its test
+[only when no other one runs](../api/README.md#a-test-that-starts-only-alone), yours included.
 
 **It can't pick a winner.** Every test runs until its planned end, and then OpenRev decides. An assistant can stop its own
 test early for four reasons: the new version is broken, the page has changed, someone asked for it, or a limit was reached

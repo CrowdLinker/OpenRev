@@ -281,6 +281,48 @@ describe.each([
     expect(await status(id)).toBe("live");
   });
 
+  it("starts only when no other test runs, if it asks for that", async () => {
+    const token = await connect({ live: 3 });
+    const [first, second] = [await make(token), await make(token, { name: "Post", pages: ["/blog/post"] })];
+    const person = await createTest(db, "shop", { name: "By a person", pages: ["/checkout"] }, { revenue: true });
+    await startTest(db, "shop", person.id, { revenue: true });
+    sent.length = 0;
+    const { result } = await rpc(token, "tools/call", { name: "start_test", arguments: { websiteId: "shop", test: first.test.id, updated_at: first.test.updated_at, alone: true } });
+    expect(result).toMatchObject({ isError: true, structuredContent: { error: { code: "not_alone" } } });
+    expect(result.content[0].text).toContain('"By a person" runs on /checkout');
+    expect(await getTest(db, "shop", first.test.id)).toMatchObject({ status: "draft", started_at: null, updated_at: first.test.updated_at });
+    expect(sent).toEqual([]);
+    // Something else than yes or no isn't taken for a no.
+    for (const alone of ["true", 1, null]) expect(await start(token, first, { alone })).toBe("invalid");
+
+    // Flags don't count, and neither does one that's shown to everyone.
+    const flag = await createTest(db, "shop", { kind: "flag", name: "Beta" }, { revenue: true });
+    await startTest(db, "shop", flag.id, { revenue: true });
+    await db.run("UPDATE tests SET status = 'kept', ended_at = ? WHERE id = ?", [START - 1, person.id]);
+    expect(await start(token, first, { alone: true })).toMatchObject({ alone: true, test: { status: "live" } });
+    // Without the field, and with a no, everything is as before.
+    const began = await start(token, second, { alone: false });
+    expect(began.test.status).toBe("live");
+    expect(began).not.toHaveProperty("alone");
+  });
+
+  it("hears whether it started alone when it asks again", async () => {
+    const token = await connect({ live: 3 });
+    const [first, second] = [await make(token), await make(token, { name: "Post", pages: ["/blog/post"] })];
+    await start(token, first, { alone: true });
+    vi.setSystemTime(START + 1000);
+    await start(token, second);
+    // The second one came later.
+    expect(await start(token, first, { alone: true })).toMatchObject({ already: true, alone: true });
+    expect(await start(token, second, { alone: true })).toMatchObject({ already: true, alone: false });
+    expect(await start(token, first)).not.toHaveProperty("alone");
+  });
+
+  it("can see whether this server knows `alone`", async () => {
+    const { tools } = (await rpc(await connect(), "tools/list")).result;
+    expect(tools.find((t: Json) => t.name === "start_test").inputSchema).toMatchObject({ required: ["test", "updated_at"], properties: { alone: { type: "boolean" } } });
+  });
+
   it("can be allowed to make drafts only", async () => {
     const token = await connect({ start: false });
     const made = await make(token);

@@ -858,6 +858,7 @@ An error about a test also has a code, in `structuredContent.error.code`:
 | `not_allowed` | The assistant doesn't have this permission here, or not any more |
 | `page_not_allowed` | The test would reach a page outside the limits |
 | `page_taken` | Another test runs on this page |
+| `not_alone` | It was asked to start [only alone](#a-test-that-starts-only-alone), and another test runs on the website |
 | `too_many_live` | As many tests run as may at the same time, or it started 10 within 7 days |
 | `not_checked` | Someone has to look at the changes first |
 | `not_yours` | It didn't make this test |
@@ -865,5 +866,20 @@ An error about a test also has a code, in `structuredContent.error.code`:
 | `over` | The test can't start again, or isn't running |
 | `invalid` | Something in the call is wrong. The text says what |
 | `busy` | The database is too busy. Try again later |
+
+#### A test that starts only alone
+
+Two tests on different pages can still disturb each other, when the same people see both. With `"alone": true`, `start_test`
+only starts when no other test runs on the website, whoever started it and on whatever page. OpenRev looks again right after
+the start, so a test that began at the same moment counts too. Flags don't count, and neither does a version that's
+[shown to everyone](../features/tests.md#show-the-new-version-to-everyone) after its test.
+
+- **When another test runs,** the error is `not_alone` and says which one. The test is still a draft, and no visitor has seen it.
+- **When two start at the same moment, both with `alone`,** both can get `not_alone`. Read the draft again and try later.
+- **It's only about the start.** Another test can begin afterwards, if it doesn't ask for `alone` itself.
+- **To know that it was heard:** the answer then has `"alone": true`. OpenRev before 0.7.0 ignores the field and starts the
+  test anyway. To know that before you start, look at `tools/list`: `start_test` has `alone` among its properties when it
+  works. If you ask again after a lost answer, `already` comes with `alone` as well. It's `false` when another test ran at
+  the start.
 
 Send the key in the `Authorization` header. Passing it in the URL (`/mcp?key=…`) still works for now but is deprecated and will be removed: URLs end up in proxy and access logs and in browser history. Such requests get `Deprecation` and `Warning` response headers, and the server logs the id of the key (never the key) at most once an hour. If you used `?key=`, move the key to the header and replace it with a new one.

@@ -151,8 +151,27 @@ describe.each([
     expect(list.filter((t: any) => t.status === "draft" && t.ends_at === null)).toHaveLength(2 - (await live()).length);
   });
 
-  it("aren't given to visitors by the one that was too late", async () => {
-    const [a, b] = [await make({}), await make({ name: "Second" })];
+  it("start at the same moment on different pages, but not when one wants to be alone", async () => {
+    const both = async (...alone: boolean[]) => {
+      const drafts = [await make({ name: `A ${alone}`, pages: ["/a"] }), await make({ name: `B ${alone}`, pages: ["/b"] })];
+      const began = await Promise.allSettled(drafts.map(({ id }, i) => startTest(db, "site", id, { revenue: true, alone: alone[i] })));
+      const on = (await live()).map((t: any) => t.key);
+      expect(on).toHaveLength(began.filter((r) => r.status === "fulfilled").length);
+      for (const r of began) if (r.status === "rejected") expect(r.reason).toMatchObject({ code: "not_alone" });
+      for (const { id } of drafts) if ((await getTest(db, "site", id))!.status === "live") await call("owner", "POST", `/${id}/stop`);
+      return on.length;
+    };
+    expect(await both(false, false)).toBe(2);
+    // The one that doesn't ask always starts.
+    expect(await both(true, false)).toBe(1);
+    expect(await both(true, true)).toBeLessThanOrEqual(1);
+  });
+
+  it.each([
+    ["the same page", "/pricing", {}, "already runs"],
+    ["another page, when it asked to be alone", "/other", { alone: true }, '"Second" runs on /other'],
+  ])("aren't given to visitors by the one that was too late: %s", async (_, other, asked, why) => {
+    const [a, b] = [await make({ pages: ["/pricing"] }), await make({ name: "Second", pages: [other] })];
     // The second one starts between the first one's look at the others and its write, and publishes right after that write.
     const [batch, all] = [db.batch.bind(db), db.all.bind(db)];
     db.batch = async (...args: Parameters<Database["batch"]>) => {
@@ -169,7 +188,7 @@ describe.each([
       await startTest(db, "site", b.id, { revenue: true });
       return written!;
     };
-    await expect(startTest(db, "site", a.id, { revenue: true })).rejects.toThrow("already runs");
+    await expect(startTest(db, "site", a.id, { revenue: true, ...asked })).rejects.toThrow(why);
     expect((await getTest(db, "site", a.id))!.status).toBe("draft");
     expect((await live()).map((t: any) => t.key)).toEqual([b.key]);
   });
