@@ -28,11 +28,13 @@ object PageFiles {
 
     private fun nothing(status: Int = 403) = WebResourceResponse("text/plain", "utf-8", status, "Not loaded", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
+    private fun lookedUp(host: String): List<InetAddress> = InetAddress.getAllByName(host).toList()
+
     /**
      * Whether a recorded page may have something from there: from the internet with https, and never from the person's own OpenRev or a
      * network they're on. Anyone can send a recording, and what's in it must not reach what only this device can.
      */
-    fun isAllowed(url: URL, own: ServerAddress, addresses: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() }): Boolean {
+    fun isAllowed(url: URL, own: ServerAddress, addresses: (String) -> List<InetAddress> = ::lookedUp): Boolean {
         val home = URL(own.url)
         fun port(url: URL) = if (url.port == -1) url.defaultPort else url.port
         if (url.protocol != "https" || url.host.isEmpty() || (url.host.equals(home.host, ignoreCase = true) && port(url) == port(home))) return false
@@ -43,11 +45,11 @@ object PageFiles {
     }
 
     /** Follows a few redirects, and looks at each address before it's asked. */
-    private fun open(first: URL, prepare: (HttpURLConnection) -> Unit, own: ServerAddress): HttpURLConnection? {
+    fun open(first: URL, prepare: (HttpURLConnection) -> Unit, own: ServerAddress, addresses: (String) -> List<InetAddress> = ::lookedUp, connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }): HttpURLConnection? {
         var url = first
         repeat(6) {
-            if (!isAllowed(url, own)) return null
-            val connection = url.openConnection() as HttpURLConnection
+            if (!isAllowed(url, own, addresses)) return null
+            val connection = connect(url)
             connection.instanceFollowRedirects = false
             prepare(connection)
             val next = if (connection.responseCode in setOf(301, 302, 303, 307, 308)) connection.getHeaderField("Location") else return connection
@@ -68,7 +70,8 @@ object PageFiles {
             "http", "ws", "wss", "ftp" -> return nothing()
             else -> return null
         }
-        if (request.method != "GET") return nothing()
+        // Nothing from a network takes the player's own place.
+        if (request.method != "GET" || request.isForMainFrame) return nothing()
         var connection: HttpURLConnection? = null
         return try {
             val headers = asked(request.requestHeaders)
