@@ -150,9 +150,16 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
 .path { font-family: ui-monospace, Menlo, monospace; font-size: 13px; line-height: 21px; }
 
 @media (orientation: landscape) and (max-height: 500px) {
-  .controls { padding: 4px 16px; gap: 4px; }
+  /* On its side and below an app's header, a phone has about 220 points left: the rows go beside each other. */
+  .stage { min-height: 60px; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; padding: 4px 16px; gap: 4px 16px; }
+  .controls > * { flex: 1 1 auto; }
+  .controls > .line, .controls > .tip { flex-basis: 100%; }
   .line { height: 32px; }
   .bar { top: 12px; }
+  .play { width: 48px; height: 48px; }
+  .skip { flex-grow: 0; }
+  .note { padding: 2px 16px; }
 }
 </style>
 </head>

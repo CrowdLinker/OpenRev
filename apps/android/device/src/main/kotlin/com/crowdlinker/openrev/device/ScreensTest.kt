@@ -137,6 +137,11 @@ class ScreensTest : DeviceTest() {
         Thread.sleep(3_000)
         waitForText("What happened")
         showsAPage("watch-sideways")
+        fits("What happened")
+        wait(By.textContains("What happened")).click()
+        Thread.sleep(1_000)
+        shot("watch-sideways-list")
+        fits("What happened")
         device.unfreezeRotation()
         device.setOrientationNatural()
         device.pressBack()
@@ -156,6 +161,14 @@ class ScreensTest : DeviceTest() {
         waitForText("page views. Tap a spot")
         Thread.sleep(3_000)
         showsAPage("heatmap")
+        device.setOrientationLeft()
+        Thread.sleep(3_000)
+        waitForText("page views. Tap a spot")
+        showsAPage("heatmap-sideways")
+        fits("Most clicks")
+        wait(By.textContains("Most clicks")).click()
+        Thread.sleep(1_000)
+        shot("heatmap-sideways-list")
     }
 
     /** Google Play's picture of a recording (scripts/store-pictures.mjs): the real thing, on a screen as high as the other pictures. */

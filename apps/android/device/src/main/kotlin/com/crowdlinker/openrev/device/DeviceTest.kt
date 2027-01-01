@@ -105,6 +105,13 @@ abstract class DeviceTest {
         assertTrue("The player of $name is blank: $colors colors", colors >= 24)
     }
 
+    /** The player's last row isn't cut off. What is ends exactly where the player does. */
+    protected fun fits(text: String) {
+        lookAnew()
+        val (button, player) = wait(By.textContains(text)).visibleBounds to wait("player").visibleBounds
+        assertTrue("$text is cut off: it ends at ${button.bottom}, and the player at ${player.bottom}", button.bottom <= player.bottom - 4)
+    }
+
     // What's on the screen
 
     protected fun tag(name: String): BySelector = By.res(name)
