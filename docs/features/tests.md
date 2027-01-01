@@ -128,6 +128,18 @@ A change reaches your website within about 90 seconds. With a larger share, ever
 
 Your code asks [whether a visitor has the flag](../tracking/tests-in-code.md). A flag has no result. To know what a change brings, make a test.
 
+## On a share link
+
+A [share link](team-and-sharing.md#what-the-link-shows) can show your tests: turn on **Tests** under **What the link shows**. It's off until you do, also for links you already have. The link only reads. Whoever has it sees:
+
+- **The list:** the name of each test and flag that is or was on, its pages (when the link also shows the Dashboard), what decides, its dates, and what came of it.
+- **A test's page:** the same result that you see, or how long it still runs and how many visitors saw each version.
+- **A flag's page:** the share of visitors who have it.
+
+The result of a test on a goal is only there when the link also shows the Dashboard, because that's where goals are. The result of a test on purchases, and all amounts, are only there when the link shows revenue. Without them, the link says how many visitors saw each version.
+
+A link never shows drafts, flags that are off, what you wrote about a test, what it changes on the page, its key, its links, or who started it. It does show the names, so look at them before you turn this on.
+
 ## What visitors and others can see
 
 While a test or flag is on, its key, its pages, its shares and what it changes on the page are public, because your website needs them. The key is a short form of the name, so don't put a secret in a name. What you wrote about it, the goal and the numbers aren't public. A draft can only be seen with its link.

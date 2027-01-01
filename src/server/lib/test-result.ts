@@ -107,12 +107,15 @@ export const isHarm = (n: Numbers): boolean => distance(n.original, n.new) < -HA
 const percent = (v: number) => `${(v * 100).toFixed(2)}%`;
 export const rates = (n: Pick<Numbers, "original" | "new">) => `${percent(rate(n.new))} against ${percent(rate(n.original))}`;
 
+/** About a button on the test's page. */
+export const SHOW_EVERYONE = " Until then, you can show the new version to everyone from here.";
+
 /** The result in a few words, and what to make of it. `goal`: null for a purchase. */
 export function verdictText(verdict: Verdict, n: Numbers, goal: string | null): { answer: string; advice: string } {
   const did = goal === null ? "bought" : `reached “${goal}”`;
   switch (verdict) {
     case "new":
-      return { answer: "The new version won", advice: `More visitors ${did}: ${rates(n)}. Build the change into your website. Until then, you can show the new version to everyone from here.` };
+      return { answer: "The new version won", advice: `More visitors ${did}: ${rates(n)}. Build the change into your website.${SHOW_EVERYONE}` };
     case "original":
       return { answer: "The original won", advice: `With the new version, fewer visitors ${did}: ${rates(n)}. Leave your website as it is.` };
     case "mixed":
