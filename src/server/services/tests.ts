@@ -252,8 +252,14 @@ function notKept(test: Test, others: Test[]): string | null {
   return null;
 }
 
+/** Whether no other test ran when this one started: for someone who asks again, because the first answer got lost. */
+export async function startedAlone(db: Database, siteId: string, test: Test, now = Date.now()): Promise<boolean> {
+  const at = test.started_at ?? now;
+  return !(await listTests(db, siteId, now)).some((t) => t.id !== test.id && t.kind === "test" && t.started_at !== null && t.started_at <= at && (t.ended_at === null || t.ended_at > at));
+}
+
 /** Why a test can't start, or null. */
-function notReady(test: Test, others: Test[], retentionDays: number | undefined, now: number, by?: Program): TestError | null {
+function notReady(test: Test, others: Test[], { retentionDays, by, alone }: StartOptions, now: number): TestError | null {
   const no = (why: string, code?: TestProblem) => new TestError(why, code);
   if (by) {
     if (test.kind !== "test") return no("An assistant can't turn on flags", "not_allowed");
@@ -282,6 +288,8 @@ function notReady(test: Test, others: Test[], retentionDays: number | undefined,
     const page = sharedPage(test.config, other.config);
     if (page) return no(`"${other.name}" already runs on ${page === "*" ? "the same pages" : page}. Two tests on a page would disturb each other: wait for it to end, or pick other pages`, "page_taken");
   }
+  const running = alone ? others.find((t) => t.kind === "test" && t.status === "live") : undefined;
+  if (running) return no(`"${running.name}" runs on ${pagesOf(running)}, and this one should only start when no other test runs on the website. Wait for it to end, or start without alone`, "not_alone");
   return null;
 }
 
@@ -298,8 +306,21 @@ async function lookFirst(test: Test, { lookAt }: LookAt): Promise<{ result?: str
   return { result: JSON.stringify({ ...(test.result ? (JSON.parse(test.result) as object) : {}), ...state }), ...(first ? { config: JSON.stringify({ ...test.config, first }) } : {}) };
 }
 
+interface StartOptions extends TestAccess, LookAt {
+  retentionDays?: number;
+  /** The version of the draft it means. Another one doesn't start. */
+  updatedAt?: number;
+  /** The assistant looked at the changes itself. */
+  looked?: boolean;
+  /**
+   * Only when no other test runs on the website, on whatever page. Of two that start at the same moment, both may find
+   * the other one and be drafts again: then the next try decides.
+   */
+  alone?: boolean;
+}
+
 /** Starts a draft, or turns a flag on. */
-export async function startTest(db: Database, siteId: string, id: string, opts: TestAccess & LookAt & { retentionDays?: number; /** The version of the draft it means. Another one doesn't start. */ updatedAt?: number; /** The assistant looked at the changes itself. */ looked?: boolean }, now = Date.now()): Promise<Test | null> {
+export async function startTest(db: Database, siteId: string, id: string, opts: StartOptions, now = Date.now()): Promise<Test | null> {
   let before = await getTest(db, siteId, id, now);
   if (!before) return null;
   // What websites get may be missing: then the last try failed halfway.
@@ -312,12 +333,12 @@ export async function startTest(db: Database, siteId: string, id: string, opts: 
   const test = before;
   if (before.kind === "test" && before.config.goal === null && !opts.revenue) throw new TestError(BUYERS_ONLY);
   const others = async () => (await listTests(db, siteId, now)).filter((t) => t.id !== test.id);
-  const problem = notReady(before, await others(), opts.retentionDays, now, opts.by);
+  const problem = notReady(before, await others(), opts, now);
   if (problem) throw problem;
   const seen = await lookFirst(before, opts);
   const started = await changeTest(db, siteId, before, { ...(looked ? { config: JSON.stringify(before.config) } : {}), ...seen, status: "live", started_at: now, ends_at: before.kind === "test" ? now + before.config.weeks * WEEK : null, ended_at: null, end_reason: null, app: opts.by ? appOf(opts.by, looked) : null }, now, opts.by);
   // Another one may have started at this very moment. No visitor has seen this one yet.
-  const late = notReady(before, await others(), opts.retentionDays, now, opts.by);
+  const late = notReady(before, await others(), opts, now);
   if (late) {
     await changeTest(db, siteId, started, { status: "draft", started_at: before.started_at, ends_at: null, app: before.app ? JSON.stringify(before.app) : null, config: JSON.stringify(config) }, now);
     // The other one may have told websites about both.

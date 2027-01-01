@@ -161,15 +161,16 @@ export function testRoutes() {
 
   app.post("/:testId/start", async (c) => {
     const { db, id, test, access, mail, lookAt } = await editor(c);
-    const { updated_at: said } = await readJson(c);
+    const { updated_at: said, alone } = await readJson(c);
+    if (alone !== undefined && typeof alone !== "boolean") fail(400, "alone must be true or false");
     // Other scripts on a page can use the editor's key as well. So a person has to have seen in the dashboard what starts.
     const now = await checked(getTest(db, id, test));
     if (typeof said !== "number" && now.config.changes) fail(409, "Look at what this test changes on the page, then start it from there");
     // Also without changes: some could be saved right after this.
     const updatedAt = typeof said === "number" ? said : now.updated_at;
-    const started = await checked(startTest(db, id, test, { ...access, lookAt, updatedAt }));
+    const started = await checked(startTest(db, id, test, { ...access, lookAt, updatedAt, alone }));
     if (started.kind === "test") tellStarted(mail.rt, mail.site, started, mail.name);
-    return c.json({ test: shown(started) });
+    return c.json({ ...(alone && started.kind === "test" ? { alone } : {}), test: shown(started) });
   });
 
   app.post("/:testId/stop", async (c) => {
