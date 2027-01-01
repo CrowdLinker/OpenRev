@@ -9,6 +9,8 @@ import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeProvider
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -119,7 +121,7 @@ private enum class PlayerState { STARTING, PLAYING, TOO_OLD, BROKEN }
 
 /** The web view of one player. */
 private class Stage {
-    private var view: WebView? = null
+    private var view: Page? = null
     private var isOpen = false
 
     /** The app was left, perhaps before the page was there to hear it. */
@@ -154,7 +156,7 @@ private class Stage {
     fun build(context: Context, scope: CoroutineScope, playing: Playing, client: Client, isDark: Boolean, tell: (PlayerState) -> Unit): WebView? {
         val view = try {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return null
-            WebView(context)
+            Page(context)
         } catch (_: Exception) {
             // Some devices have none, or it's being updated right now.
             return null
@@ -207,6 +209,7 @@ private class Stage {
                     say("""openrevPlayer.open({"kind":"${playing.kind}","data":${playing.data.json}$extras})""")
                     if (isAway) say("openrevPlayer.pause()")
                     tell(PlayerState.PLAYING)
+                    view.readWhenDrawn()
                 }
                 "file" -> (said["name"] as? JsonPrimitive)?.contentOrNull?.let { name ->
                     scope.launch {
@@ -231,6 +234,24 @@ private class Stage {
         view.loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
         return view
     }
+}
+
+/**
+ * A web view that's asked what's on the page only when the page is there. Asked while it's still being built, web views (versions
+ * 124 and 133, one page in 25) show it and say forever that it's empty. Who uses TalkBack then hears nothing of it.
+ */
+private class Page(context: Context) : WebView(context) {
+    private var isDrawn = false
+
+    fun readWhenDrawn() = postVisualStateCallback(0, object : VisualStateCallback() {
+        override fun onComplete(requestId: Long) {
+            isDrawn = true
+            // What Android already knows of it has nothing in it.
+            sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        }
+    })
+
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? = if (isDrawn) super.getAccessibilityNodeProvider() else null
 }
 
 /** How many such screens there are: one comes before the other goes. */

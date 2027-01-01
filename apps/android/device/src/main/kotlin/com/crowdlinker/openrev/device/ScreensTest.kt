@@ -209,7 +209,7 @@ class ScreensTest : DeviceTest() {
         val silent = mutableListOf<String>()
         var opened = 0
         // Each silent one takes a minute or more. Four are enough to know.
-        while (opened < 50 && silent.size < 4) {
+        while (opened < 200 && silent.size < 4) {
             val round = opened++
             val (device, views) = if (round % 2 == 0) "Computers " to "2,310" else "Phones " to "1,240"
             wait(By.textStartsWith(device)).click()
