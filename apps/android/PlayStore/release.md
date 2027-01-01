@@ -65,4 +65,4 @@ Now and then a heatmap is on the screen and works, but Android System WebView te
 - **Updating Android System WebView** in Google Play probably helps more. We haven't proved that.
 - We don't know the cause. Asking for the page's text later didn't help.
 
-The test `readsEveryHeatmap` opens 200 heatmaps at every push and fails when it gets worse: more than 5 of 100 with web views before 133, more than 2 of 100 before 149, any at all from 149 on. Number 8 of the checks in [submit.md](submit.md#7-the-bundle-for-testers-first) is the same on a real phone.
+The test `readsEveryHeatmap` opens 200 heatmaps at every push and fails when more than 14 are silent with web views before 133, more than 5 before 149, and any at all from 149 on. With the numbers above, luck alone makes one run in 100 red. A rate twice as high isn't always found at once: it takes about two pushes with 124 and seven with 133. Number 8 of the checks in [submit.md](submit.md#7-the-bundle-for-testers-first) is the same on a real phone.

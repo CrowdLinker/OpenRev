@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
@@ -120,12 +121,15 @@ abstract class DeviceTest {
         assertTrue("$white of $all are white", all > 0 && white < all * 0.3)
     }
 
+    /** For the job's log, also when the test is fine. */
+    protected fun say(what: String) = instrumentation.sendStatus(0, Bundle().apply { putString("stream", "\n$what\n") })
+
     /** Opens a heatmap and waits for its text. A silent one is opened again, twice at most: `readsEveryHeatmap` counts those. */
     protected fun waitInHeatmap(text: String, open: (isAgain: Boolean) -> Unit) {
         for (attempt in 0..2) {
             open(attempt > 0)
             if (until(20) { device.wait(Until.findObject(By.textContains(text)), 5_000) } != null) return
-            Log.w("OpenRevTests", "No text in this heatmap: $text")
+            say("This heatmap had no text, try ${attempt + 1} of 3: $text")
             shot("heatmap-without-text-$attempt")
         }
         error("\"$text\" wasn't in the list of what's on the screen, three times in a row")

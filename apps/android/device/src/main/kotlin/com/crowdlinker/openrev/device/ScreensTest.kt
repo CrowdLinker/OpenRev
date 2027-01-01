@@ -1,10 +1,8 @@
 package com.crowdlinker.openrev.device
 
 import android.os.Build
-import android.os.Bundle
 import android.webkit.WebView
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
 import java.io.File
@@ -212,9 +210,8 @@ class ScreensTest : DeviceTest() {
         if (Build.VERSION.SDK_INT < 30) return
         val version = checkNotNull(WebView.getCurrentWebViewPackage()?.versionName).substringBefore('.').toInt()
         val openings = 200
-        // Of 100.
-        val limit = if (version >= 149) 0 else if (version >= 133) 2 else 5
-        val allowed = limit * openings / 100
+        // By the measured rates, luck alone makes one run in 100 red.
+        val allowed = if (version >= 149) 0 else if (version >= 133) 5 else 14
         open()
         tap("demo")
         wait("headline")
@@ -227,8 +224,7 @@ class ScreensTest : DeviceTest() {
             until(15) { device.wait(Until.findObject(By.textContains("$views page views. Tap a spot")), 2_000) } == null
         }
         val result = "Web view $version: ${silent.size} of $openings heatmaps had no text, $allowed may. Which: $silent"
-        // In the job's log, also when it's fine.
-        InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply { putString("stream", "\n$result\n") })
+        say(result)
         assertTrue(result, silent.size <= allowed)
     }
 
