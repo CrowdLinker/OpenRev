@@ -54,4 +54,21 @@ Android. Have that there before the page loads. The app calls functions of `open
 
 `openrevPlayer.pause()` stops a recording, for when the app goes into the background. `openrevPlayer.theme("dark")` changes the look.
 
+## The apps' demo
+
+`dist/player/demo/` has made-up recordings and heatmaps, for a demo that works without a connection. Everything they show is in the
+files. For each website there:
+
+| File | Stands for |
+|---|---|
+| `recordings.json` | `GET /recordings` |
+| `recordings/<id>.json`, `recordings/<id>-<part>.gz` | `GET /recordings/{id}` and its parts |
+| `heatmaps.json` | `GET /heatmaps` |
+| `heatmaps/<page>-<device>.json`, `pictures/<id>.gz` | `GET /heatmaps/page` and its picture. `/` is called `home` |
+
+`started_at`, `ended_at`, `ts` and `taken_at` are milliseconds from now, such as `-7200000` for two hours ago: add the current time to
+them. The parts keep the times they were made at, which the player copes with. `range` isn't in them.
+
+## Later versions
+
 New messages and fields can come later. Ignore those you don't know.

@@ -2,7 +2,7 @@
 // The apps bring it along: no server gives it out (docs/api/player.md).
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const sha = (text) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
@@ -43,5 +43,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const page = await playerPage();
   mkdirSync("dist/player", { recursive: true });
   writeFileSync("dist/player/openrev-player.html", page);
+  // Made-up recordings and heatmaps, for the apps' demo without a connection.
+  cpSync("src/player/demo", "dist/player/demo", { recursive: true });
   console.log(`  dist/player/openrev-player.html  ${(Buffer.byteLength(page) / 1024).toFixed(1)} kB`);
 }

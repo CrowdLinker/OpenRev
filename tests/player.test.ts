@@ -1,13 +1,15 @@
 // The phone apps' player in a real browser, as an app shows it: one file without an address, and the app at the other end.
-import { existsSync } from "node:fs";
+// BROWSER=webkit runs it in the engine that iPhones have (.github/workflows/ci.yml).
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { gzipSync } from "node:zlib";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import playwright, { type Browser, type BrowserContext, type Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const CHROME = [process.env.CHROME_PATH, "/opt/pw-browsers/chromium", "/usr/bin/google-chrome", "/usr/bin/chromium", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find(
   (path) => path && existsSync(path),
 );
+const BROWSER = (process.env.BROWSER || "chromium") as "chromium" | "webkit";
 const T = 1_700_000_000_000;
 type Node = Record<string, unknown>;
 
@@ -20,7 +22,7 @@ const full = (at: number, node: Node) => ({ type: 2, timestamp: at, data: { node
 const part = (events: unknown[], n = 1) => gzipSync(JSON.stringify({ v: 1, page: "p1", n, events })).toString("base64");
 
 // On GitHub a missing browser is a failure, not a reason to skip.
-describe.skipIf(!CHROME && !process.env.CI)("the phone apps' player", () => {
+describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`the phone apps' player in ${BROWSER}`, () => {
   let browser: Browser;
   let context: BrowserContext;
   let page: Page;
@@ -34,7 +36,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the phone apps' player", () => {
   beforeAll(async () => {
     html = await (await import("../scripts/build-player.mjs" as string)).playerPage();
     server = createServer((_req, res) => res.setHeader("Content-Type", "text/html").end("")).listen(0, "127.0.0.1");
-    browser = await chromium.launch({ executablePath: CHROME ?? "chromium", args: ["--no-sandbox"] });
+    browser = await playwright[BROWSER].launch(BROWSER === "chromium" ? { executablePath: CHROME, args: ["--no-sandbox"] } : {});
   }, 60_000);
   afterAll(async () => {
     await browser?.close();
@@ -193,7 +195,8 @@ describe.skipIf(!CHROME && !process.env.CI)("the phone apps' player", () => {
     expect(requests).toEqual([]);
   });
 
-  it("zooms with two fingers and keeps the place under them", async () => {
+  // Only Chromium takes two fingers from a test.
+  it.skipIf(BROWSER !== "chromium")("zooms with two fingers and keeps the place under them", async () => {
     await open("recording", recording());
     await asked("1");
     await app("file", "1", part(visit()));
@@ -281,6 +284,54 @@ describe.skipIf(!CHROME && !process.env.CI)("the phone apps' player", () => {
     await vi.waitFor(async () => expect(await page.textContent("h1")).toBe(title));
     expect(told).toHaveLength(1);
   });
+
+  it("plays the apps' demo, which asks nobody for anything", async () => {
+    const at = "src/player/demo/demo-lumen";
+    const read = (name: string) => JSON.parse(readFileSync(`${at}/${name}`, "utf8"));
+    const list = read("recordings.json");
+    expect(list.data.map((r: { device: string }) => r.device)).toEqual(["mobile", "mobile", "mobile"]);
+    const show = async (kind: string, data: object, files: (name: string) => string) => {
+      told = [];
+      await page.goto(`data:text/html;base64,${Buffer.from(html).toString("base64")}`);
+      await vi.waitFor(() => expect(told).toHaveLength(1));
+      await open(kind, data);
+      const given = new Set<string>();
+      await vi.waitFor(
+        async () => {
+          for (const { name } of told) {
+            if (!name || given.has(name)) continue;
+            given.add(name);
+            await app("file", name, readFileSync(`${at}/${files(name)}`).toString("base64"));
+          }
+          expect(await page.locator(".stage iframe").count()).toBe(1);
+        },
+        { timeout: 10_000 },
+      );
+    };
+    const now = Date.now();
+    for (const row of list.data as { id: string; parts: number; goals: number; paid: boolean }[]) {
+      const { data } = read(`recordings/${row.id}.json`);
+      const { revenue: _sum, ...same } = row as never as { revenue: number };
+      expect(data.recording).toEqual(same);
+      const shift = <T extends { ts: number }>(rows: T[]) => rows.map((r) => ({ ...r, ts: r.ts + now }));
+      await show("recording", { ...data, recording: { ...data.recording, started_at: data.recording.started_at + now }, events: shift(data.events), payments: shift(data.payments) }, (name) => `recordings/${row.id}-${name}.gz`);
+      await app("pause");
+      expect(await page.locator(".note").count()).toBe(0);
+      // Its goals are spread over the time line, though its parts were made long ago.
+      expect(await page.locator(".sign[data-kind=goal]").count()).toBe(row.goals);
+      expect(await page.locator(".sign[data-kind=sale]").count()).toBe(row.paid ? 1 : 0);
+      const places = await page.locator(".dot").evaluateAll((dots) => dots.map((d) => (d as HTMLElement).style.left));
+      expect(new Set(places).size).toBeGreaterThanOrEqual(places.length - 1);
+    }
+    for (const file of readdirSync(`${at}/heatmaps`)) {
+      const { data } = read(`heatmaps/${file}`);
+      await show("heatmap", data, () => `pictures/${data.picture.id}.gz`);
+      await vi.waitFor(async () => expect([file, await page.textContent(".tip")]).toEqual([file, expect.stringContaining("Tap a spot")]), { timeout: 5000 });
+      const asked = read("heatmaps.json").data.pages.find((p: { path: string }) => p.path === data.path);
+      expect(data.devices.mobile + data.devices.desktop).toBe(asked.page_views);
+    }
+    expect(requests).toEqual([]);
+  }, 60_000);
 
   it("has a light and a dark look", async () => {
     const back = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
