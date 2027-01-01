@@ -108,6 +108,16 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`the phone
     for (const box of await page.locator("button:visible").all()) expect((await box.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   });
 
+  it("doesn't start by itself when the app was left while it loaded", async () => {
+    await open("recording", recording());
+    await asked("1");
+    await app("pause");
+    await app("file", "1", part(visit()));
+    await page.waitForSelector(".time");
+    await page.waitForTimeout(400);
+    expect([await clockNow(), await page.getAttribute(".play", "aria-label")]).toEqual(["0:00 / 1:00", "Play"]);
+  });
+
   it("says what's missing", async () => {
     await open("recording", recording(3));
     const events = visit();

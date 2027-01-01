@@ -34,7 +34,9 @@ const file = (name: string) =>
     tell({ type: "file", name });
   });
 const theme = (name: unknown) => void (document.documentElement.dataset.theme = name === "dark" ? "dark" : "light");
-let pause = (): unknown => undefined;
+/** The app was left while a recording still loaded: it mustn't start then. */
+let left = false;
+let pause = (): unknown => (left = true);
 let opened = false;
 
 async function open(what: Opening) {
@@ -44,7 +46,7 @@ async function open(what: Opening) {
   theme(what.theme);
   try {
     keepFrom(what.address);
-    if (what.kind === "recording") pause = await showRecording(main, what.data as RecordingData, what.currency || "USD", file);
+    if (what.kind === "recording") pause = await showRecording(main, what.data as RecordingData, what.currency || "USD", file, () => left);
     else pause = await showHeatmap(main, what.data as HeatmapData, file);
   } catch {
     main.replaceChildren(message("This couldn't be shown", "Update the app and your OpenRev, and try again."));

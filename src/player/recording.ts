@@ -20,7 +20,7 @@ const SPEEDS = [1, 2, 4, 8];
 const MOST = 50_000_000;
 
 /** Shows a recording in `main`, and returns what stops it. */
-export async function showRecording(main: HTMLElement, { recording, events, payments }: RecordingData, currency: string, file: (name: string) => Promise<Uint8Array | null>) {
+export async function showRecording(main: HTMLElement, { recording, events, payments }: RecordingData, currency: string, file: (name: string) => Promise<Uint8Array | null>, left: () => boolean) {
   const count = Math.max(0, Math.floor(Number(recording.parts)) || 0);
   let loaded = 0;
   const wait = message("Loading…");
@@ -34,10 +34,10 @@ export async function showRecording(main: HTMLElement, { recording, events, paym
   }
   const moments = toMoments(playable, Number(recording.started_at), events, payments, currency);
   const notes = [failed ? `${failed} of ${count} parts didn't arrive, so some moments are missing.` : "", cut ? "This recording is too long to play whole on a phone. You see the first part of it." : ""];
-  return stage(main, playable, moments, notes.filter(Boolean));
+  return stage(main, playable, moments, notes.filter(Boolean), !left() && !document.hidden);
 }
 
-function stage(main: HTMLElement, playable: Playable, moments: Moment[], notes: string[]) {
+function stage(main: HTMLElement, playable: Playable, moments: Moment[], notes: string[], play: boolean) {
   const { duration } = playable;
   const idle = idleTimes(playable.events, duration, moments.map((m) => m.at));
   const root = el("div", { class: "page" });
@@ -145,6 +145,6 @@ function stage(main: HTMLElement, playable: Playable, moments: Moment[], notes: 
     now = Math.min(at, duration);
     draw();
   }, 100);
-  seek(0, !document.hidden);
+  seek(0, play);
   return () => playing && seek(now, false);
 }
