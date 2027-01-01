@@ -639,7 +639,8 @@ Keys that can't see revenue get no amounts. Of a test on purchases they get only
 
 For a phone in a hurry. Only a token that was made [with a code](#signing-an-app-in-with-a-code) can do this, and only if
 **May stop and start tests, and turn flags on or off** was on when the code was shown. In OpenRev 0.6.0, that box is called
-"May stop tests and turn flags on or off". Its user has to be an owner or admin of the website. Every other key gets `403`. Making, starting and editing tests stays in the dashboard.
+"May stop tests and turn flags on or off". Its user has to be an owner or admin of the website. Every other key gets
+`403`. Making, starting and editing tests stays in the dashboard.
 
 If your server adds pages of its own to the phone app, the same right covers what someone answers there, such as starting a test.
 
