@@ -28,6 +28,7 @@ A recording is made in a visitor's browser, and anyone can send a made-up one. S
 - Load the file without a base address, so that the page has nothing in common with any website.
 - Take messages only from the main frame.
 - Refuse every navigation and every new window after the first load.
+- Give the web view a height of its own. On Android, one that wraps its content is 0 high, and everything stays white.
 - On Android, the web view can tell every server the app's name, in the `X-Requested-With` header, and no setting turns that off. So load
   the pictures, styles and fonts in the app (`WebViewClient.shouldInterceptRequest`): only `https` and `GET`, without that header,
   cookies or a referrer, and without storing them.
