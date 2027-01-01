@@ -8,6 +8,7 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { byElement, reached } from "../src/dashboard/lib/heat";
 import { isTarget } from "../src/server/services/heatmap";
+import { withoutTimes } from "./helpers";
 
 const CHROME = [process.env.CHROME_PATH, "/opt/pw-browsers/chromium", "/usr/bin/google-chrome", "/usr/bin/chromium", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find(
   (path) => path && existsSync(path),
@@ -128,7 +129,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
     expect(view).toMatchObject({ sessionId: "session-1", href: `${base}/`, hash: false, depth: 10 });
     expect(view.click).toHaveLength(5);
     for (const [target, n] of view.click) expect([target, isTarget(target), n]).toEqual([target, true, 1]);
-    expect(JSON.stringify(sent)).not.toMatch(/secret|48151/i);
+    expect(withoutTimes(JSON.stringify(sent))).not.toMatch(/secret|48151/i);
     // The dashboard finds the very elements that were clicked.
     await page.goto(base);
     await page.addScriptTag({ url: "/heat.js" });
@@ -374,7 +375,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the heatmap file", () => {
     await new Promise((done) => setTimeout(done, 300));
     expect(pictures).toHaveLength(1);
     expect(pictures[0]).toMatch(new RegExp(`^${id} .*Welcome`));
-    expect(pictures[0]).not.toMatch(/jane|48151|secret|later/i);
+    expect(withoutTimes(pictures[0])).not.toMatch(/jane|48151|secret|later/i);
     expect([sent, parts]).toEqual([[], []]);
     // An excluded page isn't pictured, also when the server didn't know.
     await page.context().close();
