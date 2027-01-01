@@ -4,16 +4,11 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color as Paint
 import android.os.Build
-import android.os.Bundle
 import android.os.Message
 import android.util.Base64
-import android.util.Log
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityNodeProvider
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -81,7 +76,6 @@ fun Player(playing: Playing, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     // A page shows one thing. Another one, or a page that broke, needs a new one.
     var round by remember { mutableIntStateOf(0) }
-    var isOpenedAgain by remember(playing.data) { mutableStateOf(false) }
     key(playing.data, round) {
         var state by remember { mutableStateOf(PlayerState.STARTING) }
         val stage = remember { Stage() }
@@ -89,14 +83,7 @@ fun Player(playing: Playing, modifier: Modifier = Modifier) {
             if (state != PlayerState.BROKEN && state != PlayerState.TOO_OLD) {
                 AndroidView(
                     { context ->
-                        stage.build(context, scope, playing, site.client, isDark, silent = {
-                            // Once is enough: nobody should see it start over and over.
-                            if (!isOpenedAgain) {
-                                Log.w("OpenRev", "A page without text: opened again")
-                                isOpenedAgain = true
-                                round += 1
-                            }
-                        }) { state = it } ?: run {
+                        stage.build(context, scope, playing, site.client, isDark) { state = it } ?: run {
                             state = PlayerState.TOO_OLD
                             android.view.View(context)
                         }
@@ -132,7 +119,7 @@ private enum class PlayerState { STARTING, PLAYING, TOO_OLD, BROKEN }
 
 /** The web view of one player. */
 private class Stage {
-    private var view: Page? = null
+    private var view: WebView? = null
     private var isOpen = false
 
     /** The app was left, perhaps before the page was there to hear it. */
@@ -164,10 +151,10 @@ private class Stage {
 
     /** Null where the web view is too old, or there's none. */
     @SuppressLint("SetJavaScriptEnabled")
-    fun build(context: Context, scope: CoroutineScope, playing: Playing, client: Client, isDark: Boolean, silent: () -> Unit, tell: (PlayerState) -> Unit): WebView? {
+    fun build(context: Context, scope: CoroutineScope, playing: Playing, client: Client, isDark: Boolean, tell: (PlayerState) -> Unit): WebView? {
         val view = try {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return null
-            Page(context).also { it.silent = silent }
+            WebView(context)
         } catch (_: Exception) {
             // Some devices have none, or it's being updated right now.
             return null
@@ -243,52 +230,6 @@ private class Stage {
         val page = context.assets.open("openrev-player.html").use { it.readBytes().decodeToString() }
         view.loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
         return view
-    }
-}
-
-/**
- * A web view whose page TalkBack can read. Some of them show a page and tell Android forever that it's empty: one in 25 with versions
- * 124 and 133, whatever is done with it, until it's opened again. Why isn't known. So this looks at what Android gets, and says so
- * when it stays empty.
- */
-private class Page(context: Context) : WebView(context) {
-    var silent: () -> Unit = {}
-    private var isTouched = false
-    private var reader: Reader? = null
-
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        isTouched = true
-        return super.dispatchTouchEvent(event)
-    }
-
-    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? {
-        val provider = super.getAccessibilityNodeProvider() ?: return null
-        return reader?.takeIf { it.provider === provider } ?: Reader(provider).also { reader = it }
-    }
-
-    /** Passes everything on. What's asked for right after the web view itself is the page in it, and a page always has something in it. */
-    private inner class Reader(val provider: AccessibilityNodeProvider) : AccessibilityNodeProvider() {
-        private var page: Int? = null
-        private var isPageNext = false
-
-        override fun createAccessibilityNodeInfo(id: Int): AccessibilityNodeInfo? {
-            val info = provider.createAccessibilityNodeInfo(id)
-            if (id == View.NO_ID) {
-                isPageNext = true
-            } else if (isPageNext && info != null) {
-                isPageNext = false
-                // Another one when the web view has loaded something else. The one before is gone then.
-                if (page != id) postDelayed({ if (page == id && isAttachedToWindow && !isTouched && provider.createAccessibilityNodeInfo(id)?.childCount == 0) silent() }, 3_000)
-                page = id
-            }
-            return info
-        }
-
-        override fun performAction(id: Int, action: Int, arguments: Bundle?) = provider.performAction(id, action, arguments)
-        override fun findAccessibilityNodeInfosByText(text: String, id: Int): List<AccessibilityNodeInfo>? = provider.findAccessibilityNodeInfosByText(text, id)
-        override fun findFocus(focus: Int): AccessibilityNodeInfo? = provider.findFocus(focus)
-        override fun addExtraDataToAccessibilityNodeInfo(id: Int, info: AccessibilityNodeInfo, key: String, arguments: Bundle?) =
-            provider.addExtraDataToAccessibilityNodeInfo(id, info, key, arguments)
     }
 }
 

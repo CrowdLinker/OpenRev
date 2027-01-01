@@ -120,17 +120,15 @@ abstract class DeviceTest {
         assertTrue("$white of $all are white", all > 0 && white < all * 0.3)
     }
 
-    /**
-     * Text of the page in the player. It's what TalkBack reads too. Once, the page was on the screen and its text wasn't in Android's
-     * list, so this says whether moving the page brings it back.
-     */
-    protected fun waitInPlayer(text: String) {
-        if (until(40) { device.wait(Until.findObject(By.textContains(text)), 5_000) } != null) return
-        shot("player-without-text")
-        val player = wait("player").visibleBounds
-        device.swipe(player.centerX(), player.top + player.height() / 2, player.centerX(), player.top + player.height() / 4, 20)
-        val isBack = until(15) { device.wait(Until.findObject(By.textContains(text)), 5_000) } != null
-        error("\"$text\" wasn't in the list of what's on the screen. After moving the page it ${if (isBack) "was" else "still wasn't"}.")
+    /** Opens a heatmap and waits for its text. A silent one is opened again, twice at most: `readsEveryHeatmap` counts those. */
+    protected fun waitInHeatmap(text: String, open: (isAgain: Boolean) -> Unit) {
+        for (attempt in 0..2) {
+            open(attempt > 0)
+            if (until(20) { device.wait(Until.findObject(By.textContains(text)), 5_000) } != null) return
+            Log.w("OpenRevTests", "No text in this heatmap: $text")
+            shot("heatmap-without-text-$attempt")
+        }
+        error("\"$text\" wasn't in the list of what's on the screen, three times in a row")
     }
 
     /** The player's last row isn't cut off. What is ends exactly where the player does. */

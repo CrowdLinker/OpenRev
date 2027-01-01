@@ -47,8 +47,22 @@ Then delete the folder from step 1. If the environment doesn't exist yet when a 
 2. Open the run under Actions, **Review deployments**, tick `google-play`, **Approve and deploy**.
 3. When it's green, download **OpenRev-for-Google-Play** at the bottom of the run's page, and unzip it. Inside is `OpenRev.aab`.
 
-**Don't use the bundle with version code 11** (run 1, commit `59d48eac`): about one heatmap in 25 is silent for somebody who uses TalkBack.
-
 Each run has a higher version code than the one before, as Google asks. CI rehearses the signing with a made-up key at every push to `android-app`.
 
 The APK from the workflow "Android app" isn't for Google Play: its key is thrown away after each run. A phone that has it must remove it before it can install the app from Google Play.
+
+## Known limit: some heatmaps are silent for TalkBack
+
+Now and then a heatmap is on the screen and works, but Android System WebView tells Android that its page is empty. Somebody who uses TalkBack then hears nothing of it. Nobody else notices. Measured on emulators on January 1, 2027:
+
+| Android System WebView | Silent heatmaps | Silent recordings |
+|---|---|---|
+| 124 (2024) | 10 of 265 | 0 of 50 |
+| 133 (2025) | 4 of 450 | 0 of 50 |
+| 149 | 0 of 200 | 0 of 50 |
+
+- **Opening the heatmap again** often helps, but not always.
+- **Updating Android System WebView** in Google Play probably helps more. We haven't proved that.
+- We don't know the cause. Asking for the page's text later didn't help.
+
+The test `readsEveryHeatmap` opens 200 heatmaps at every push and fails when it gets worse: more than 5 of 100 with web views before 133, more than 2 of 100 before 149, any at all from 149 on. Number 8 of the checks in [submit.md](submit.md#7-the-bundle-for-testers-first) is the same on a real phone.

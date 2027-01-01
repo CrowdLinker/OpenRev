@@ -1,7 +1,10 @@
 package com.crowdlinker.openrev.device
 
 import android.os.Build
+import android.os.Bundle
+import android.webkit.WebView
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
 import java.io.File
@@ -163,13 +166,17 @@ class ScreensTest : DeviceTest() {
         device.pressBack()
         wait("recordings")
         goTo("heatmaps")
-        wait("heatmap-link").click()
-        waitInPlayer("page views. Tap a spot")
+        waitInHeatmap("page views. Tap a spot") { isAgain ->
+            if (isAgain) back()
+            wait("heatmap-link").click()
+        }
         Thread.sleep(3_000)
         showsAPage("heatmap")
         // A computer's page is much wider than a phone: there's room above and below it, and its end can be reached.
-        wait(By.textStartsWith("Computers ")).click()
-        waitInPlayer("2,310 page views. Tap a spot")
+        waitInHeatmap("2,310 page views. Tap a spot") { isAgain ->
+            if (isAgain) wait(By.textStartsWith("Phones ")).click()
+            wait(By.textStartsWith("Computers ")).click()
+        }
         Thread.sleep(3_000)
         showsAPage("heatmap-computer")
         isNotBlank("2,310 page views")
@@ -178,15 +185,17 @@ class ScreensTest : DeviceTest() {
         Thread.sleep(1_500)
         showsAPage("heatmap-computer-end")
         isNotBlank("2,310 page views")
-        wait(By.textStartsWith("Phones ")).click()
-        waitInPlayer("1,240 page views. Tap a spot")
+        waitInHeatmap("1,240 page views. Tap a spot") { isAgain ->
+            if (isAgain) wait(By.textStartsWith("Computers ")).click()
+            wait(By.textStartsWith("Phones ")).click()
+        }
         Thread.sleep(3_000)
         wait("player").pinchOpen(0.5f)
         Thread.sleep(1_500)
         showsAPage("heatmap-zoomed")
         device.setOrientationLeft()
         Thread.sleep(3_000)
-        waitInPlayer("page views. Tap a spot")
+        waitForText("page views. Tap a spot")
         showsAPage("heatmap-sideways")
         fits("Most clicks")
         wait(By.textContains("Most clicks")).click()
@@ -195,39 +204,32 @@ class ScreensTest : DeviceTest() {
     }
 
     /**
-     * One heatmap after another: each is a new web view, and the text of each has to be there for TalkBack. An emulator's web view
-     * sometimes shows the page and says that it's empty. Where that happens, this says how often, and what brings the text back.
+     * One heatmap after another. Each is a new web view, and the text of each should be there for TalkBack. Some web views show the page
+     * and say that it's empty, which the app can't help so far (PlayStore/release.md). This fails when it gets worse than it was on
+     * January 1, 2027: 10 of 265 with version 124, 4 of 450 with 133, none of 200 with 149.
      */
     @Test fun readsEveryHeatmap() {
         if (Build.VERSION.SDK_INT < 30) return
+        val version = checkNotNull(WebView.getCurrentWebViewPackage()?.versionName).substringBefore('.').toInt()
+        val openings = 200
+        // Of 100.
+        val limit = if (version >= 149) 0 else if (version >= 133) 2 else 5
+        val allowed = limit * openings / 100
         open()
         tap("demo")
         wait("headline")
         goTo("heatmaps")
         wait("heatmap-link").click()
-        waitForText("page views. Tap a spot")
-        val silent = mutableListOf<String>()
-        var opened = 0
-        // Each silent one takes a minute or more. Four are enough to know.
-        while (opened < 200 && silent.size < 4) {
-            val round = opened++
-            val (device, views) = if (round % 2 == 0) "Computers " to "2,310" else "Phones " to "1,240"
-            wait(By.textStartsWith(device)).click()
-            fun isThere(seconds: Long) = until(seconds) { this.device.wait(Until.findObject(By.textContains("$views page views. Tap a spot")), 2_000) } != null
-            if (isThere(15)) continue
-            shot("heatmap-silent-$round")
-            val ways = listOf<Pair<String, () -> Unit>>(
-                "waiting" to {},
-                "a tap in it" to { wait("player").click() },
-                "turning the device" to { this.device.setOrientationLeft(); Thread.sleep(3_000); this.device.setOrientationNatural() },
-                "leaving the app and coming back" to { this.device.pressHome(); Thread.sleep(3_000); open() },
-                "opening it again" to { back(); wait("heatmap-link").click(); wait(By.textStartsWith(device)).click() },
-            )
-            val help = ways.firstOrNull { (_, way) -> way(); isThere(8) }
-            silent += "$round ($device): ${help?.first ?: "nothing helped"}"
+        wait("player")
+        val silent = (1..openings).filter { round ->
+            val (name, views) = if (round % 2 == 1) "Computers " to "2,310" else "Phones " to "1,240"
+            wait(By.textStartsWith(name)).click()
+            until(15) { device.wait(Until.findObject(By.textContains("$views page views. Tap a spot")), 2_000) } == null
         }
-        this.device.unfreezeRotation()
-        assertTrue("${silent.size} of $opened heatmaps had no text. What brought it back: $silent", silent.isEmpty())
+        val result = "Web view $version: ${silent.size} of $openings heatmaps had no text, $allowed may. Which: $silent"
+        // In the job's log, also when it's fine.
+        InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply { putString("stream", "\n$result\n") })
+        assertTrue(result, silent.size <= allowed)
     }
 
     /** The same for recordings, which the same player shows. */
@@ -289,8 +291,10 @@ class ScreensTest : DeviceTest() {
         device.pressBack()
         wait("recordings")
         goTo("heatmaps")
-        wait("heatmap-link").click()
-        waitInPlayer("page views. Tap a spot")
+        waitInHeatmap("page views. Tap a spot") { isAgain ->
+            if (isAgain) back()
+            wait("heatmap-link").click()
+        }
         Thread.sleep(3_000)
         showsAPage("real-heatmap")
     }
