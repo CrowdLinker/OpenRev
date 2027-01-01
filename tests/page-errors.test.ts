@@ -56,6 +56,16 @@ describe("the text of an error", () => {
     expect(cleanMessage("x@".repeat(100_000)).length).toBeLessThanOrEqual(200);
   });
 
+  it("is read quickly, whatever is in it", () => {
+    const start = performance.now();
+    for (const text of ["@", "a@", "@.", "a@a.", "1 ", '"a', "a"].map((part) => part.repeat(990))) {
+      for (let i = 0; i < 10; i++) cleanMessage(text), cleanFile(`https://shop.test/${text}`);
+    }
+    // It was over 5 seconds for the first one alone.
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(cleanMessage("From @ann@example.com and a@b@example.com")).toBe("From @[email] and [email]");
+  });
+
   it("names its file without what comes after the path", () => {
     expect(cleanFile("https://shop.test/assets/index-DkS93kfa.js?user=ann@example.com#x")).toBe("https://shop.test/assets/index-DkS93kfa.js");
     expect(cleanFile("https://shop.test/u/ann@example.com/1234567/a.js")).toBe("https://shop.test/u/[email]/[number]/a.js");
