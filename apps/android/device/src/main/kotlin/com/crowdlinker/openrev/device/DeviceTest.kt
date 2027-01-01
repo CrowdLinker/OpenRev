@@ -51,6 +51,8 @@ abstract class DeviceTest {
     @Before fun startFresh() {
         device.setOrientationNatural()
         shell("pm clear $APP")
+        // Android stops the app once more after this has answered, and would close it again when it's opened right away.
+        Thread.sleep(2_000)
     }
 
     @After fun turnBack() {
