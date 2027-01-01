@@ -518,6 +518,31 @@ describe.each([
     }
   });
 
+  it("keeps where visitors came from while others with an email in that address are left", async () => {
+    const { db, rt } = await setup();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    try {
+      for (const many of [false, true]) {
+        const s = await site(db);
+        const jane = { visitor: `jane-${s.id}` };
+        await write(db, [
+          ...steady(s, "/", NOW - 20 * DAY, NOW, 400),
+          ...visit(s, NOW - HOUR, ["/from/jane@shop.test", ["/gone", 404]], jane),
+          ...["bo", "kim"].flatMap((who) => visit(s, NOW - HOUR, [`/from/${who}@shop.test`, ["/gone", 404]])),
+          // More than are looked through, and none of them is the one.
+          ...(many ? Array.from({ length: 5001 }, (_, i) => visit(s, NOW - DAY, [`/from/p${i}@shop.test/else`])).flat() : []),
+        ]);
+        await runHealthChecks(rt, NOW);
+        const from = async () => JSON.parse((await db.first<{ detail: string }>("SELECT detail FROM health_problems WHERE site_id = ? AND target = '/gone'", [s.id]))!.detail).from;
+        expect(await from()).toEqual([{ page: "/from/[email]", visits: 3 }]);
+        await erasePerson(rt, s, { visitorId: jane.visitor });
+        expect(await from()).toEqual([{ page: "/from/[email]", visits: 3 }]);
+      }
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("isn't slowed down or stopped by made-up visits and names", async () => {
     const { db, rt } = await setup();
     const s = await site(db);

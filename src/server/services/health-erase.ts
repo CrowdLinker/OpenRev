@@ -7,6 +7,8 @@ import { withoutEmails } from "../lib/plain";
  */
 
 const DAY = 86_400_000;
+/** Addresses with an email that are looked through for one name. */
+const MAX_ALIKE = 5000;
 const marks = (list: unknown[]) => list.map(() => "?").join(", ");
 
 interface From {
@@ -64,10 +66,12 @@ export async function erasePages(db: Database, siteId: string, visitors: string[
       const starts = [...new Set(shared.slice(i, i + 50).map((name) => name.slice(0, name.indexOf("[email]"))))];
       const found = await db.all<{ name: string }>(
         `SELECT DISTINCT ${column} AS name FROM ${from} AND ${time} >= ? AND visitor_id NOT IN (${marks(visitors)}) AND (${column} LIKE '%@%' OR ${column} LIKE '%!%40%' ESCAPE '!')
-           AND (${starts.map((s) => `SUBSTR(${column}, 1, ${[...s].length}) = ?`).join(" OR ")}) LIMIT 5000`,
+           AND (${starts.map((s) => `SUBSTR(${column}, 1, ${[...s].length}) = ?`).join(" OR ")}) LIMIT ${MAX_ALIKE}`,
         [siteId, now - 30 * DAY, ...visitors, ...starts],
       );
       for (const r of found) left.add(withoutEmails(r.name));
+      // There are more than it looked through. The name has no email in it, so it can stay, and the next check makes the list anew.
+      if (found.length >= MAX_ALIKE) for (const name of shared.slice(i, i + 50)) left.add(name);
     }
     return [...only, ...shared.filter((name) => !left.has(name))];
   };
