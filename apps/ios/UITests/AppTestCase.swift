@@ -24,7 +24,7 @@ class AppTestCase: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launchArguments = ["-ui-testing"]
-        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
     }
 
     /// What the screen showed when a test failed.

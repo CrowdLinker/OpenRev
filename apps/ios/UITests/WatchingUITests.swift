@@ -32,6 +32,30 @@ final class WatchingUITests: AppTestCase {
         shot("visitor-recordings")
     }
 
+    /// On its side a phone is low: all of the player's buttons still fit below the app's bar.
+    func testPhoneOnItsSide() throws {
+        try XCTSkipIf(isPad, "An iPad is high enough on its side")
+        try openDemo()
+        for (place, row, last) in [("recordings", "recording", "What happened"), ("heatmaps", "heatmap", "Most clicks")] {
+            go(to: place)
+            settled(wait(element(row), 30)).tap()
+            wait(app.webViews.firstMatch, 30)
+            let button = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", last)).firstMatch
+            wait(button, 40)
+            XCUIDevice.shared.orientation = .landscapeLeft
+            // The screen can be made anew for the other shape.
+            Thread.sleep(forTimeInterval: 4)
+            wait(button, 40)
+            shot("\(row)-on-its-side")
+            XCTAssertGreaterThan(app.frame.width, app.frame.height)
+            XCTAssertTrue(app.frame.contains(settled(button).frame), "\(button.frame) is outside \(app.frame)")
+            XCTAssertTrue(button.isHittable)
+            XCUIDevice.shared.orientation = .portrait
+            Thread.sleep(forTimeInterval: 4)
+            wait(button, 40)
+        }
+    }
+
     func testOtherDevices() throws {
         try openDemo()
         go(to: "recordings")
