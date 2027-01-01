@@ -70,6 +70,33 @@ final class IntegrationTests: XCTestCase {
         #endif
     }
 
+    /// OpenRev calculates the same versions, and counts everyone who saw the test, once.
+    func testVersionsAreTheServersAndCount() async throws {
+        struct Counts: Decodable, Equatable { var original, new, wrong: Int }
+        let site = try await get("site", as: Site.self).websiteId
+        var expected = try await get("tests", as: Counts.self)
+        for _ in 0..<12 {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("openrev-" + UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            var info = FakeApp.info
+            info.websiteId = site
+            info.appId = "io.github.crowdlinker.openrev.test"
+            let client = Client(
+                info: info, store: Store(folder: folder),
+                transport: HTTPTransport(endpoint: try XCTUnwrap(OpenRev.endpoint(base)), websiteId: site, userAgent: "openrev-swift/test"))
+            client.start(hold: 0)
+            await withCheckedContinuation { done in client.testsReady(10_000) { done.resume() } }
+            XCTAssertTrue(client.isOn("new-books"))
+            client.seen("paywall")
+            client.seen("paywall")
+            if client.version("paywall") == "new" { expected.new += 1 } else { expected.original += 1 }
+            client.screen("Paywall")
+            await idle(client)
+        }
+        let counted = try await get("tests", as: Counts.self)
+        XCTAssertEqual(counted, expected)
+    }
+
     /// The network goes away, comes back without answers, and the app is killed in between: every event counts once.
     func testABadNetworkAndAKilledAppLoseAndDoubleNothing() async throws {
         let user = "usr-\(UUID().uuidString.prefix(8).lowercased())"
@@ -82,7 +109,7 @@ final class IntegrationTests: XCTestCase {
             info.appId = "io.github.crowdlinker.openrev.test"
             let client = Client(
                 info: info, store: Store(folder: folder),
-                transport: HTTPTransport(endpoint: try XCTUnwrap(OpenRev.endpoint(base)), userAgent: "openrev-swift/test"))
+                transport: HTTPTransport(endpoint: try XCTUnwrap(OpenRev.endpoint(base)), websiteId: site, userAgent: "openrev-swift/test"))
             client.start(hold: 0)
             return client
         }

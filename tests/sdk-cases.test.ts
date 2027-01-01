@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import cases from "../packages/sdk-cases/cases.json";
+import tests from "../packages/sdk-cases/tests.json";
 import { createClient } from "../packages/react-native/core.js";
+import { murmur3, pickVersion, placeOf } from "../packages/react-native/tests.js";
+import * as server from "../src/shared/tests";
 
-// Runs packages/sdk-cases/cases.json against the React Native SDK. The Swift and Kotlin SDKs run the same file.
+// Runs packages/sdk-cases/cases.json, and tests.json for A/B tests and flags, against the React Native SDK. The Swift and Kotlin SDKs run the same file.
 
 type Step = [string, ...unknown[]];
 interface Case {
@@ -11,20 +14,35 @@ interface Case {
   steps: Step[];
   expect?: (string | [string, Record<string, unknown>])[];
   expectCounts?: Record<string, number>;
+  /** How often the app may ask for the tests. */
+  asked?: number;
+  /** The version in the event is the one for this id of it. */
+  versionOf?: "session";
 }
 type Payload = Record<string, unknown> & { id: string; type: string; href: string; visitorId: string; sessionId: string; name?: string };
 
 const APP = "app://com.example.app";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-async function run(c: Case): Promise<Payload[]> {
+async function run(c: Case): Promise<{ events: Payload[]; asked: string[] }> {
   const storage = new Map<string, string>();
   const received = new Map<string, Payload>();
   let network = "ok";
   let poison = "";
   let poisonStatus = 500;
+  const asked: string[] = [];
+  let live: { visits: boolean; tests: unknown[] } = { visits: false, tests: [] };
+  const drafts = new Map<string, unknown>();
   const answer = (status: number, body: string) => new Response(body, { status });
-  const fetchFn = (async (_url: string, init?: RequestInit) => {
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    if (!init?.method) {
+      asked.push(url);
+      if (network === "offline") throw new Error("offline");
+      if (network === "html") return answer(200, "<html>Sign in</html>");
+      const secret = /^https:\/\/openrev\.test\/api\/tests\/site1234(?:\?preview=(\w+))?$/.exec(url)![1];
+      const draft = drafts.get(secret);
+      return answer(200, JSON.stringify({ v: 1, domain: "example.com", ...live, tests: [...live.tests, ...(draft ? [draft] : [])] }));
+    }
     const event = JSON.parse(String(init?.body)) as Payload;
     if (network === "offline") throw new Error("offline");
     if (network === "html") return answer(200, "<html>Sign in</html>");
@@ -61,11 +79,17 @@ async function run(c: Case): Promise<Payload[]> {
     else if (step === "optOut") await app().optOut(a);
     else if (step === "link") await app().handleURL(a);
     else if (step === "installReferrer") await app().setInstallReferrer(a);
+    else if (step === "tests") live = { visits: b === "visits", tests: a.map((t: any) => (t?.endsIn ? { ...t, until: Date.now() + t.endsIn } : t)) };
+    else if (step === "draft") drafts.set(a, b);
+    else if (step === "testsReady") await Promise.all([app().testsReady(), vi.advanceTimersByTimeAsync(1000)]);
+    else if (step === "on") expect(app().on(a), `on ${a}`).toBe(b);
+    else if (step === "version") expect(app().version(a), `version ${a}`).toBe(b);
+    else if (step === "seen") app().seen(a);
     else if (step === "background") (app().background(), await vi.advanceTimersByTimeAsync(0));
     else if (step === "foreground") (app().foreground(), await vi.advanceTimersByTimeAsync(0));
     else throw new Error(`Unknown step ${step}`);
   }
-  return [...received.values()];
+  return { events: [...received.values()], asked };
 }
 
 /** React Native's own class before 0.80 (Libraries/Blob/URLSearchParams.js): no parsing, and the rest throws or is missing. */
@@ -94,10 +118,12 @@ describe("shared SDK cases (React Native)", () => {
     vi.useRealTimers();
   });
 
-  for (const c of cases as unknown as Case[]) {
+  for (const c of [...cases, ...tests.cases] as unknown as Case[]) {
     const reason = c.skip?.["react-native"];
     it.skipIf(!!reason)(reason ? `${c.name} (${reason})` : c.name, async () => {
-      const events = await run(c);
+      const { events, asked } = await run(c);
+      if (c.asked !== undefined) expect(asked).toHaveLength(c.asked);
+      if (c.versionOf) expect(events.at(-1)!.tests).toEqual({ "pricing-headline": placeOf("pricing-headline", events.at(-1)!.sessionId) < 5000 ? "original" : "new" });
       for (const e of events) expect(e.id).toMatch(UUID);
       if (c.expectCounts) {
         const counts: Record<string, number> = {};
@@ -119,4 +145,18 @@ describe("shared SDK cases (React Native)", () => {
       });
     });
   }
+
+  it("calculates versions as the server does", () => {
+    for (const { key, unit, hash, place } of tests.places) {
+      for (const code of [{ murmur3, placeOf }, server]) {
+        expect(code.murmur3(`${key}:${unit}`)).toBe(hash);
+        expect(code.placeOf(key, unit)).toBe(place);
+      }
+    }
+    for (let i = 0; i < 500; i++) {
+      const unit = `visitor-${i * 7919}`;
+      const test: server.LiveTest = { key: `test-${i % 7}`, kind: i % 2 ? "test" : "flag", versions: [["on", (i * 37) % 10_001], ["off", 10_000 - ((i * 37) % 10_001)]], otherwise: "off", ...(i % 5 ? {} : { until: 100 }) };
+      for (const who of [unit, null]) expect(pickVersion(test, who, 100)).toEqual(server.pickVersion(test, who, 100));
+    }
+  });
 });

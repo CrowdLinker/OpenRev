@@ -119,6 +119,27 @@ final class FakeServer: Transport, @unchecked Sendable {
         done(lock.withLock { answer(event) })
     }
 
+    /// What /api/tests says, the drafts by their secret, and how often it was asked.
+    private var live: [String: JSON] = ["v": .int(1), "domain": .string("example.com"), "visits": .bool(false), "tests": .array([])]
+    private var drafts: [String: JSON] = [:]
+    private var timesAsked = 0
+    var asked: Int { lock.withLock { timesAsked } }
+
+    func set(tests: [JSON], visits: Bool) { lock.withLock { live["tests"] = .array(tests); live["visits"] = .bool(visits) } }
+    func set(draft: JSON, secret: String) { lock.withLock { drafts[secret] = draft } }
+
+    func tests(_ query: String, done: @escaping @Sendable (Data?) -> Void) {
+        done(lock.withLock {
+            attempts += 1
+            timesAsked += 1
+            if currentMode == "offline" { return nil }
+            if currentMode == "html" { return Data("<html>Sign in</html>".utf8) }
+            var answer = live
+            if let draft = drafts[query.replacingOccurrences(of: "?preview=", with: "")], case .array(let list) = answer["tests"] { answer["tests"] = .array(list + [draft]) }
+            return try! JSONEncoder().encode(answer)
+        })
+    }
+
     private func answer(_ event: [String: JSON]) -> Answer {
         attempts += 1
         if currentMode == "offline" { return .offline }
