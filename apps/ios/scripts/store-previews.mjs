@@ -82,7 +82,9 @@ async function dots() {
       <circle r="${r}" fill="#5b46e8" fill-opacity=".6" stroke="#fff" stroke-width="5" opacity="${comes * (1 - goes)}"/></g></svg>`);
     await tab.screenshot({ path: join(parts, `dot-${String(frame).padStart(2, "0")}.png`), omitBackground: true });
   }
-  await tab.setContent(`<body style="margin:0"><svg width="${dot.side}" height="${dot.side}" style="display:block"><circle cx="${dot.side / 2}" cy="${dot.side / 2}" r="${phone ? 38 : 32}" fill="#5b46e8" fill-opacity=".6" stroke="#fff" stroke-width="5"/></svg>`);
+  await tab.setContent(
+    `<body style="margin:0"><svg width="${dot.side}" height="${dot.side}" style="display:block"><circle cx="${dot.side / 2}" cy="${dot.side / 2}" r="${phone ? 38 : 32}" fill="#5b46e8" fill-opacity=".6" stroke="#fff" stroke-width="5"/></svg>`,
+  );
   await tab.screenshot({ path: join(parts, "finger.png"), omitBackground: true });
 }
 
@@ -140,7 +142,9 @@ async function make(name, plan) {
   }
   let input = 1;
   const over = (label, x, y, start, end) => {
-    filters.push(`[${last}][${label}]overlay=x='${x}':y='${y}':eval=frame:eof_action=pass:enable='between(t,${start.toFixed(3)},${end.toFixed(3)})'[o${input}]`);
+    filters.push(
+      `[${last}][${label}]overlay=x='${x}':y='${y}':eval=frame:eof_action=pass:enable='between(t,${start.toFixed(3)},${end.toFixed(3)})'[o${input}]`,
+    );
     last = `o${input++}`;
   };
   const points = (x, y) => [x * size.width - dot.side / 2, y * size.height - dot.side / 2];
@@ -159,7 +163,9 @@ async function make(name, plan) {
       const moves = at + (plan.rests?.[mark.name] ?? 0);
       const end = moves + mark.moves;
       inputs.push("-loop", "1", "-framerate", String(rate), "-t", String(end + 1 - at + 0.3), "-i", join(parts, "finger.png"));
-      filters.push(`[${input}:v]format=rgba,fade=t=in:d=0.2:alpha=1,fade=t=out:st=${(end - at + 0.9).toFixed(3)}:d=0.25:alpha=1,setpts=PTS-STARTPTS+${(at - 0.2).toFixed(4)}/TB[d${input}]`);
+      filters.push(
+        `[${input}:v]format=rgba,fade=t=in:d=0.2:alpha=1,fade=t=out:st=${(end - at + 0.9).toFixed(3)}:d=0.25:alpha=1,setpts=PTS-STARTPTS+${(at - 0.2).toFixed(4)}/TB[d${input}]`,
+      );
       const share = `min(1,max(0,(t-${moves.toFixed(3)})/${mark.moves.toFixed(3)}))`;
       over(`d${input}`, `${x}+${toX - x}*${share}`, `${y}+${toY - y}*${share}`, at - 0.2, end + 1);
     }
@@ -182,14 +188,77 @@ async function make(name, plan) {
   const number = Object.keys(plans[device]).indexOf(name) + 1;
   const file = join(to, `${device}-${number}-${name}.mp4`);
   inputs.push("-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
-  ffmpeg(...inputs, "-filter_complex", filters.join(";"), "-map", `[${last}]`, "-map", `${input}:a`, "-t", length.toFixed(3), "-r", String(rate),
-    "-c:v", "libx264", "-preset", "slow", "-profile:v", "high", "-level:v", "4.0", "-pix_fmt", "yuv420p", "-b:v", "11M", "-maxrate", "12M", "-bufsize", "12M", "-g", "60",
-    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", file);
+  ffmpeg(
+    ...inputs,
+    "-filter_complex",
+    filters.join(";"),
+    "-map",
+    `[${last}]`,
+    "-map",
+    `${input}:a`,
+    "-t",
+    length.toFixed(3),
+    "-r",
+    String(rate),
+    "-c:v",
+    "libx264",
+    "-preset",
+    "slow",
+    "-profile:v",
+    "high",
+    "-level:v",
+    "4.0",
+    "-pix_fmt",
+    "yuv420p",
+    "-b:v",
+    "11M",
+    "-maxrate",
+    "12M",
+    "-bufsize",
+    "12M",
+    "-g",
+    "60",
+    "-colorspace",
+    "bt709",
+    "-color_primaries",
+    "bt709",
+    "-color_trc",
+    "bt709",
+    "-color_range",
+    "tv",
+    "-c:a",
+    "aac",
+    "-b:a",
+    "256k",
+    "-ar",
+    "48000",
+    "-ac",
+    "2",
+    "-movflags",
+    "+faststart",
+    file,
+  );
 
   const columns = phone ? 10 : 5;
   const width = phone ? 200 : 380;
-  ffmpeg("-i", file, "-vf", `fps=1:round=down,scale=${width}:-2,tile=${columns}x${Math.ceil(length / columns)}:padding=8:color=0x888888`, "-frames:v", "1", file.replace(".mp4", ".png"));
-  const probe = spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,profile,level,width,height,pix_fmt,field_order,r_frame_rate,bit_rate,sample_rate,channels:format=duration,size", "-of", "json", file]);
+  ffmpeg(
+    "-i",
+    file,
+    "-vf",
+    `fps=1:round=down,scale=${width}:-2,tile=${columns}x${Math.ceil(length / columns)}:padding=8:color=0x888888`,
+    "-frames:v",
+    "1",
+    file.replace(".mp4", ".png"),
+  );
+  const probe = spawnSync("ffprobe", [
+    "-v",
+    "error",
+    "-show_entries",
+    "stream=codec_name,profile,level,width,height,pix_fmt,field_order,r_frame_rate,bit_rate,sample_rate,channels:format=duration,size",
+    "-of",
+    "json",
+    file,
+  ]);
   const { streams, format } = JSON.parse(probe.stdout);
   console.log(`${file}: ${Number(format.duration).toFixed(1)} s, ${(format.size / 1e6).toFixed(1)} MB`);
   for (const stream of streams) console.log(`  ${JSON.stringify(stream)}`);
