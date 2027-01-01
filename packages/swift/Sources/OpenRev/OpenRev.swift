@@ -11,7 +11,7 @@ import Foundation
 /// Guide: https://github.com/CrowdLinker/OpenRev/blob/main/docs/tracking/ios-and-mac.md
 public enum OpenRev {
     /// The SDK's version.
-    public static let version = "0.1.0"
+    public static let version = "0.2.0"
 
     private static let current = Current()
 
@@ -45,9 +45,10 @@ public enum OpenRev {
             let client = Client(
                 info: info,
                 store: store,
-                transport: HTTPTransport(endpoint: endpoint, userAgent: Device.userAgent(info)),
+                transport: HTTPTransport(endpoint: endpoint, websiteId: websiteId, userAgent: Device.userAgent(info)),
                 minEngaged: Device.minEngaged,
                 afterMainThread: { block in DispatchQueue.main.async(execute: block) },
+                testsChanged: { DispatchQueue.main.async { NotificationCenter.default.post(name: testsChanged, object: nil) } },
                 log: debug ? log : nil
             )
             // Before anyone can use it. iOS and macOS hand over the link that opened the app after its first screen
@@ -109,6 +110,33 @@ public enum OpenRev {
         guard let client else { return nil }
         return await withCheckedContinuation { done in client.sessionId { done.resume(returning: $0) } }
     }
+
+    /// Whether a flag is on, or this visitor gets the new version of an A/B test. Answers at once, from what OpenRev last
+    /// said. In SwiftUI, `@OpenRevFlag("new-search")` also draws the view again when a flag changes.
+    public static func isOn(_ key: String) -> Bool {
+        client?.isOn(key) ?? false
+    }
+
+    /// The visitor's version of an A/B test, "original" or "new". It stays the same while the app is open.
+    public static func version(of key: String) -> String {
+        client?.version(key) ?? "original"
+    }
+
+    /// The visitor sees an A/B test now, whichever version. That's how they count, once. Call it where the part that
+    /// differs is shown; in SwiftUI, use `.openRevSeen("paywall-headline")` on it.
+    public static func seen(_ key: String) {
+        client?.seen(key)
+    }
+
+    /// Waits until OpenRev has said which tests and flags are on, `seconds` at most. Hardly waits when the app was used
+    /// before: the last answer is on the device.
+    public static func testsReady(within seconds: Double = 1) async {
+        guard let client else { return }
+        await withCheckedContinuation { done in client.testsReady(seconds * 1000) { done.resume() } }
+    }
+
+    /// Sent on the main thread when a flag or test may have another answer.
+    public static let testsChanged = Notification.Name("OpenRevTestsChanged")
 
     private static var client: Client? {
         if let client = current.client { return client }

@@ -98,6 +98,14 @@ final class Client: @unchecked Sendable {
     private var timer = 0
     private var whenIdle: [() -> Void] = []
 
+    private let tests = Tests()
+    /// The visit that OpenRev knows, from a screen or a goal.
+    private var begun: String?
+    /// Tests that somebody saw before that.
+    private var seenTests: [(key: String, version: String, unit: String, time: Double)] = []
+    /// Calls back on the queue when a flag or test may have another answer.
+    private let testsChanged: @Sendable () -> Void
+
     private var foregroundAt: Double?
     private var seenForeground = false
     private var engaged: Double = 0
@@ -105,15 +113,18 @@ final class Client: @unchecked Sendable {
     init(
         info: AppInfo, store: Store, transport: any Transport, clock: Clock = .system, minEngaged: Double = 1000,
         afterMainThread: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { $0() },
+        testsChanged: @escaping @Sendable () -> Void = {},
         log: (@Sendable (String) -> Void)? = nil
     ) {
         self.afterMainThread = afterMainThread
+        self.testsChanged = testsChanged
         self.info = info
         self.store = store
         self.transport = transport
         self.clock = clock
         self.minEngaged = minEngaged
         self.log = log
+        connectTests()
     }
 
     // MARK: Calls, from any thread
@@ -174,7 +185,9 @@ final class Client: @unchecked Sendable {
     func handleURL(_ url: String) {
         queue.async { [self] in
             guard load() else { return }
-            apply(Parameters(query: url), from: "a link")
+            let link = Parameters(query: url)
+            apply(link, from: "a link")
+            tests.preview(link["openrev_test"])
         }
     }
 
@@ -201,7 +214,9 @@ final class Client: @unchecked Sendable {
             }
             state?.optedOut = value
             save()
+            tests.forget()
             if value {
+                seenTests = []
                 // An install that wasn't sent yet counts if they opt in later.
                 if events.contains(where: { $0.payload["type"] == .string("install") }) { state?.install?.due = true }
                 save()
@@ -229,10 +244,32 @@ final class Client: @unchecked Sendable {
         }
     }
 
+    /// The version of a test, or "on" or "off" for a flag. Answers at once: nothing on the queue waits for the network.
+    func version(_ key: String) -> String {
+        if let version = tests.known(key) { return version }
+        return queue.sync {
+            guard load() else { return "original" }
+            return tests.version(key)
+        }
+    }
+
+    func isOn(_ key: String) -> Bool { ["new", "on"].contains(version(key)) }
+
+    func seen(_ key: String) {
+        queue.async { [self] in if load() { tests.seen(key) } }
+    }
+
+    func testsReady(_ wait: Double, _ done: @escaping @Sendable () -> Void) {
+        queue.async { [self] in
+            if load() { tests.ready(wait, done) } else { done() }
+        }
+    }
+
     func foreground() {
         let time = clock.now()
         queue.async { [self] in
             enterForeground(time)
+            tests.foreground()
             reportInstall()
             pump()
         }
@@ -244,6 +281,7 @@ final class Client: @unchecked Sendable {
             if let since = foregroundAt { engaged += max(0, time - since) }
             foregroundAt = nil
             seenForeground = true
+            tests.background()
             release()
             guard load(), let session = state?.session, time - session.last <= Self.sessionTimeout else {
                 // The server ignores engaged time for a session that is over.
@@ -310,6 +348,7 @@ final class Client: @unchecked Sendable {
                 if payload["websiteId"] == .string(info.websiteId) { events.append(Event(key: key, payload: payload)) } else { store.removeEvent(key) }
             }
         }
+        tests.restore(store.loadTests())
         return true
     }
 
@@ -325,6 +364,7 @@ final class Client: @unchecked Sendable {
         }
         let id = Self.newId()
         state?.session = .init(id: id, last: time)
+        tests.forget()
         return id
     }
 
@@ -348,11 +388,13 @@ final class Client: @unchecked Sendable {
         guard changed else { return }
         // A campaign starts a new visit, as landing on a website from one does.
         state?.session = nil
+        tests.forget()
         if !drafts.isEmpty, campaign.isEmpty { state?.campaign = heldCampaign }
         // What was recorded while the link was on its way belongs after it.
         for draft in drafts {
             guard let i = events.firstIndex(where: { $0.key == draft.key }) else { continue }
             address(&events[i].payload, draft.type, draft.path, draft.time)
+            if Self.beginsVisit(draft.type) { begun = state?.session?.id }
             store.saveEvent(draft.key, events[i].payload)
         }
         save()
@@ -398,6 +440,7 @@ final class Client: @unchecked Sendable {
         whenReady = []
         for block in blocks { block() }
         reportInstall()
+        tellSeenTests()
         pump()
     }
 
@@ -452,6 +495,10 @@ final class Client: @unchecked Sendable {
         store.saveEvent(key, payload)
         events.append(Event(key: key, payload: payload))
         save()
+        if Self.beginsVisit(type) {
+            begun = state?.session?.id
+            tellSeenTests()
+        }
         pump()
         return true
     }
@@ -481,7 +528,10 @@ final class Client: @unchecked Sendable {
     private func pump() {
         guard sending == nil, !holding, !waiting else { return }
         guard let event = events.first(where: { !skipped.contains($0.key) }) else { return endRound() }
-        guard let body = try? JSONEncoder().encode(event.payload) else {
+        var payload = event.payload
+        // How long ago, by the device's own clock: the server's may differ, and the event may have waited for a network.
+        if case .int(let time) = payload.removeValue(forKey: "seenAt") { payload["ago"] = .int(max(0, Int(clock.now()) - time)) }
+        guard let body = try? JSONEncoder().encode(payload) else {
             remove(event.key)
             return pump()
         }
@@ -570,6 +620,51 @@ final class Client: @unchecked Sendable {
         store.removeEvent(key)
     }
 
+    // MARK: Tests, on the queue
+
+    private func connectTests() {
+        tests.host = Tests.Host(
+            ask: { [weak self] query, done in
+                guard let self else { return }
+                let answered = Callback(run: done)
+                self.transport.tests(query) { [weak self] data in
+                    self?.queue.async { answered.run(data.flatMap { try? JSONDecoder().decode(JSON.self, from: $0) }) }
+                }
+            },
+            unit: { [weak self] visits in
+                guard let self, let state = self.state, !state.optedOut else { return nil }
+                return visits ? self.session(at: self.clock.now()) : state.visitor.id
+            },
+            report: { [weak self] key, version, unit in
+                guard let self else { return }
+                self.seenTests.append((key, version, unit, self.clock.now()))
+                self.tellSeenTests()
+            },
+            save: { [weak self] in self?.store.saveTests($0) },
+            now: { [clock] in clock.now() },
+            after: { [weak self] ms, block in
+                guard let self else { return }
+                let later = Callback<Void>(run: block)
+                self.clock.after(ms, self.queue) { later.run(()) }
+            },
+            changed: { [testsChanged] in testsChanged() },
+            log: { [log] in log?($0) }
+        )
+    }
+
+    /// OpenRev counts who saw a test only in a visit it knows, so these come after its first screen or goal. And not
+    /// while a link may still say who the visitor is: then they get a version of their own.
+    private func tellSeenTests() {
+        guard !seenTests.isEmpty, !holding, let begun, begun == session(at: clock.now()) else { return }
+        let waiting = seenTests
+        seenTests = []
+        for test in waiting where test.unit == state?.visitor.id || test.unit == begun {
+            record("tests", ["tests": .object([test.key: .string(test.version)]), "seenAt": .int(Int(test.time))], clock.now())
+        }
+    }
+
+    private static func beginsVisit(_ type: String) -> Bool { type == "pageview" || type == "goal" }
+
     // MARK: Helpers
 
     private static func newId() -> String { UUID().uuidString.lowercased() }
@@ -609,4 +704,9 @@ final class Client: @unchecked Sendable {
         if case .string(let text) = value { return text }
         return ""
     }
+}
+
+/// Something made on the client's queue that only runs there.
+private struct Callback<Value>: @unchecked Sendable {
+    let run: (Value) -> Void
 }

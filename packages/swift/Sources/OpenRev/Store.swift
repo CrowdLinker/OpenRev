@@ -44,6 +44,7 @@ struct Store {
     let folder: URL
     private var state: URL { folder.appendingPathComponent("state.json") }
     private var events: URL { folder.appendingPathComponent("events", isDirectory: true) }
+    private var tests: URL { folder.appendingPathComponent("tests.json") }
     private func file(_ key: String) -> URL { events.appendingPathComponent(key + ".json") }
 
     /// `~/Library/Application Support/<app>/OpenRev`. A Mac app outside the sandbox shares the first part with others.
@@ -77,6 +78,14 @@ struct Store {
 
     func save(_ value: SavedState) {
         try? JSONEncoder().encode(value).write(to: state, options: .atomic)
+    }
+
+    /// What OpenRev last said about its A/B tests and flags. Names nobody.
+    func loadTests() -> JSON? {
+        (try? Data(contentsOf: tests)).flatMap { try? JSONDecoder().decode(JSON.self, from: $0) }
+    }
+    func saveTests(_ value: JSON) {
+        try? JSONEncoder().encode(value).write(to: tests, options: .atomic)
     }
 
     /// Sorts events in the order they were made. The id keeps two running copies of a Mac app out of each other's files.

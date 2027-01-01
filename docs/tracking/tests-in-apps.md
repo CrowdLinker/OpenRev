@@ -2,7 +2,7 @@
 
 Your app's own code can show the versions of an [A/B test](../features/tests.md), or what a feature flag turns on. Someone gets the same version in the app as on your website, as long as [a link brought them over](mobile-apps.md#from-the-website-to-the-app).
 
-It needs OpenRev 0.6.0 and, for React Native and Expo, version 0.4.0 of the SDK.
+It needs OpenRev 0.6.0, and version 0.4.0 of the SDK for React Native and Expo or 0.6.0 of the Swift package.
 
 ## Make the test
 
@@ -62,6 +62,60 @@ Everywhere else:
 
 `version` and `on` answer at once and never throw. A screen must be recorded too (`OpenRev.screen` or the navigation), because someone only counts in a visit that OpenRev knows.
 
+## iPhone, iPad and Mac (Swift)
+
+Wait for OpenRev's answer once, before the first screen that has a test:
+
+```swift
+import OpenRev
+import SwiftUI
+
+struct RootView: View {
+    @State private var ready = false
+
+    var body: some View {
+        Group {
+            if ready { ContentView() } else { ProgressView() }
+        }
+        .task {
+            await OpenRev.testsReady()  // a second at most, and hardly a wait after the first launch
+            ready = true
+        }
+    }
+}
+```
+
+Then show the version, and count who sees it:
+
+```swift
+struct Paywall: View {
+    var body: some View {
+        Text(OpenRev.version(of: "paywall-headline") == "new" ? "Read as much as you like" : "Subscribe")
+            .openRevSeen("paywall-headline")  // on the part that differs, for both versions
+    }
+}
+
+struct Library: View {
+    @OpenRevFlag("new-search") private var newSearch  // true or false, and up to date
+
+    var body: some View {
+        if newSearch { NewSearch() } else { Search() }
+    }
+}
+```
+
+In UIKit and AppKit:
+
+| Call | What it does |
+| --- | --- |
+| `OpenRev.version(of: "paywall-headline")` | The version's name: `"original"` or `"new"` |
+| `OpenRev.isOn("new-search")` | `true` if the flag is on, or if they get the new version of a test |
+| `OpenRev.seen("paywall-headline")` | They see it now, whichever version. Call it in `viewDidAppear`. Someone counts once |
+| `await OpenRev.testsReady()` | Waits for the first answer, a second at most. Another limit: `testsReady(within: 0.3)` |
+| `OpenRev.testsChanged` | The name of a notification, sent on the main thread when something may have changed |
+
+Record the screen too (`openRevScreen` or `OpenRev.screen`), because someone only counts in a visit that OpenRev knows.
+
 ## See a version yourself
 
 The test's page has a link for each version. Take the part that starts with `openrev_test=` and put it on a link that opens your app:
@@ -70,7 +124,7 @@ The test's page has a link for each version. Take the part that starts with `ope
 myapp://open?openrev_test=paywall-headline:new
 ```
 
-The app shows that version until it's closed, and you don't count. It works for drafts too.
+In React Native, the link reaches the SDK by itself. In Swift, hand it over with [`OpenRev.handleURL`](ios-and-mac.md#from-the-website-to-the-app). The app shows that version until it's closed, and you don't count. It works for drafts too.
 
 ## Good to know
 
