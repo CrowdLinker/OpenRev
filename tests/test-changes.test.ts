@@ -33,7 +33,7 @@ describe("the changes of a test", () => {
   });
 
   it("refuses what a website could read as code, and nothing else", () => {
-    for (const to of ["{{ a }}", "a {", "} a", "{a}", "${a}", "#{a}", "{% a %}", "[[ a ]]", "a ]]", "<% a", "<?a", "[% a %]", "(( a ))", "%% a %%", "<[ a ]>", "<b>New", "</b", "<!--", "&lt;b&gt;", "&#60;b", "&lcub;", "&LT"]) {
+    for (const to of ["{{ a }}", "a {", "} a", "{a}", "${a}", "#{a}", "{% a %}", "[[ a ]]", "a ]]", "<% a", "<?a", "[% a %]", "(( a ))", "%% a %%", "<[ a ]>", "<b>New", "</b", "<!--", "a <", "&lt;b&gt;", "&#60;b", "&lcub;", "&LT"]) {
       expect(codeIn(to), to).not.toBeNull();
       refused({ parts: [text({ to })] });
       // What's there now may have it: it's only compared.

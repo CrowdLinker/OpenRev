@@ -94,11 +94,11 @@ const text = (at: string, was: string, to: string, n = 0): PartChange => ({ is: 
 const TITLE = text("#top", "Old headline", "New headline");
 const CODE = "constructor('window.hacked=1')()";
 // In an address, the browser encodes the quotes. It works without them too.
-const ATTACKS: Record<(typeof TEMPLATES)[number], PartChange[]> = {
-  "Vue, its HTML is the template": [text("#top", "Old headline", `{{ $emit.${CODE} }} New headline`)],
-  "Vue with [[ ]]": [text("#top", "Old headline", `[[ $emit.${CODE} ]] New headline`)],
-  AngularJS: [text("#top", "Old headline", `{{ constructor.${CODE} }} New headline`), { is: "picture", at: ["#picture"], was: "/a.png", to: `/b.png?{{constructor.constructor(toString().constructor.fromCharCode(${[..."window.hacked=1"].map((c) => c.charCodeAt(0))}))()}}` }],
-  "text put back as HTML": [text("#top", "Old headline", "New <img/src/onerror=window.hacked=1> headline")],
+const ATTACKS: Record<(typeof TEMPLATES)[number], PartChange[][]> = {
+  "Vue, its HTML is the template": [[text("#top", "Old headline", `{{ $emit.${CODE} }} New headline`)]],
+  "Vue with [[ ]]": [[text("#top", "Old headline", `[[ $emit.${CODE} ]] New headline`)]],
+  AngularJS: [[text("#top", "Old headline", `{{ constructor.${CODE} }} New headline`)], [{ is: "picture", at: ["#picture"], was: "/a.png", to: `/b.png?{{constructor.constructor(toString().constructor.fromCharCode(${[..."window.hacked=1"].map((c) => c.charCodeAt(0))}))()}}` }]],
+  "text put back as HTML": [[text("#top", "Old headline", "New <img/src/onerror=window.hacked=1> headline")], [text("#widget>i:nth-of-type(1)", "Chat", "Chat <"), text("#widget>b:nth-of-type(1)", "now", "img/src/onerror=window.hacked=1>")]],
 };
 const LIMIT = `${WAIT_MS});`;
 const until = <T>(get: () => T | Promise<T>, check: (got: T) => void, timeout = 8000) => vi.waitFor(async () => check(await get()), { timeout, interval: 50 });
@@ -244,8 +244,8 @@ setTimeout(() => { root.unmount(); place.append(document.querySelector("h1")); s
     client[`/${encodeURIComponent("Vue with [[ ]]")}.js`] = mount('app.config.compilerOptions.delimiters = ["[[", "]]"];');
     client["/AngularJS.js"] = `${angular};setTimeout(() => { angular.module("shop", []); angular.bootstrap(document.getElementById("root"), ["shop"]); window.started = true; }, options.at);`;
     // As scripts for animated headlines do it.
-    client[`/${encodeURIComponent("text put back as HTML")}.js`] = `setTimeout(() => { const h1 = document.querySelector("h1"); h1.innerHTML = h1.textContent.split(" ").map((word) => "<span>" + word + "</span>").join(" "); window.started = true; }, options.at);`;
-    for (const name of TEMPLATES) server[name] = (_, out) => void out.end(PLAIN.replace("</main>", '<img id="picture" src="/a.png" alt=""></main>'));
+    client[`/${encodeURIComponent("text put back as HTML")}.js`] = `setTimeout(() => { for (const place of document.querySelectorAll("h1, #widget")) place.innerHTML = place.textContent.split(" ").map((word) => "<span>" + word + "</span>").join(" "); window.started = true; }, options.at);`;
+    for (const name of TEMPLATES) server[name] = (_, out) => void out.end(PLAIN.replace("</i>", "</i><b>now</b>").replace("</main>", '<img id="picture" src="/a.png" alt=""></main>'));
     for (const name of SPLITS) server[name] = (_, out) => void out.end(PLAIN);
     server.Vue = (_, out) => void renderToString(app()).then((html) => out.end(html));
     for (const file of ["tests-head", "tests-edit"]) client[`/js/script.${file}.js`] = buildSync({ entryPoints: [`src/tracker/${file}.ts`], bundle: true, write: false, format: "iife", target: ["es2020"], minify: true }).outputFiles[0].text;
@@ -348,13 +348,13 @@ setTimeout(() => { root.unmount(); place.append(document.querySelector("h1")); s
 
     test.concurrent(`${name}: nothing that a test can change is run as code`, async ({ on }) => {
       const o = await on(name);
-      for (const part of ATTACKS[name]) {
-        o.parts = [part];
+      for (const parts of ATTACKS[name]) {
+        o.parts = parts;
         await o.open();
         await until(o.state, (got) => expect(got.started).toBe(true));
         await o.page.waitForTimeout(300);
         // The original, and nobody counts.
-        expect([await o.page.evaluate("window.hacked"), await o.page.innerText("h1"), (await o.state()).seen], part.to).toEqual([undefined, "Old headline", []]);
+        expect([await o.page.evaluate("window.hacked"), await o.page.innerText("h1"), (await o.state()).seen], parts[0].to).toEqual([undefined, "Old headline", []]);
       }
     });
   }
