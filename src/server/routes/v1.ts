@@ -38,7 +38,7 @@ import * as stats from "../services/stats";
 import { addV1CostRoutes } from "./costs";
 import { addV1FormRoutes } from "./forms";
 import { addV1HeatRoutes } from "./heatmaps";
-import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, siteForUser, testSizeAnswer } from "./helpers";
+import { buildStatsQuery, fail, goalNote, rangeInfo, readJson, requireRevenue, siteForUser, testSizeAnswer } from "./helpers";
 import { addV1TestRoutes } from "./test-api";
 import { addV1WatchRoutes } from "./watch-api";
 import { eraseRoute } from "./erase";
@@ -291,8 +291,9 @@ export function v1Routes() {
     const rows = await stats.breakdown(c.get("rt").db, q, dim, {
       limit: Number(c.req.query("limit") || 50),
       sort: c.req.query("sort") as never,
+      goalVisitors: true,
     });
-    return ok(c, rows, { dimension: dim, currency: s.currency, range: rangeInfo(q) }, { purchaseConversion: dim !== "goal" });
+    return ok(c, rows, { dimension: dim, currency: s.currency, range: rangeInfo(q), ...goalNote(q, dim) }, { purchaseConversion: dim !== "goal" });
   };
   app.get("/notes/:noteId/effect", async (c) => {
     const s = await site(c);

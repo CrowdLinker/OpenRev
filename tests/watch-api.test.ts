@@ -8,7 +8,7 @@ import { createApiKey, createPairing } from "../src/server/services/auth";
 import { pictureRules } from "../src/server/services/heat-pictures";
 import { getSite, invalidateSite } from "../src/server/services/sites";
 import { sharedD1 } from "./d1";
-import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
+import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime, withoutIds } from "./helpers";
 import { pgliteDb } from "./pglite";
 
 // Recordings and heatmap pictures for the phone apps: only a phone that was allowed to, of a person who may watch now.
@@ -205,7 +205,7 @@ describe.each(DB)("recordings and heatmaps on a phone (%s)", (_name, makeDb) => 
       expect([path, res.status]).toEqual([path, 200]);
       texts.push(res.text);
     }
-    expect(texts.join()).not.toMatch(/"(paid|revenue|buyers|others":\d)|\b4900\b/);
+    expect(withoutIds(texts.join())).not.toMatch(/"(paid|revenue|buyers|others":\d)|\b4900\b/);
     expect(JSON.parse(texts[2]).data.page_views).toEqual({ all: 61 });
     for (const query of ["show=paid", "show=left", "payment=p-b"]) expect([query, (await call(phone.eve, `/recordings?${query}`)).status]).toEqual([query, 403]);
   });

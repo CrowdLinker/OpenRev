@@ -171,6 +171,8 @@ export interface BreakdownRow {
   bounce_rate?: number;
   avg_session_duration?: number;
   completions?: number;
+  /** Pages, with one goal as a filter: people who had seen the page before they reached it. */
+  goal_visitors?: number;
   revenue: number;
   payments: number;
   customers: number;

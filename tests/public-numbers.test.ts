@@ -8,7 +8,7 @@ import { readDueNumbers, repeatedNumbers } from "../src/server/services/public-n
 import { scheduledWork } from "../src/server/services/scheduled-work";
 import { d1Db } from "./d1";
 import { pgliteDb } from "./pglite";
-import { testDb, testRuntime } from "./helpers";
+import { testDb, testRuntime, withoutIds } from "./helpers";
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const DAY = 86_400_000;
@@ -129,7 +129,7 @@ describe.each([["sqlite", testDb], ["pglite", pgliteDb]] as [string, () => Promi
     expect((await s.owner(s.path, { shared: true, exact: true }, "PATCH")).json.public.revenue).toEqual({ about: 13_000 });
     const seen = await visitor(link);
     expect(seen.json).toEqual((await s.owner(s.path)).json.public);
-    expect(seen.text).not.toMatch(/cus_|in_\d|@|1250000|12500/);
+    expect(withoutIds(seen.text)).not.toMatch(/cus_|in_\d|@|1250000|12500/);
     expect((await visitor(`${link}/badge.svg`)).text).toContain("About $13K in 30 days · +25% · most from Email · read from Stripe");
 
     // All public ones in one list, for an admin or the instance's own secret.

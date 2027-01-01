@@ -162,16 +162,20 @@ describe.skipIf(!CHROME && !process.env.CI)("a tab opened again", { timeout: 60_
       test.concurrent("begins none for someone who goes through their tabs", async ({ v }) => {
         await v.open(kind);
         await v.away(31);
+        await v.page().waitForTimeout(300);
+        // On a slow computer, the page was in view for over a second before, and how long is sent when it's hidden.
+        const before = v.list();
+        expect(before.filter((l) => !l.includes("engagement"))).toEqual([`1 pageview ${AD}`]);
         for (let i = 0; i < 3; i++) {
           await v.page().waitForTimeout(1200);
           await v.away(1);
         }
         await v.run(`show(false); dispatchEvent(new PageTransitionEvent("pagehide"))`);
         await v.page().waitForTimeout(3500);
-        expect(v.list()).toEqual([`1 pageview ${AD}`]);
+        expect(v.list()).toEqual(before);
         // The page itself does something, after the tab is hidden again. That's the old visit, as before they passed by.
         await v.run(`openrev("timer")`);
-        await vi.waitFor(() => expect(v.list().slice(1)).toEqual([`1 goal ${AD}`]), soon);
+        await vi.waitFor(() => expect(v.list().slice(before.length)).toEqual([`1 goal ${AD}`]), soon);
         await v.wait(31);
         // And one once they stay.
         await v.run("show(true)");

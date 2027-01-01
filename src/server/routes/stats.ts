@@ -24,7 +24,7 @@ import { healthReport } from "../services/health";
 import { replaySettings } from "../services/replay";
 import { speedReport } from "../services/speed-report";
 import * as stats from "../services/stats";
-import { fail, hidesPeople, rangeInfo, readJson, requireRevenue, REVENUE_DIMENSIONS, statsQuery, testSizeAnswer } from "./helpers";
+import { fail, goalNote, hidesPeople, rangeInfo, readJson, requireRevenue, REVENUE_DIMENSIONS, statsQuery, testSizeAnswer } from "./helpers";
 
 // Hidden on public share links: personal data, plus identifiers that would let a viewer follow one
 // visitor or customer across responses (row ids stay, they're random and only used as list keys).
@@ -155,8 +155,8 @@ export function statsRoutes() {
     if (!stats.isDimension(dim)) fail(400, `Unknown dimension "${dim}"`);
     const q = await statsQuery(c, c.get("site"));
     const sort = c.req.query("sort") as "visitors" | "revenue" | "conversion_rate" | "completions" | undefined;
-    const rows = await stats.breakdown(c.get("rt").db, q, dim, { limit: Number(c.req.query("limit") || 10), sort, hideEmails: hidesPeople(c) });
-    return send(c, { range: rangeInfo(q), currency: q.site.currency, dimension: dim, rows }, { purchaseConversion: dim !== "goal" });
+    const rows = await stats.breakdown(c.get("rt").db, q, dim, { limit: Number(c.req.query("limit") || 10), sort, hideEmails: hidesPeople(c), goalVisitors: !c.get("isPublic") });
+    return send(c, { range: rangeInfo(q), currency: q.site.currency, dimension: dim, ...(c.get("isPublic") ? {} : goalNote(q, dim)), rows }, { purchaseConversion: dim !== "goal" });
   });
 
   /** New against returning visitors, and visitors and purchases by weekday and hour. */

@@ -34,7 +34,7 @@ import { mcpAddress, signInHint } from "./assistants";
 import { COST_TOOLS, onConflictOf } from "./costs";
 import { formList, pageSize } from "./forms";
 import { totalsFor } from "./heatmaps";
-import { buildStatsQuery, rangeInfo, testSizeAnswer } from "./helpers";
+import { buildStatsQuery, goalNote, rangeInfo, testSizeAnswer } from "./helpers";
 import { TestChanged } from "../services/tests";
 import { TEST_READS, TEST_TOOLS, TEST_WRITES, testTool } from "./test-tools";
 import { resolveDimension } from "./v1";
@@ -82,7 +82,8 @@ const TOOLS = [
     name: "get_breakdown",
     description:
       "Visitors, revenue, customers and conversion rate broken down by a dimension: channel, source, referrer, utm_source, utm_medium, utm_campaign, utm_term, utm_content, ref, page, entry_page, exit_page, hostname, outbound, country, region, city, device, browser, os, goal. " +
-      "payments and revenue include renewals; new_payments and new_revenue are new sales only. customers is visitors with a first purchase, so it's lower than in get_overview, which counts everyone who paid.",
+      "payments and revenue include renewals; new_payments and new_revenue are new sales only. customers is visitors with a first purchase, so it's lower than in get_overview, which counts everyone who paid. " +
+      "Pages with one goal as a filter (goal is X) also have goal_visitors: people who reached it in the range and had seen the page in the 30 days before, in the same visit or an earlier one. visitors there only counts the visits in which it was reached, so use goal_visitors to say which pages people read first. When `cookieless` is true, someone who comes back on another day counts as a new person, so goal_visitors is too low: say so.",
     inputSchema: {
       type: "object",
       required: ["dimension"],
@@ -446,7 +447,7 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
     case "get_breakdown": {
       const dim = resolveDimension(String(args.dimension ?? ""));
       if (!dim) throw new Error(`Unknown dimension ${args.dimension}`);
-      return { range: rangeInfo(q), ...money, rows: await stats.breakdown(rt.db, q, dim, { limit: Number(args.limit ?? 20), sort: args.sort as never }) };
+      return { range: rangeInfo(q), ...money, ...goalNote(q, dim), rows: await stats.breakdown(rt.db, q, dim, { limit: Number(args.limit ?? 20), sort: args.sort as never, goalVisitors: true }) };
     }
     case "get_timing":
       return { range: rangeInfo(q), ...money, ...(await timingReport(rt.db, q)) };

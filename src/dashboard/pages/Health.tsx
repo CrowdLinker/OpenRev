@@ -378,7 +378,7 @@ export function HealthPage() {
 
       {/* First: a website can be down before its visits were ever checked. */}
       {d.problems.length ? (
-        d.problems.map((p) => <ProblemCard key={`${p.kind} ${p.target}`} p={p} currency={d.currency} onChange={reload} />)
+        d.problems.map((p, i) => <ProblemCard key={`${p.kind} ${p.target} ${p.target.includes("[email]") ? i : ""}`} p={p} currency={d.currency} onChange={reload} />)
       ) : !d.checked_at ? (
         <Card className="p-4">
           <Empty title="Not checked yet" icon={<HeartPulse className="h-6 w-6" />}>
@@ -411,8 +411,8 @@ export function HealthPage() {
         <details>
           <summary className="cursor-pointer text-sm text-zinc-500">Ignored ({d.ignored.length})</summary>
           <div className="mt-3 space-y-3">
-            {d.ignored.map((p) => (
-              <ProblemCard key={`${p.kind} ${p.target}`} p={p} currency={d.currency} ignored onChange={reload} />
+            {d.ignored.map((p, i) => (
+              <ProblemCard key={`${p.kind} ${p.target} ${p.target.includes("[email]") ? i : ""}`} p={p} currency={d.currency} ignored onChange={reload} />
             ))}
           </div>
         </details>
@@ -422,8 +422,8 @@ export function HealthPage() {
         <Card className="p-4">
           <h2 className="font-semibold">No longer there</h2>
           <ul className="mt-2 divide-y divide-zinc-100 text-sm dark:divide-zinc-800">
-            {d.ended.map((p) => (
-              <li key={`${p.kind} ${p.target} ${p.started_at}`} className="flex flex-wrap items-center gap-x-3 py-2">
+            {d.ended.map((p, i) => (
+              <li key={`${p.kind} ${p.target} ${p.started_at} ${p.target.includes("[email]") ? i : ""}`} className="flex flex-wrap items-center gap-x-3 py-2">
                 <span className="min-w-0 flex-1 break-words">{p.title}</span>
                 {p.ignored && canEdit(role) && (
                   <Button size="sm" variant="ghost" onClick={() => void api(`/api/sites/${site!.id}/health/ignore`, { body: { kind: p.kind, target: p.target, ignored: false } }).then(reload)}>

@@ -189,6 +189,15 @@ curl "$OPENREV/api/v1/analytics/breakdowns/source?period=30d&sort=revenue&limit=
 
 Each row: `value`, `meta` (favicon domain for sources, country code for regions/cities), `visitors`, `revenue`, `new_revenue`, `payments`, `new_payments`, `customers`, `conversion_rate`, `revenue_per_visitor`, and when relevant `sessions`, `pageviews`, `bounce_rate`, `avg_session_duration`, `completions` (goals). `customers`, `new_payments` and `new_revenue` count as in the [timeseries](#get-analyticstimeseries). `sort` = `visitors` (default), `revenue`, `conversion_rate`, `completions`. Revenue that couldn't be linked to a visitor appears as `__unattributed__`.
 
+**Pages before a goal:** `page` with one goal as a filter (`filter_goal=signup`) also has `goal_visitors` in each row: how many of the people who reached that goal in the range had seen the page in the 30 days before, in the same visit or an earlier one. `visitors` only counts the visits in which the goal was reached.
+
+- Each person counts once, with their first time reaching the goal in the range. Pages they only saw afterwards don't count.
+- A page that was only seen in an earlier visit has a row with 0 `visitors`. Such rows come last, so raise `limit` if you need them all.
+- Other filters, such as `source`, are about the visit in which the goal was reached. A `page` filter only picks the rows.
+- `goal_visitors` is left out when the goal filter isn't `is` with one goal, with a second goal filter, with a `page` filter that leaves pages out, and with an `outbound` filter. Nobody could say what the number means then.
+- Next to `data`, `"cookieless": true` says that the website is in cookieless mode. Someone who comes back on another day is a new person then, so `goal_visitors` is too low.
+- With [`RAW_MAX_GB`](../self-hosting/busy-websites.md) or `RETENTION_DAYS`, pages seen on days whose visits are deleted are missing.
+
 DataFast-style aliases also work: `/analytics/pages`, `/analytics/referrers`, `/analytics/countries`, `/analytics/regions`, `/analytics/cities`, `/analytics/devices`, `/analytics/browsers`, `/analytics/operating-systems`, `/analytics/campaigns`, `/analytics/hostnames`, `/analytics/exit-clicks`, `/analytics/channels`, `/analytics/goals`.
 
 ### `GET /analytics/timing`
