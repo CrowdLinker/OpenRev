@@ -65,7 +65,7 @@ The page shows how many visitors saw each version, and how many bought in both t
 
 That's also why "it looks like it's winning" is no reason to stop. A test that someone stops early has no result.
 
-**If the new version does much worse,** the test stops by itself. OpenRev looks once a day, from day 7. Everyone gets the original again, and the owners get an email. That's a precaution, not a result. To go on, make a new test. If one version also has far more visitors than chance explains, the numbers may be wrong. Then the test goes on, and the owners get an email.
+**If the new version does much worse,** the test stops by itself. OpenRev looks once a day, from day 7. Everyone gets the original again, and the owners get an email. That's a precaution, not a result. To go on, make a new test. One case is different: the new version also has far more visitors than chance explains, or the test counts a goal and either version has. Then the numbers may be made up. So the test goes on, and the owners get an email.
 
 ### When the new version is a page of its own
 

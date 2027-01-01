@@ -374,6 +374,30 @@ describe.each([
     expect(opened).toEqual(["https://one.com/pricing-b"]);
   });
 
+  it("stays at the host where visitors are when OpenRev is turned away there", async () => {
+    for (const who of ["a", "b", "c"]) await visit(who, 200, START - DAY, "/pricing", "shop.one.com");
+    vi.setSystemTime(START);
+    // The website's own domain answers for any address, so it says nothing about the shop.
+    let shop = { status: 403, headers: {} as Record<string, string> };
+    rt.openPage = async (url) => (opened.push(url.href), { status: 200, headers: {}, ...(url.hostname === "one.com" ? {} : shop), body: "<p>Hello</p>", truncated: false, certificateEnds: null });
+    await draft();
+    for (const answer of [shop, { status: 429, headers: {} }, { status: 503, headers: {} }, { status: 403, headers: { "cf-mitigated": "challenge" } }]) {
+      shop = answer;
+      expect(await lookBefore(rt, await site(), await test())).toMatchObject({ problem: undefined, state: { page_unseen: true }, first: { path: "/pricing", host: "shop.one.com" } });
+    }
+    for (const status of [404, 410]) {
+      shop = { status, headers: {} };
+      expect(await lookBefore(rt, await site(), await test())).toMatchObject({ state: { page_unseen: false }, first: { path: "/pricing" } });
+    }
+    shop = { status: 403, headers: {} };
+    const { json } = await call(`/${id}/start`);
+    expect([json.test.status, json.test.config.first]).toEqual(["live", { path: "/pricing", host: "shop.one.com" }]);
+    opened = [];
+    await settleTests(rt, START + HOUR);
+    expect(opened.every((url) => url.startsWith("https://shop.one.com/"))).toBe(true);
+    expect((await call(`/${id}`, "GET")).json.report.unwatched).toBe("/pricing-b");
+  });
+
   it("only listens to visitors at the host where they're sent", async () => {
     await begin();
     // OpenRev can't open it, so visitors tell. Another host of the website has a page with the same path, and it's broken.

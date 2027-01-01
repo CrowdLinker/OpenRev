@@ -233,8 +233,10 @@ async function settle(rt: Runtime, site: Site, test: Test, what: NonNullable<Ret
   const numbers = numbersOf(test, totals);
   if (what === "look") {
     const harm = isHarm(numbers);
-    // Many visitors that someone made up look like harm as well. They only have to be sent as visitors of one version.
-    const unsure = harm && problemOf(numbers) === "split";
+    // Visitors that someone made up look like harm as well, when they're sent as visitors of the new version: it has too
+    // many then. Too few of them means that it's really broken, and fails before it's counted. Purchases can't be made up,
+    // but goals can, for the original too.
+    const unsure = harm && problemOf(numbers) === "split" && (test.config.goal !== null || numbers.new.visitors > numbers.original.visitors);
     if (!harm || unsure) {
       const warn = unsure && !stored.warned;
       await write({ ...stored, looked_at: now, ...(warn ? { warned: now } : {}) });

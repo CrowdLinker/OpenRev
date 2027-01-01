@@ -193,6 +193,28 @@ describe.each([
     expect(await report(END + DAY)).toMatchObject({ state: "decided", verdict: "untrusted", problem: "split" });
   });
 
+  it("stops when the new version has too few visitors, because it's broken", async () => {
+    await crowd(0, 3000);
+    await crowd(1, 2000);
+    await buy(0, 100);
+    await buy(1, 25);
+    await settleTests(rt, START + 7 * DAY);
+    expect(await test()).toMatchObject({ status: "ended", end_reason: "harm" });
+    expect(sent.map((m) => m.subject)).toEqual(Array(2).fill("[one.com] Stopped as a precaution: the test “Pricing”"));
+    expect(await report(START + 8 * DAY)).toMatchObject({ state: "harm", problem: "split" });
+  });
+
+  it("goes on when it counts a goal and the visitors don't add up, because anyone can send goals", async () => {
+    await stopTest(db, "one", id, START);
+    await start({ name: "Signups", goal: "signup" });
+    // Someone sent visitors of the original who all signed up.
+    await crowd(0, 3000, 1000);
+    await crowd(1, 2000, 40);
+    for (const day of [7, 8]) await settleTests(rt, START + day * DAY);
+    expect((await test()).status).toBe("live");
+    expect(sent.map((m) => m.subject)).toEqual(Array(2).fill("[one.com] Please look at the test “Signups”"));
+  });
+
   it("isn't shown to everyone after it did harm", async () => {
     await crowd(0, 3000);
     await crowd(1, 3000);
