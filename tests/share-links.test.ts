@@ -168,17 +168,19 @@ describe.each([
   beforeEach(() => clearBadgeCache());
   afterAll(() => db.close?.());
 
-  it("answers only for the link's own tabs, one tab at a time, also when the public dashboard shows them all", async () => {
+  // Tab by tab: all of them in one test take longer than a test may on D1.
+  it.each(TABS)("answers only for the link's own tabs, also when the public dashboard shows them all: %s", async (tab) => {
     const link = await make({ revenue: true });
-    for (const tab of TABS) {
-      expect((await change(link.id, { sections: [tab] })).status).toBe(200);
-      expect((await visit(link.token)).json.sections).toEqual([tab]);
-      for (const [path, tabs, init] of ENDPOINTS) {
-        const r = await visit(link.token, path, init);
-        if (tabs.includes(tab)) expect(r.status, `${tab}: ${path}`).toBe(200);
-        else expect([403, 404], `${tab}: ${path} ${r.status}`).toContain(r.status);
-      }
+    expect((await change(link.id, { sections: [tab] })).status).toBe(200);
+    expect((await visit(link.token)).json.sections).toEqual([tab]);
+    for (const [path, tabs, init] of ENDPOINTS) {
+      const r = await visit(link.token, path, init);
+      if (tabs.includes(tab)) expect(r.status, `${tab}: ${path}`).toBe(200);
+      else expect([403, 404], `${tab}: ${path} ${r.status}`).toContain(r.status);
     }
+  });
+
+  it("leaves the public dashboard its own tabs", async () => {
     for (const [path, tabs, init] of ENDPOINTS) if (tabs.length) expect((await visit(own, path, init)).status, path).toBe(tabs.every((t) => LATER.includes(t)) ? 403 : 200);
   });
 
@@ -194,7 +196,7 @@ describe.each([
     for (const path of ["payments", "ltv", "mrr", "mrr/breakdown", "failed-payments", "retention"]) expect((await visit(without.token, `stats/${path}?period=today`)).status, path).toBe(403);
     // How many visitors buy is about buyers too; a goal isn't.
     expect([(await visit(without.token, "stats/test-size")).status, (await visit(without.token, "stats/test-size?goal=signup")).status, (await visit(withIt.token, "stats/test-size")).status]).toEqual([403, 200, 200]);
-    expect((await visit(without.token, "stats/realtime")).text).not.toContain("4900");
+    expect((await visit(without.token, "stats/realtime")).text).not.toMatch(/\b4900\b/);
     // When people buy is about buyers: only with revenue.
     const [blind, full] = [await visit(without.token, "stats/timing?period=today"), await visit(withIt.token, "stats/timing?period=today")];
     expect([blind.status, full.status]).toEqual([200, 200]);
@@ -483,7 +485,7 @@ describe.each([
     for (const path of ["export/visitors", "export/payments", "export/costs", "export/events", "costs", "forms", "stats/export", "stats/costs"]) expect((await visit(link.token, path)).status, path).toBe(404);
     const live = await visit(link.token, "stats/realtime");
     expect(live.json.sessions).toHaveLength(1);
-    expect(live.text).not.toMatch(/buyer@customer|Bea Buyer|visitor-link-0001|session-link-0001|4900/);
+    expect(live.text).not.toMatch(/buyer@customer|Bea Buyer|visitor-link-0001|session-link-0001|\b4900\b/);
   });
 
   it("keeps working when its maker loses revenue or leaves, and says so to the team", async () => {

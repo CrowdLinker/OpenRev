@@ -6,6 +6,7 @@
  * events, elements and attributes get through, and size and depth have limits.
  */
 
+import { publicUrl } from "../../server/lib/net";
 import { cleanCss } from "../../tracker/mask-css";
 
 export interface Part {
@@ -113,7 +114,9 @@ export function keepFrom(address: string) {
 /**
  * Only what a picture, a style sheet or a font needs, and nothing from this dashboard: rrweb records full addresses, so
  * one without a server would ask the dashboard. Browsers ignore spaces and control characters in a scheme.
- * A style sheet on another server, or a redirect, can still name the dashboard: it doesn't answer those (app.ts).
+ * Nothing from the network the viewer is on either: a made-up recording could ask their router, or a server at work.
+ * A style sheet on another server, or a redirect, can still name the dashboard: it doesn't answer those (app.ts). They can
+ * also name a server on that network, and so can a public name that leads there: a browser doesn't tell where a name leads.
  */
 export function safeUrl(url: string, here = HERE): boolean {
   // eslint-disable-next-line no-control-regex
@@ -121,7 +124,7 @@ export function safeUrl(url: string, here = HERE): boolean {
   if (/^(https?:\/\/|blob:)/.test(u)) {
     // Read as a browser does: "https:///here", "https://here:443" and "https://me@here" are all this dashboard.
     try {
-      return new URL(u).origin !== here;
+      return new URL(u).origin !== here && (u.startsWith("blob:") || publicUrl(u) !== null);
     } catch {
       return false;
     }

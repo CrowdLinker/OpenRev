@@ -406,7 +406,7 @@ export function openApiSpec(base: string) {
         get: {
           summary: "Heatmap totals: the pages that were measured, or one page's clicks and scrolling",
           description:
-            "Without `path`, `pages` lists up to 100 pages with their page views. With it, the totals of that page on one device, up to 20 places of each kind. `few` is true under 50 page views. On busy websites only a share of the visits is measured. `buyers` is left out for keys that can't see revenue. Viewers get a 403 unless the website's settings let them see heatmaps. While heatmaps are off, `on` is false and `message` says so.",
+            "Without `path`, `pages` lists up to 100 pages with their page views. For a phone that was connected with “May watch recordings and see heatmaps”, email addresses in `path` read `[email]`, and each page has an `id` for `/heatmaps/page`. With it, the totals of that page on one device, up to 20 places of each kind. `few` is true under 50 page views. On busy websites only a share of the visits is measured. `buyers` is left out for keys that can't see revenue. Viewers get a 403 unless the website's settings let them see heatmaps. While heatmaps are off, `on` is false and `message` says so.",
           parameters: [
             { name: "path", in: "query", schema: { type: "string" }, description: "The page, such as /pricing." },
             { name: "device", in: "query", schema: { type: "string", enum: ["desktop", "mobile", "tablet"], default: "desktop" }, description: "With `path`: which device." },
@@ -422,7 +422,8 @@ export function openApiSpec(base: string) {
           description:
             "Only for a phone that was connected with “May watch recordings and see heatmaps”, of someone who may do that in the dashboard. `places` are up to 500 places of each kind (`click`, `rage`, `dead`), `depth` how many page views ended at each tenth of the page. `picture` is null until a visitor's browser has made one. `buyers` is left out for keys that can't see revenue.",
           parameters: [
-            { name: "path", in: "query", required: true, schema: { type: "string" }, description: "The page, such as /pricing." },
+            { name: "page", in: "query", schema: { type: "string" }, description: "The page's `id` in the list of `/heatmaps`. Either this or `path` is required." },
+            { name: "path", in: "query", schema: { type: "string" }, description: "The page, such as /pricing, when there's no `page`." },
             { name: "device", in: "query", schema: { type: "string", enum: ["desktop", "mobile", "tablet"] }, description: "Without it: phones, or if there are none, the device with the most page views." },
             ...rangeParams.slice(0, 3),
             websiteId,
@@ -438,7 +439,7 @@ export function openApiSpec(base: string) {
             "Only for a phone that was connected with “May watch recordings and see heatmaps”, of someone who may do that in the dashboard. Visitors' names and email addresses aren't in it. `paid` and `revenue` (minor units) are left out for keys that can't see revenue, which get a 403 for `show=paid`, `show=left` and `payment`. `on` is false while the website records nothing. Times are in epoch ms.",
           parameters: [
             { name: "show", in: "query", schema: { type: "string", enum: ["all", "paid", "left", "checkout", "goal", "errors", "trouble"], default: "all" }, description: "`left` reached a checkout and didn't pay. `trouble` had errors, rage clicks or clicks without effect." },
-            { name: "page", in: "query", schema: { type: "string" }, description: "Visits that saw this page, such as /pricing." },
+            { name: "page", in: "query", schema: { type: "string" }, description: "Visits that saw this page, such as /pricing, or the `id` of a page from `/heatmaps`." },
             { name: "device", in: "query", schema: { type: "string", enum: ["desktop", "mobile", "tablet"] } },
             { name: "visitor", in: "query", schema: { type: "string" }, description: "One visitor's recordings, whenever they were." },
             { name: "payment", in: "query", schema: { type: "string" }, description: "The visits before this payment, whenever they were." },
@@ -489,7 +490,7 @@ export function openApiSpec(base: string) {
         },
         patch: {
           summary: "Turn a flag on or off, or change its share",
-          description: "Only for a phone that was connected with “May stop tests and turn flags on or off”, of an owner or admin. Tests can't be changed here.",
+          description: "Only for a phone that was connected with “May stop and start tests, and turn flags on or off”, of an owner or admin. Tests can't be changed here.",
           parameters: [{ name: "key", in: "path", required: true, schema: { type: "string" }, description: "The test's key or id" }, websiteId],
           requestBody: {
             required: true,
@@ -508,10 +509,13 @@ export function openApiSpec(base: string) {
       "/tests/{key}/stop": {
         post: {
           summary: "Stop a running test, or stop showing its new version to everyone",
-          description: "A test that's stopped has no result and can't go on. When it's over already, the answer is the same. Only for a phone that was connected with “May stop tests and turn flags on or off”, of an owner or admin.",
+          description: "A test that's stopped has no result and can't go on. When it's over already, the answer is the same. Only for a phone that was connected with “May stop and start tests, and turn flags on or off”, of an owner or admin.",
           parameters: [{ name: "key", in: "path", required: true, schema: { type: "string" }, description: "The test's key or id" }, websiteId],
           responses: { ...ok("The test as it is now"), 403: { description: "This key may only read" }, 404: { description: "There's none with this key" }, 409: { description: "It hasn't started, or it's a flag" } },
         },
+      },
+      "/flags/people": {
+        get: { summary: "The user ids that have a feature flag whatever its share, for each flag that's on. For your server: keep them out of the browser", description: "Only with an API key of the website.", parameters: [websiteId], responses: { ...ok("User ids by the flag's key"), 403: { description: "An account token, such as a phone's" } } },
       },
       "/tests/{key}/seen": {
         post: {

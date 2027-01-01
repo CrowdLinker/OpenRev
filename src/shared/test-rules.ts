@@ -30,6 +30,9 @@ export const TEST_LIMITS = {
   live: 20,
   name: 100,
   about: 1000,
+  /** Who always has a flag: how many, and how long an id can be, as in `identify`. */
+  people: 500,
+  person: 200,
   /** Of the changes in the browser, as JSON: every page of the website loads them. */
   changes: 10_000,
 };
@@ -60,6 +63,11 @@ export interface TestConfig {
   improvement: number;
   /** Who has a flag on, in parts of WHOLE. */
   share: number;
+  /**
+   * Who has a flag whatever its share: the ids that the website gives to `identify`. They're personal, so they're never in
+   * what websites get (/api/tests), not even scrambled. Only the website's own server can ask for them (/api/v1/flags/people).
+   */
+  people: string[];
   /** What the browser changes on the page for the new version, or null when the website's own code shows it. Only for tests. */
   changes: Changes | null;
   /** When someone last looked at these changes on the real page. A test with changes can't start before. */
@@ -77,7 +85,7 @@ export interface FirstPage {
   host?: string;
 }
 
-export const DEFAULT_TEST: TestConfig = { about: "", pages: [], not: [], goal: null, weeks: TEST_WEEKS.min, improvement: 20, share: 0, changes: null, checked: null };
+export const DEFAULT_TEST: TestConfig = { about: "", pages: [], not: [], goal: null, weeks: TEST_WEEKS.min, improvement: 20, share: 0, people: [], changes: null, checked: null };
 
 const words = (v: unknown, max: number, what: string): string => {
   if (typeof v !== "string") throw new TestError(`${what} must be text`);
@@ -101,6 +109,13 @@ export const cleanTestPages = (v: unknown, what: string): string[] => {
   } catch (err) {
     throw err instanceof FormError ? new TestError(err.message) : err;
   }
+};
+
+const cleanPeople = (v: unknown): string[] => {
+  if (!Array.isArray(v)) throw new TestError("The people must be a list of user ids");
+  const people = [...new Set(v.map((id) => words(id, TEST_LIMITS.person, "A user id")))].filter(Boolean);
+  if (people.length > TEST_LIMITS.people) throw new TestError(`A flag can have at most ${TEST_LIMITS.people} people on its list. For more, use its share of visitors`);
+  return people;
 };
 
 export const cleanTestName = (v: unknown): string => {
@@ -169,6 +184,7 @@ export function cleanTest(kind: TestKind, input: Record<string, unknown>, before
   if (input.about !== undefined) next.about = words(input.about, TEST_LIMITS.about, "The description");
   if (kind === "flag") {
     if (input.share !== undefined) next.share = whole(input.share, 0, WHOLE, "The share");
+    if (input.people !== undefined) next.people = cleanPeople(input.people);
     return next;
   }
   if (input.pages !== undefined) next.pages = cleanTestPages(input.pages, "The test's pages");

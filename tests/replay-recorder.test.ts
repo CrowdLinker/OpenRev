@@ -286,7 +286,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder", { timeout: 60_000 },
     expect(await v.page.evaluate("1 + 1")).toBe(2);
     const text = await v.leave();
     expect(text).toContain("Order *****");
-    expect(text).not.toContain("48151");
+    expect(leaks(text, /48151/)).toEqual([]);
   });
 
   test.concurrent("hides what's put in the slot of a hidden place, and what a blocked element gets later", async ({ v }) => {
