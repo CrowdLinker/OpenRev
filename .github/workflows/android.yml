@@ -142,6 +142,10 @@ jobs:
           timeout 300 adb wait-for-device
           timeout 400 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
           adb shell input keyevent 82
+          # Newer Androids say that they've started while they still unlock their user. An app opened then may never get onto the screen.
+          timeout 180 bash -c 'until adb shell am get-started-user-state 0 | grep -q RUNNING_UNLOCKED; do sleep 2; done' || echo "The user isn't unlocked"
+          timeout 60 adb shell am wait-for-broadcast-idle > /dev/null || true
+          sleep 10
           for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
           # "Pixel Launcher isn't responding", on a slow machine, would cover the app.
           adb shell settings put global hide_error_dialogs 1
