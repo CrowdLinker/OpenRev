@@ -7,8 +7,8 @@
 export const QUESTION_TYPES = ["one", "many", "stars", "score", "short", "long"] as const;
 export type QuestionType = (typeof QUESTION_TYPES)[number];
 
-/** What opens a form: a sale, seconds on the page, how far down it, a click, leaving, or the website's own code. */
-export const TRIGGERS = ["sale", "seconds", "scroll", "click", "leave", "code"] as const;
+/** What opens a form: a sale, seconds on the page, how far down it, a click, leaving, the website's own code, or an app's. */
+export const TRIGGERS = ["sale", "seconds", "scroll", "click", "leave", "code", "app"] as const;
 export type Trigger = (typeof TRIGGERS)[number];
 
 /** Shown one time; until it's answered or closed; or again on every visit, for a feedback button. */
@@ -141,7 +141,11 @@ export interface FormSettings {
   /** Answers a day, of all forms together. Anyone can send answers, so a flood has to stop somewhere. */
   dailyMax?: number;
 }
-export type LiveForm = Pick<FormConfig, "include" | "exclude"> & { id: string };
+export type LiveForm = Pick<FormConfig, "include" | "exclude"> & {
+  id: string;
+  /** Only for the app: no page of the website needs to know about it. */
+  app?: true;
+};
 
 export const FORM_SETTINGS = { textMonths: 12, viewers: false, dailyMax: 2000 };
 export const FORM_SETTINGS_MAX = { textMonths: 120, dailyMax: 100_000 };
@@ -263,15 +267,16 @@ export function cleanForm(input: unknown, newId: () => string): FormConfig {
       selector: text(when.selector, FORM_LIMITS.selector, "The selector"),
       pages: cleanPages(when.pages, "The pages after a sale"),
     },
-    include: cleanPages(input.include, "The form's pages"),
-    exclude: cleanPages(input.exclude, "The pages without the form"),
+    // An app's code says where: pages of the website mean nothing there.
+    include: on === "app" ? [] : cleanPages(input.include, "The form's pages"),
+    exclude: on === "app" ? [] : cleanPages(input.exclude, "The pages without the form"),
     // A buyer counts as one for weeks: they aren't asked in each visit.
     repeat: on === "sale" && repeat === "visit" ? "until" : repeat,
   };
 }
 
 /** Someone who asked not to be tracked only gets these: the visitor has to click for them. The browser and the server go by it. */
-export const askedFor = (on: Trigger) => on === "click" || on === "code";
+export const askedFor = (on: Trigger) => on === "click" || on === "code" || on === "app";
 
 /** Why a form can't go live yet, or null when it can. */
 export function notReady(form: FormConfig): string | null {

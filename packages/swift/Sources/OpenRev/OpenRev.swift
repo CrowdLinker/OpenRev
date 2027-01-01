@@ -138,7 +138,7 @@ public enum OpenRev {
     /// Sent on the main thread when a flag or test may have another answer.
     public static let testsChanged = Notification.Name("OpenRevTestsChanged")
 
-    private static var client: Client? {
+    static var client: Client? {
         if let client = current.client { return client }
         complain("Call OpenRev.start() first.")
         return nil

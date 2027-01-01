@@ -96,6 +96,11 @@ page and end on an app screen, and revenue made in the app keeps the source that
 Your app can show the versions of a test, or what a flag turns on, with `useTest("key")` and `useFlag("key")`:
 [A/B tests and feature flags in your app](tests-in-apps.md).
 
+## Forms
+
+Your app can ask people a question in a sheet, such as how they heard about you, with `<OpenRevForm id="FORM_ID" />`:
+[Forms in your app](forms-in-apps.md).
+
 ## From the website to the app
 
 Links from your website into the app can carry the visitor and session ids, the way
@@ -198,3 +203,6 @@ where the install came from, and on Android when the app was installed. It doesn
 If the app uses [A/B tests or flags](tests-in-apps.md), the SDK also asks OpenRev which ones are running, and keeps the list in
 AsyncStorage. That request names nobody, and goes on after opting out, so that a flag can still be turned off. When
 someone sees a test, the SDK sends its key and version, unless they opted out.
+
+If the app shows [forms](forms-in-apps.md), the SDK gets them from OpenRev, sends what people answer, and keeps in AsyncStorage
+which ones were answered. What people write is a data type of its own in the [stores' privacy details](forms-in-apps.md#privacy).

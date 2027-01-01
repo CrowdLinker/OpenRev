@@ -12,6 +12,9 @@ struct RootView: View {
     @AppStorage("host") private var host = ""
     @AppStorage("user") private var user = ""
     @State private var path: [Route] = []
+    /// A form for the app, from OpenRev: run-demo.sh says which.
+    private let form = ProcessInfo.processInfo.environment["OPENREV_DEMO_FORM"] ?? ""
+    @State private var asking = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -31,7 +34,11 @@ struct RootView: View {
                 }
             }
         }
-        .task { await demo() }
+        .openRevForm(form, isPresented: $asking)
+        .task {
+            await demo()
+            asking = !form.isEmpty
+        }
     }
 
     private func signUp(_ id: String) {

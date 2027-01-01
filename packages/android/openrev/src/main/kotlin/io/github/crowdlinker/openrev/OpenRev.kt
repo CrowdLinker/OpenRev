@@ -29,7 +29,7 @@ import kotlin.coroutines.suspendCoroutine
  */
 public object OpenRev {
     /** The SDK's version. */
-    public const val VERSION: String = "0.2.0"
+    public const val VERSION: String = "0.3.0"
 
     private const val TAG = "OpenRev"
 
@@ -203,6 +203,63 @@ public object OpenRev {
     public fun onTestsChange(listener: Runnable): AutoCloseable {
         listeners.add(listener)
         return AutoCloseable { listeners.remove(listener) }
+    }
+
+    /**
+     * Shows a form from your dashboard in a sheet over an activity, when you call it. Nothing opens if they answered it
+     * before, if the form isn't live, without a network, or after opting out. [onDone] runs on the main thread and says
+     * what happened.
+     */
+    @JvmStatic
+    @JvmOverloads
+    public fun showForm(activity: Activity, id: String, onDone: FormCallback = FormCallback {}): Unit = safely {
+        val main = Handler(Looper.getMainLooper())
+        val client = client
+        if (client == null) {
+            warn("Call OpenRev.start() first.")
+            main.post { safely { onDone.onDone(FormResult.UNAVAILABLE) } }
+            return
+        }
+        client.findForm(id) { answer ->
+            main.post {
+                safely {
+                    val form = answer.form
+                    when {
+                        answer.answered -> onDone.onDone(FormResult.ALREADY_ANSWERED)
+                        // Nobody is there any more to see it.
+                        form == null || activity.isFinishing || activity.isDestroyed -> onDone.onDone(FormResult.UNAVAILABLE)
+                        else -> {
+                            FormSheet(activity, form, { answers, completed -> client.answer(id, answers, completed) }, onDone::onDone).show()
+                            client.countForm(form)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Receives what came of a form from [OpenRev.showForm]. */
+    public fun interface FormCallback {
+        public fun onDone(result: FormResult)
+    }
+
+    /** A live form to draw yourself, or null if there is nothing to ask. It counts as shown. */
+    public suspend fun getForm(id: String): Form? = suspendCoroutine { done ->
+        val client = client
+        if (client == null) done.resume(null)
+        else client.findForm(id) { answer ->
+            answer.form?.let(client::countForm)
+            done.resume(answer.form)
+        }
+    }
+
+    /**
+     * The answers to a form from [getForm]. False if they weren't taken, for example because they answered before.
+     * [completed] is false for someone who stopped halfway.
+     */
+    public suspend fun sendAnswers(id: String, answers: List<FormAnswer>, completed: Boolean = true): Boolean = suspendCoroutine { done ->
+        val client = client
+        if (client == null) done.resume(false) else client.answer(id, answers, completed) { done.resume(it) }
     }
 
     private fun create(app: Application, endpoint: URL, websiteId: String, appId: String, appVersion: String?): Client {

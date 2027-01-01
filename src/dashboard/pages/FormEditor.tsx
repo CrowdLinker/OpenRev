@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowLeft, ArrowUp, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { FORM_LIMITS, notReady, type FormConfig, type FormStatus, type Question, type QuestionType, type Repeat, type Trigger } from "../../shared/forms";
+import { askedFor, FORM_LIMITS, notReady, type FormConfig, type FormStatus, type Question, type QuestionType, type Repeat, type Trigger } from "../../shared/forms";
 import { FormPreview } from "../components/FormPreview";
 import { PageList } from "../components/PageList";
 import { Button, Card, cx, ErrorBox, Loading, Tabs, Toggle } from "../components/ui";
@@ -33,6 +33,7 @@ const TRIGGERS: { value: Trigger; label: string; help: string }[] = [
   { value: "leave", label: "When someone leaves", help: "The mouse goes over the top of the page. Phones have no such sign, so it doesn't open there." },
   { value: "click", label: "With a click", help: "On a button or link of yours. Someone who clicks can open it as often as they like." },
   { value: "code", label: "From your code", help: "Your website decides." },
+  { value: "app", label: "In your app", help: "Your app's own code opens it, for example after a purchase. It never opens by itself, and your website doesn't show it." },
 ];
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => "0123456789abcdefghijklmnopqrstuvwxyz"[b % 36]).join("");
 /** Moves one entry of a list. */
@@ -56,6 +57,7 @@ type Part = "questions" | "look" | "when";
 
 function Editor({ first, path }: { first: StoredForm; path: string }) {
   const [, navigate] = useLocation();
+  const { site } = useSite();
   const [stored, setStored] = useState(first);
   const [name, setName] = useState(first.name);
   const [config, setConfig] = useState(first.config);
@@ -172,7 +174,11 @@ function Editor({ first, path }: { first: StoredForm; path: string }) {
             : live
               ? changed
                 ? "Visitors still see the version you published last."
-                : "This form is live. No change to your website's code is needed."
+                : config.when.on === "app"
+                  ? site?.settings.appIds?.length
+                    ? "This form is live. Your app can open it."
+                    : "Your website has no app, so nobody can answer this form. Add yours under Settings → Tracking code → Mobile apps."
+                  : "This form is live. No change to your website's code is needed."
               : "Only you see this form until it's live."}
       </p>
 
@@ -184,7 +190,7 @@ function Editor({ first, path }: { first: StoredForm; path: string }) {
           <Tabs<Part> size="md" tabs={[{ value: "questions", label: "Questions" }, { value: "look", label: "Look" }, { value: "when", label: "When and where" }]} value={part} onChange={setPart} />
           {part === "questions" && <Questions list={config.questions} onChange={(questions) => set({ questions })} step={step} onStep={setStep} />}
           {part === "look" && <Look config={config} set={set} />}
-          {part === "when" && <When config={config} set={set} id={stored.id} />}
+          {part === "when" && <When config={config} set={set} id={stored.id} wasInApp={stored.config.when.on === "app"} />}
           <div className="pt-2">
             <Button variant="ghost" size="sm" onClick={remove} loading={busy === "delete"} disabled={!!busy}>
               <Trash2 className="h-3.5 w-3.5" /> Delete this form
@@ -351,6 +357,7 @@ const WORDS: [keyof FormConfig["words"], string][] = [["next", "Next question"],
 
 function Look({ config, set }: Setter) {
   const { look, words } = config;
+  const inApp = config.when.on === "app";
   const change = (next: Partial<FormConfig["look"]>) => set({ look: { ...look, ...next } });
   // Typed in full before it's taken: half a colour isn't one.
   const [color, setColor] = useState(look.color);
@@ -360,8 +367,9 @@ function Look({ config, set }: Setter) {
   };
   return (
     <Card className="space-y-6 p-5">
-      <Choice label="Shape" value={look.shape} onChange={(shape) => change({ shape })} options={[["card", "Card in the corner"], ["full", "Over the whole page"]]} />
-      {look.shape === "card" && <Choice label="Corner" value={look.side} onChange={(side) => change({ side })} options={[["left", "Left"], ["right", "Right"]]} />}
+      {inApp && <p className="text-sm text-zinc-500">In your app it's a sheet with the phone's own font. The preview shows the questions and the color.</p>}
+      {!inApp && <Choice label="Shape" value={look.shape} onChange={(shape) => change({ shape })} options={[["card", "Card in the corner"], ["full", "Over the whole page"]]} />}
+      {!inApp && look.shape === "card" && <Choice label="Corner" value={look.side} onChange={(side) => change({ side })} options={[["left", "Left"], ["right", "Right"]]} />}
       <Choice label="Theme" value={look.theme} onChange={(theme) => change({ theme })} options={[["auto", "Like the visitor's device"], ["light", "Light"], ["dark", "Dark"]]} />
       <div>
         <span className="label">Color</span>
@@ -389,8 +397,12 @@ function Look({ config, set }: Setter) {
 
 // ---- when and where ---------------------------------------------------------------------
 
-function When({ config, set, id }: Setter & { id: string }) {
+function When({ config, set, id, wasInApp }: Setter & { id: string; wasInApp: boolean }) {
   const { when } = config;
+  const { site } = useSite();
+  const inApp = when.on === "app";
+  // Only a website that has apps is offered them.
+  const triggers = TRIGGERS.filter((t) => t.value !== "app" || inApp || !!site?.settings.appIds?.length);
   const change = (next: Partial<FormConfig["when"]>) => set({ when: { ...when, ...next } });
   const number = (key: "seconds" | "percent", min: number, max: number, unit: string) => (
     <span className="mt-2 flex items-center gap-2 text-sm">
@@ -402,7 +414,7 @@ function When({ config, set, id }: Setter & { id: string }) {
       <fieldset>
         <legend className="label">What opens it</legend>
         <div className="space-y-2">
-          {TRIGGERS.map((t) => (
+          {triggers.map((t) => (
             <div key={t.value} className={cx("rounded-xl border p-3", when.on === t.value ? "border-brand-500 bg-brand-50/40 dark:bg-brand-500/5" : "border-zinc-200 dark:border-zinc-800")}>
               <label className="flex cursor-pointer items-start gap-3">
                 <input type="radio" name="trigger" className="mt-1 accent-brand-600" checked={when.on === t.value} onChange={() => set({ when: { ...when, on: t.value, ...(t.value === "sale" && { seconds: Math.min(when.seconds, 2) }) }, ...(t.value === "sale" && config.repeat === "visit" && { repeat: "until" }) })} />
@@ -435,20 +447,27 @@ function When({ config, set, id }: Setter & { id: string }) {
                       Call <code className="code [overflow-wrap:anywhere]">{`openrev("showForm", "${id}")`}</code>
                     </p>
                   )}
+                  {t.value === "app" && (
+                    <p className="mt-2 text-xs text-zinc-500">
+                      Your app opens it with this id: <code className="code [overflow-wrap:anywhere]">{id}</code>
+                    </p>
+                  )}
                 </div>
               )}
             </div>
           ))}
         </div>
-        <p className="help">A visitor who turned on Do Not Track or Global Privacy Control only gets a form they click for.</p>
+        {!inApp && <p className="help">A visitor who turned on Do Not Track or Global Privacy Control only gets a form they click for.</p>}
       </fieldset>
-      {when.on !== "click" && when.on !== "code" ? (
+      {!askedFor(when.on) ? (
         <Choice label="How often" value={config.repeat} onChange={(repeat) => set({ repeat })} options={[["until", "Until they answer or close it"], ["once", "One time"], ...(when.on === "sale" ? [] : [["visit", "In every visit"] as [Repeat, string]])]} />
       ) : (
         <Choice label="How many answers" value={config.repeat === "visit" ? "visit" : "until"} onChange={(repeat) => set({ repeat })} options={[["until", "One per visitor"], ["visit", "One per visit"]]} />
       )}
-      <PageList label="Only on these pages" help="One per line, * is anything. Empty means every page." value={config.include} onChange={(include) => set({ include })} />
-      <PageList label="Not on these pages" help="For example your checkout: /checkout*" value={config.exclude} onChange={(exclude) => set({ exclude })} />
+      {/* In an app there are no pages to choose, so the list is empty, and that means all of them. */}
+      {wasInApp && !askedFor(when.on) && !config.include.length && <p className="text-sm">On your website, this form can open on every page. To keep it to some of them, write them here.</p>}
+      {!inApp && <PageList label="Only on these pages" help="One per line, * is anything. Empty means every page." value={config.include} onChange={(include) => set({ include })} />}
+      {!inApp && <PageList label="Not on these pages" help="For example your checkout: /checkout*" value={config.exclude} onChange={(exclude) => set({ exclude })} />}
     </Card>
   );
 }

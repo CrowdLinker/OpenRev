@@ -5,6 +5,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useSyncExternalStore } from "react";
 import { AppState, Dimensions, Linking, NativeModules, Platform } from "react-native";
 import { createClient, VERSION } from "./core.js";
+import { createFormSheet } from "./form.js";
 
 export { VERSION };
 
@@ -81,6 +82,8 @@ const OpenRev = {
   seen: (key) => (client ? client.seen(key) : warn()),
   testsReady: (wait) => (client ? client.testsReady(wait) : Promise.resolve(warn())),
   onTestsChange: (listener) => (client ? client.onTestsChange(listener) : (warn(), () => {})),
+  getForm: (id) => (client ? client.getForm(id) : Promise.resolve((warn(), null))),
+  sendAnswers: (id, answers, options) => (client ? client.sendAnswers(id, answers, options) : Promise.resolve((warn(), false))),
   /**
    * React Navigation: spread on the NavigationContainer to record each screen.
    *   <NavigationContainer ref={navigationRef} {...OpenRev.navigation(navigationRef)}>
@@ -107,5 +110,8 @@ export function useTest(key) {
   useEffect(() => void OpenRev.seen(key), [key, version]);
   return version;
 }
+
+/** A form in a sheet, for as long as your app renders it. */
+export const OpenRevForm = createFormSheet(() => client, warn);
 
 export default OpenRev;

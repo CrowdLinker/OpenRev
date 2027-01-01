@@ -70,6 +70,39 @@ final class IntegrationTests: XCTestCase {
         #endif
     }
 
+    /// The first thing an app does can be a form: it's in the results, and the same person isn't asked again.
+    func testAFormIsAnsweredOnce() async throws {
+        struct Results: Decodable { let id: String; let shown, responses, completed: Int }
+        let site = try await get("site", as: Site.self).websiteId
+        let before = try await get("form", as: Results.self)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("openrev-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = AppInfo(websiteId: site, appId: "io.github.crowdlinker.openrev.test", version: "1.0", os: "ios", osVersion: "17.4", device: "phone")
+        func launch() -> Client {
+            let client = Client(info: info, store: Store(folder: folder), transport: HTTPTransport(endpoint: OpenRev.endpoint(base)!, websiteId: site, userAgent: Device.userAgent(info)))
+            client.start(hold: 0)
+            return client
+        }
+        func find(_ client: Client) async -> FormToShow { await withCheckedContinuation { done in client.findForm(before.id) { done.resume(returning: $0) } } }
+        let client = launch()
+        _ = await find(client)  // never opened: it must not count
+        guard case .show(let form) = await find(client) else { return XCTFail("no form") }
+        client.countForm(form)
+        XCTAssertEqual(form.questions.map(\.type), [.one, .stars])
+        // At once: OpenRev would refuse it, so the SDK waits.
+        let answers: [OpenRev.FormAnswer] = [.choices(form.questions[0].id, ["other"], other: "A bus"), .score(form.questions[1].id, 4)]
+        let taken = await withCheckedContinuation { done in client.answer(form.id, answers, completed: true) { done.resume(returning: $0) } }
+        XCTAssertTrue(taken)
+        var after = before
+        for _ in 0..<50 where after.responses == before.responses {
+            try await Task.sleep(nanoseconds: 200_000_000)
+            after = try await get("form", as: Results.self)
+        }
+        XCTAssertEqual([after.shown, after.responses, after.completed], [before.shown + 1, before.responses + 1, before.completed + 1])
+        let again = await find(launch())
+        XCTAssertEqual(again, .answered)
+    }
+
     /// OpenRev calculates the same versions, and counts everyone who saw the test, once.
     func testVersionsAreTheServersAndCount() async throws {
         struct Counts: Decodable, Equatable { var original, new, wrong: Int }

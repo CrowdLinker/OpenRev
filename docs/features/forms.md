@@ -24,6 +24,7 @@ Don't ask for health, religion, passwords or card numbers. What people write is 
 | When someone leaves | When the mouse goes over the top of the page. Phones have no such sign, so it doesn't open there. |
 | With a click | On a button or link of yours, by its CSS selector. |
 | From your code | `openrev("showForm", "FORM_ID")` |
+| In your app | [Your app's own code](#in-your-app) opens it. |
 
 - At most one form opens by itself on a page, and none while someone is typing.
 - It's shown again until someone answers or closes it, one time only, or in every visit. That's your choice.
@@ -31,6 +32,15 @@ Don't ask for health, religion, passwords or card numbers. What people write is 
 - A page without a live form loads nothing more. With one, a file of at most 6 KB is loaded.
 
 If you load OpenRev through [a proxy of your own](../tracking/proxy.md), it also has to forward `/js/script.forms.js` and `/api/forms`.
+
+### In your app
+
+Choose **In your app**, and only your iPhone or Android app can show the form. You see this choice when your website has an app under **Settings → Tracking code → Mobile apps**.
+
+- It never opens by itself. Your app's code opens it with the form's id, for example after a purchase.
+- Your website doesn't load or show it, and your app doesn't get the forms of your website. Make two forms to ask in both places.
+- Answers, customers and revenue are in the same results.
+- How your app shows it: [Forms in your app](../tracking/forms-in-apps.md).
 
 ### After a sale
 
