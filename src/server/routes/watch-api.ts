@@ -1,9 +1,9 @@
 import type { Context, Hono } from "hono";
 import { rightMissing } from "../../shared/phone-rights";
 import type { AppEnv } from "../context";
-import { withoutPeople } from "../lib/link-privacy";
+import { HIDDEN_EMAIL, withoutPeople } from "../lib/link-privacy";
 import { readPicture, type Device } from "../services/heat-pictures";
-import { FEW_VIEWS, heatAnswer, OFF } from "../services/heatmap";
+import { FEW_VIEWS, heatAnswer, OFF, pageOfId } from "../services/heatmap";
 import { listRecordings, PAGE, recordingDetails, SHOWS } from "../services/recordings";
 import { mayWatch, replaySettings } from "../services/replay";
 import type { Role, Site } from "../services/sites";
@@ -95,10 +95,14 @@ export function addV1WatchRoutes(
   app.get("/heatmaps/page", async (c) => {
     const { site, canSeeRevenue: revenue } = await watcher(c);
     const rt = c.get("rt");
-    const path = c.req.query("path");
+    const id = c.req.query("page");
     const asked = oneOf("device", c.req.query("device"), DEVICES as Device[]);
     const ranges = rangeOf(c);
-    if (!path) fail(400, "`path` is required, such as /pricing");
+    const path = id ? await pageOfId(rt, site, id) : c.req.query("path");
+    if (id && !path) fail(404, "This page isn't known any more. Load the list of pages again.");
+    if (!path) fail(400, "`page` is required, the `id` of a page in the list, or `path`, such as /pricing");
+    // An app that doesn't know the ids yet: with no numbers it would look as if nobody had been there.
+    if (!id && path.includes(HIDDEN_EMAIL)) fail(400, "There's an email address in this page's address, so it can't be asked for by what the list shows. Update the app to see its heatmap.");
     const q = await buildStatsQuery(rt.db, site, ranges, { revenue });
     const of = (device: Device) => heatAnswer(rt, site, { range: q.range, path, device, revenue });
     let map = await of(asked ?? "mobile");

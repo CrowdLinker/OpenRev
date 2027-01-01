@@ -526,7 +526,7 @@ owners and admins, and viewers if the website's settings let them. Every other k
 
 The answers don't say a visitor's name or email address. One in a page's address reads `[email]`, as on share links. But recordings and
 pictures show the page as it was, so a name in its text is there too, unless you [hide it](../features/session-replay.md#what-is-hidden).
-The list of pages from `/heatmaps` shows their addresses as they are, also an email address in one, as you need the exact `path` to ask for a page.
+That also goes for the list of pages from `/heatmaps`. So there each page has an `id`, to ask for it by. The same page always has the same `id`.
 Answers say `Cache-Control: no-store`: please keep nothing.
 
 ### `GET /recordings`
@@ -556,7 +556,8 @@ A part of the recording, from 1 to `parts`, compressed with gzip and at most 1.5
 
 ### `GET /heatmaps/page`
 
-One page's heatmap with all its places. Params: `path`, `device`, and the range as above. Without `device` it's about phones, or if
+One page's heatmap with all its places. Params: `page`, `device`, and the range as above. `page` is the page's `id` in the list from
+`/heatmaps`. Instead of it, `path` takes an exact address: also for OpenRev 0.6.0, whose list has no `id`. Without `device` it's about phones, or if
 nobody looked at the page on one, the device with the most page views. `data` has `page_views` (`all`, and `buyers`), `devices`, `places` (up to 500 of each `kind`:
 `click`, `rage`, `dead`), `depth`, and `picture` with its `id`, or `null` until a visitor's browser has made one.
 

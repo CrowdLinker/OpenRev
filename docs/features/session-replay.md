@@ -20,8 +20,8 @@ there. You can play up to 8 times as fast, and quiet moments are skipped unless 
   revenue. API keys never give access to recordings, and neither do share links (except on a [demo instance](team-and-sharing.md#demo-instances), which has made-up data only).
 - **On your phone** you can watch in the OpenRev app if you tick **May watch recordings and see heatmaps** when you connect it under
   **Account → Phone app**. A recording or a heatmap's picture shows the page as it was, so a name in
-  its text can be seen there too, unless you [hide it](#what-is-hidden). The list of heatmaps shows the addresses of your pages as they are,
-  also an email address in one. The app keeps nothing of a recording. While one plays, the phone loads pictures, styles and fonts from your website and from others it uses, as your browser does. If you lose the phone, delete its token there.
+  its text can be seen there too, unless you [hide it](#what-is-hidden). Email addresses in the addresses of
+  your pages read `[email]`. The app keeps nothing of a recording. While one plays, the phone loads pictures, styles and fonts from your website and from others it uses, as your browser does. If you lose the phone, delete its token there.
 - A recorded page is drawn in a closed frame: nothing in it runs, its links and forms do nothing, and scripts, frames
   and unknown parts are taken out before.
 - **Pictures, styles and fonts come from the recorded website**, as it is now. If it changed since, the recording can look
@@ -79,7 +79,9 @@ What OpenRev can't know, hide yourself with `data-openrev-block`:
 
 Two more things to know:
 
-- Pictures aren't in a recording, except for small icons that are part of the page itself. The player loads them from your website again. A picture that shows something private at
+- Pictures aren't in a recording, except for small icons that are part of the page itself. The player loads them from your website again, but
+  never from an address on a private network, such as `localhost`, `192.168.1.5` or `intranet.local`: a made-up recording could reach
+  your own devices that way. So while you try replay on such a website, its pictures are missing. A picture that shows something private at
   a public address needs `data-openrev-block`.
 - Class names and ids of elements are kept, because styles need them. Don't put personal data in them.
 - The recorder remembers what's typed to hide it where the page repeats it. When that's too much to remember (a very long

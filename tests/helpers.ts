@@ -58,3 +58,6 @@ export async function testRuntime(db?: Database): Promise<Runtime> {
     },
   };
 }
+
+/** A text without its times (1798807490070): their digits can be any, also those of an amount that mustn't be in the text. */
+export const withoutTimes = (text: string) => text.replace(/\b1\d{12}\b/g, "time");

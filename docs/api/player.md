@@ -20,7 +20,7 @@ A recording is made in a visitor's browser, and anyone can send a made-up one. S
   policy allows one script, its own, and no connections.
 - **One thing does leave the phone:** recorded pages take pictures, styles and fonts from your website and from others that it
   uses, such as a font service. Those servers see the phone's IP address and what kind of device it is, as when somebody opens the
-  website. The page sends them no referrer and no cookies. Only `https` addresses are loaded, and none of your own OpenRev. Say this
+  website. The page sends them no referrer and no cookies. Only `https` addresses are loaded, and none of your own OpenRev or of a private network. Say this
   in the app's privacy policy.
 
 ## What the app's web view has to do
@@ -31,7 +31,8 @@ A recording is made in a visitor's browser, and anyone can send a made-up one. S
 - Give the web view a height of its own. On Android, one that wraps its content is 0 high, and everything stays white.
 - On Android, the web view can tell every server the app's name, in the `X-Requested-With` header, and no setting turns that off. So load
   the pictures, styles and fonts in the app (`WebViewClient.shouldInterceptRequest`): only `https` and `GET`, without that header,
-  cookies or a referrer, and without storing them.
+  cookies or a referrer, and without storing them. There you can also refuse a public name that leads to a private network, which the
+  page can't tell.
 - Allow no cookies, no storage and no access to files, and store nothing of a recording on the phone.
 
 It needs Chrome 90 (Android System WebView) or Safari 16.4 (iOS 16.4). An older one never gets to `ready`: when that doesn't come
@@ -68,7 +69,7 @@ files. For each website there:
 |---|---|
 | `recordings.json` | `GET /recordings` |
 | `recordings/<id>.json`, `recordings/<id>-<part>.gz` | `GET /recordings/{id}` and its parts |
-| `heatmaps.json` | `GET /heatmaps` |
+| `heatmaps.json` | `GET /heatmaps`, without an `id` for the pages |
 | `heatmaps/<page>-<device>.json`, `pictures/<id>.gz` | `GET /heatmaps/page` and its picture. `/` is called `home` |
 
 `started_at`, `ended_at`, `ts` and `taken_at` are milliseconds from now, such as `-7200000` for two hours ago: add the current time to

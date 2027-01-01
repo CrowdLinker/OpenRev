@@ -205,7 +205,7 @@ describe.each(DB)("recordings and heatmaps on a phone (%s)", (_name, makeDb) => 
       expect([path, res.status]).toEqual([path, 200]);
       texts.push(res.text);
     }
-    expect(texts.join()).not.toMatch(/"(paid|revenue|buyers|others":\d)|4900/);
+    expect(texts.join()).not.toMatch(/"(paid|revenue|buyers|others":\d)|\b4900\b/);
     expect(JSON.parse(texts[2]).data.page_views).toEqual({ all: 61 });
     for (const query of ["show=paid", "show=left", "payment=p-b"]) expect([query, (await call(phone.eve, `/recordings?${query}`)).status]).toEqual([query, 403]);
   });
@@ -241,7 +241,40 @@ describe.each(DB)("recordings and heatmaps on a phone (%s)", (_name, makeDb) => 
     expect(await page("path=/nobody")).toMatchObject({ device: "mobile", page_views: { all: 0 }, picture: null });
     await configure({ heatmaps: false });
     expect(await page("path=/")).toMatchObject({ on: false, message: expect.stringContaining("off"), page_views: { all: 61 } });
-    // The address it was asked for comes back as everywhere here.
+  });
+
+  it("lists pages without the email addresses in them, and finds each by its id", async () => {
+    await heat("mobile", 60, "/unsubscribe/anna@example.org");
+    await heat("mobile", 20, "/unsubscribe/bob%40example.org");
+    await heat("desktop", 5, "/pricing");
+    const list = async (who = "ann") => (await call(phone[who], "/heatmaps")).json.data.pages as Json[];
+    const pages = await list();
+    expect(pages.map(({ path, page_views, few }) => [path, page_views, few])).toEqual([["/unsubscribe/[email]", 61, false], ["/unsubscribe/[email]", 21, true], ["/pricing", 6, true]]);
+    expect(new Set(pages.map((p) => p.id)).size).toBe(3);
+    for (const { id } of pages) expect(id).toMatch(/^[\w-]{30,}$/);
+    // The same rows when it's loaded again, also for somebody else.
+    expect((await list("eve")).map((p) => p.id)).toEqual(pages.map((p) => p.id));
+    const answers = await Promise.all(pages.map((p) => call(phone.ann, `/heatmaps/page?page=${p.id}`)));
+    expect(answers.map(({ json }) => [json.data.path, json.data.device, json.data.page_views.all])).toEqual([["/unsubscribe/[email]", "mobile", 61], ["/unsubscribe/[email]", "mobile", 21], ["/pricing", "desktop", 6]]);
+    const totals = await call(phone.ann, "/heatmaps?path=/unsubscribe/anna@example.org&device=mobile");
+    expect(totals.json.data).toMatchObject({ path: "/unsubscribe/[email]", page_views: { all: 61 } });
+    for (const { text } of [await call(phone.ann, "/heatmaps"), totals, ...answers]) expect(text).not.toMatch(/anna|bob|example\.org/);
+
+    // Only from here, and only for this website.
+    const { id } = pages[0];
+    await db.run("INSERT INTO site_members (site_id, user_id, role, can_see_revenue, created_at) VALUES ('two', 'ann', 'owner', 1, 0)");
+    for (const [wrong, site] of [[id, "two"], [`${id[0] === "A" ? "B" : "A"}${id.slice(1)}`, "one"], ["x", "one"], ["%00", "one"], ["/pricing", "one"]]) expect([wrong, (await call(phone.ann, `/heatmaps/page?page=${wrong}`, site)).status]).toEqual([wrong, 404]);
+    // An app that only knows the addresses hears why there's nothing.
+    const old = await call(phone.ann, "/heatmaps/page?path=/unsubscribe/[email]");
+    expect([old.status, old.json.error.message]).toEqual([400, expect.stringContaining("Update the app")]);
+
+    // Everyone else gets the addresses, as before.
+    const { key } = await createApiKey(db, { userId: "ann", siteId: "one", name: "Key" });
+    expect((await call(key, "/heatmaps")).json.data.pages[0]).toEqual({ path: "/unsubscribe/anna@example.org", page_views: 61, few: false });
+  });
+
+  it("says no email address in the address it was asked for", async () => {
+    const page = async (query: string) => (await call(phone.ann, `/heatmaps/page?${query}`)).json.data;
     expect((await page("path=/unsubscribe/anna%40example.org")).path).toBe("/unsubscribe/[email]");
     for (const wrong of ["", "path=", "path=/&device=watch"]) expect([wrong, (await call(phone.ann, `/heatmaps/page?${wrong}`)).status]).toEqual([wrong, 400]);
   });

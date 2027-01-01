@@ -93,6 +93,18 @@ describe("what may be drawn", () => {
     expect(safeUrl("https://stats.example.org/x.png", "https://stats.example")).toBe(true);
   });
 
+  it("asks nothing on the network the viewer is on", () => {
+    const local = ["localhost", "localhost:3000", "app.localhost", "127.0.0.1", "2130706433", "0x7f.1", "0.0.0.0", "10.0.0.5", "172.16.0.1", "192.168.1.1:8080", "169.254.169.254", "100.64.0.1", "[::1]", "[fe80::1]", "[fd00::1]", "[::ffff:192.168.1.1]", "printer", "router.local", "ROUTER.LOCAL.", "db.internal", "nas.lan"];
+    for (const host of local) {
+      for (const scheme of ["http", "https"]) expect([host, safeUrl(`${scheme}://${host}/x.png`)]).toEqual([host, false]);
+      expect([host, safeSrcset(`https://shop.example/a.png 1x, http://${host}/x.png 2x`)]).toEqual([host, false]);
+      expect([host, safeCss(`a{background:url(http://${host}/secret.png)}`).includes("secret")]).toEqual([host, false]);
+    }
+    for (const host of ["shop.example", "8.8.8.8", "172.32.0.1", "192.169.1.1", "[2606:4700::1]", "localhost.example", "internal.example"]) expect([host, safeUrl(`https://${host}/x.png`)]).toEqual([host, true]);
+    expect(shown(el("img", { src: "http://192.168.1.1/login.png" }))).not.toContain("login");
+    expect(shown(el("link", { rel: "stylesheet", href: "https://nas.local/a.css" }))).not.toContain("nas");
+  });
+
   it("tells no server where the viewer is, and knows attributes in capitals", () => {
     const img = shown(el("img", { src: "https://a.example/x.png", referrerpolicy: "unsafe-url", crossOrigin: "", INTEGRITY: "x" }));
     expect(img).toMatch(/"attributes":\{"src":"https:\/\/a.example\/x.png"\}/);
