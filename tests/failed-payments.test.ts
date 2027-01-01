@@ -529,6 +529,48 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
       expect((await report("", "7d")).rows).toEqual([]);
     });
 
+    it("says who paid within 14 days, of those who have had that long", async () => {
+      const ago = (days: number) => Date.now() - days * DAY;
+      const bill = (who: string, channel: string, failedAt: number, paidAfter?: number) => failed(who, channel, { first_failed_at: failedAt, last_failed_at: failedAt, ...(paidAfter === undefined ? {} : { status: "paid", closed_at: failedAt + paidAfter }) });
+      await bill("ann", "Email", ago(20), 3 * DAY);
+      await bill("bob", "Email", ago(20), 14 * DAY);
+      await bill("cid", "Email", ago(20), 14 * DAY + 1);
+      await bill("dee", "Direct", ago(25));
+      // Gave up or was canceled before: not paid either.
+      await failed("eve", "Direct", { status: "voided", closed_at: ago(19) });
+      // Just long enough ago, and not quite. Fay paid at once, but would have had less time than the others if she hadn't.
+      await bill("gus", "Direct", ago(14) - MINUTE, 2 * HOUR);
+      await bill("fay", "Direct", ago(14) + 10 * MINUTE, 2 * HOUR);
+      // Of several bills, those that are old enough count, and all of them.
+      await bill("hal", "Referral", ago(21), DAY);
+      await bill("hal", "Referral", ago(2));
+      await bill("ida", "Referral", ago(21), DAY);
+      await bill("ida", "Referral", ago(16));
+      // A first purchase isn't a bill.
+      await failed("joe", "Referral", { kind: "first", status: "paid", closed_at: ago(19) });
+      const r = await report();
+      const of = (x: any) => [x.bill_people, x.bill_paid_later, x.bill_people_14d, x.bill_paid_14d];
+      expect(Object.fromEntries(r.rows.map((x: any) => [x.value, of(x)]))).toEqual({ Email: [3, 3, 3, 2], Direct: [4, 2, 3, 1], Referral: [2, 0, 2, 1] });
+      expect(of(r.total)).toEqual([9, 5, 8, 4]);
+      // Nobody in the last week has had the time.
+      expect(of((await report("", "7d")).total)).toEqual([1, 0, 0, 0]);
+      // The API has the same.
+      const { key } = (await call(`/api/sites/${siteId}/keys`, { body: { name: "app" } })).json;
+      const v1 = await call("/api/v1/analytics/failed-payments?period=30d", { headers: { Authorization: `Bearer ${key}` } });
+      expect(of(v1.json.total)).toEqual([9, 5, 8, 4]);
+      const mcp = await call("/mcp", { body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_failed_payments", arguments: { period: "30d" } } }, headers: { Authorization: `Bearer ${key}` } });
+      expect(of(JSON.parse(mcp.json.result.content[0].text).total)).toEqual([9, 5, 8, 4]);
+    });
+
+    it("goes by when the provider says a bill was paid", async () => {
+      await connect();
+      await customer();
+      const at = Date.now() - 20 * DAY;
+      await billFailed("renewal", at);
+      await billPaid("renewal", at + 5 * DAY);
+      expect((await report()).total).toMatchObject({ bill_people: 1, bill_people_14d: 1, bill_paid_14d: 1 });
+    });
+
     it("never adds up bills and first purchases, also of one person", async () => {
       await failed("ann", "Email", { reason: "expired" });
       await failed("ann", "Email", { kind: "first", status: "paid", reason: "declined" });
@@ -547,6 +589,13 @@ describe.each(DATABASES)("failed payments with Stripe (%s)", (_name, makeDb) => 
       expect(r.rows.map((x: any) => [x.value, x.bill_people, x.sales, x.refunds, x.refunded_share])).toEqual([["Paid search", 0, 8000, 2000, 0.25]]);
       expect(r.total).toMatchObject({ sales: 10000, refunds: 2000, refunded_share: 0.2 });
       expect((await report("&group=utm_campaign")).rows[0].value).toBe("spring");
+      // One large refund, or many: the amount alone doesn't say. One that was taken back is none.
+      await sale(ANNA, -1000, "refund");
+      await sale(ANNA, 0, "refund");
+      await sale("visitor-email-1", -500, "refund");
+      const more = await report();
+      expect(more.rows.map((x: any) => [x.value, x.refunds, x.refund_count])).toEqual([["Paid search", 3000, 2], ["Email", 500, 1]]);
+      expect(more.total).toMatchObject({ refunds: 3500, refund_count: 3 });
     });
 
     it("follows filters, and the visit's own source while the visit is there", async () => {

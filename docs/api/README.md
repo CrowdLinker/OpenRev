@@ -299,9 +299,11 @@ Each row has a `value` and these numbers, amounts in minor units. `total` has th
 | Field | |
 |---|---|
 | `bill_people`, `bill_paid_later` | People with a subscription bill that failed and wasn't paid within an hour, and how many of them have paid since. |
+| `bill_people_14d`, `bill_paid_14d` | People whose bill failed at least 14 days ago, and how many of them paid within 14 days of that. `bill_paid_later` is up to now, so it grows with time. To compare periods, use these two. |
 | `open_people`, `open_amount` | People with a bill that's still open, and how much that is. |
 | `first_people`, `first_paid_later` | People whose first purchase failed, and how many of them bought after all. They owe nothing, so don't add them to the bills. |
 | `sales`, `refunds`, `refunded_share` | Of the range, and `refunds` ÷ `sales`: above 1 when older sales were refunded, `null` without sales. |
+| `refund_count` | How many refunds that were. |
 | `bill_reason`, `first_reason` | The most common reason, such as `insufficient_funds`. In plain words in `bill_reason_text` and `first_reason_text`. |
 
 `reasons` lists the reasons of everyone with how many people have each (`bill_people`, `first_people`), `null` when the provider didn't say. `above_limit` counts failed first purchases above 200 a day, which are in no other number. It ignores filters, as nobody knows where those came from. None of this is part of `revenue`.

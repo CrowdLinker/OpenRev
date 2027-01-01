@@ -116,7 +116,9 @@ No other provider is supported for this yet. For these four, their docs say why 
 | **Paid later** | Of those people, the ones who have paid every bill that failed |
 | **Still open** | What people owe for those bills |
 | **First purchase failed** | People who didn't get through their first purchase, and how many of them bought after all. They owe nothing, so they're never added to the bills |
-| **Refunded** | Refunds ÷ sales in the period. A refund counts on the day it was made, so one of an older sale is in here too |
+| **Refunded** | Refunds ÷ sales in the period. A refund counts on the day it was made, so one of an older sale is in here too. Below it are the amount and how many refunds there were |
+
+**To compare periods,** use the line that says how many paid within 14 days. **Paid later** counts up to today, so an older month always looks better than a new one. This line only has people whose bill failed at least 14 days ago, and gives everyone the same 14 days. Of someone with several bills, it looks at those that are old enough, and all of them have to be paid in time.
 
 The most common reason is in plain words, from what the provider says. Failed payments are never part of revenue, MRR or customers. The period is about when a payment failed first. Share links with the Revenue tab show the card too: it has totals, and nobody's name.
 
