@@ -94,6 +94,37 @@ class IntegrationTest {
         eventually(user) { it.getJSONArray("sessions").objects().any { s -> s.getString("hostname") == APP_ID && s.getDouble("duration") > 1000 } }
     }
 
+    /** OpenRev calculates the same versions, and counts everyone who saw the test, once. */
+    @Test
+    fun versionsAreTheServersAndCount() {
+        val site = JSONObject(get("site")).getString("websiteId")
+        val before = JSONObject(get("tests"))
+        val shown = mutableMapOf("original" to before.getInt("original"), "new" to before.getInt("new"))
+        val http = HttpTransport(endpointOf(base)!!, site, "openrev-android/test")
+        repeat(12) {
+            val folder = app.noBackupFilesDir.resolve("openrev-" + UUID.randomUUID())
+            val client = Client(AppInfo(site, APP_ID, "1.0", "android", "14", "phone", "en"), Store { folder }, http, ThreadLoop { e -> throw e })
+            client.start()
+            val ready = CountDownLatch(1)
+            client.testsReady(10_000) { ready.countDown() }
+            assertTrue(ready.await(20, TimeUnit.SECONDS))
+            assertTrue("the flag is on for everybody", client.isOn("new-books"))
+            client.seen("paywall")
+            client.seen("paywall")
+            val version = client.version("paywall")
+            shown[version] = shown.getValue(version) + 1
+            client.screen("Paywall")
+        }
+        val expected = mapOf("original" to shown["original"], "new" to shown["new"], "wrong" to before.getInt("wrong"))
+        var counted = mapOf<String, Int?>()
+        for (i in 0 until 50) {
+            counted = JSONObject(get("tests")).let { now -> expected.keys.associateWith { now.getInt(it) } }
+            if (counted == expected) break
+            Thread.sleep(200)
+        }
+        assertEquals(expected, counted)
+    }
+
     /** The network goes away, comes back without answers, and the app is killed in between: every event counts once. */
     @Test
     fun aBadNetworkAndAKilledAppLoseAndDoubleNothing() {
@@ -107,7 +138,7 @@ class IntegrationTest {
             @Volatile private var dead = false
             private val waiting = AtomicInteger()
             private val sent = AtomicInteger()
-            private val http = HttpTransport(endpointOf(base)!!, "openrev-android/test")
+            private val http = HttpTransport(endpointOf(base)!!, site, "openrev-android/test")
             val client = Client(
                 AppInfo(site, APP_ID, "1.0", "android", "14", "phone", "en"),
                 Store { folder },

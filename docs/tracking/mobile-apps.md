@@ -91,6 +91,11 @@ page and end on an app screen, and revenue made in the app keeps the source that
 - A campaign on the link that opens the app goes on the first event of the visit, whether that's a screen, a goal or
   `identify`.
 
+## A/B tests and feature flags
+
+Your app can show the versions of a test, or what a flag turns on, with `useTest("key")` and `useFlag("key")`:
+[A/B tests and feature flags in your app](tests-in-apps.md).
+
 ## From the website to the app
 
 Links from your website into the app can carry the visitor and session ids, the way
@@ -189,3 +194,7 @@ The SDK stores a random visitor id, the current session and unsent events in Asy
 OS, the device type, the screen width and the language. Once per install it also sends what Google Play or Apple says about
 where the install came from, and on Android when the app was installed. It doesn't read the advertising id, contacts or location.
 `OpenRev.optOut(true)` stops it on the device and drops the events that weren't sent yet.
+
+If the app uses [A/B tests or flags](tests-in-apps.md), the SDK also asks OpenRev which ones are running, and keeps the list in
+AsyncStorage. That request names nobody, and goes on after opting out, so that a flag can still be turned off. When
+someone sees a test, the SDK sends its key and version, unless they opted out.
