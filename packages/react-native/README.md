@@ -34,6 +34,9 @@ Add the app id in OpenRev first: **Settings → Tracking code → Mobile apps**.
 [A/B tests and feature flags](https://github.com/CrowdLinker/OpenRev/blob/main/docs/tracking/tests-in-apps.md) from OpenRev
 work in the app too, with `useTest("paywall-headline")` and `useFlag("new-search")`. They need OpenRev 0.6.0.
 
+[Forms](https://github.com/CrowdLinker/OpenRev/blob/main/docs/tracking/forms-in-apps.md) from your dashboard open in a sheet with
+`<OpenRevForm id="FORM_ID" onDone={...} />`. They need OpenRev 0.6.0 too.
+
 Links from your website into the app can carry the visitor (`_or_vid`), and the SDK reads them from the link that
 opens the app, or from the Google Play install referrer.
 

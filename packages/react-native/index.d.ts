@@ -1,3 +1,5 @@
+import type { ReactElement } from "react";
+
 export const VERSION: string;
 
 export interface OpenRevOptions {
@@ -24,6 +26,51 @@ export interface OpenRevOptions {
   storage?: { getItem(key: string): Promise<string | null> | string | null; setItem(key: string, value: string): Promise<void> | void };
 }
 
+export interface FormOption {
+  id: string;
+  label: string;
+}
+export interface FormQuestion {
+  id: string;
+  /** one, many: pick from `options`. stars: 1 to 5. score: 0 to 10. short, long: text. */
+  type: "one" | "many" | "stars" | "score" | "short" | "long";
+  title: string;
+  hint: string;
+  optional: boolean;
+  options: FormOption[];
+  /** Offers "Other" too, with a line of text: the choice "other". */
+  other: boolean;
+  shuffle: boolean;
+  /** What the lowest and the highest score mean. */
+  low: string;
+  high: string;
+}
+/** A form as you made it in the dashboard. */
+export interface Form {
+  id: string;
+  version: number;
+  questions: FormQuestion[];
+  words: { next: string; send: string; skip: string; other: string; close: string; thanks: string };
+  look: { theme: "auto" | "light" | "dark"; color: string; credit: boolean };
+  /** Your color on a light and a dark card: for lines, for areas, and to write on those. */
+  paint: { light: [string, string, string]; dark: [string, string, string] };
+}
+export interface FormAnswer {
+  /** The question's id. */
+  q: string;
+  /** one, many: the ids of the options, or "other". */
+  choices?: string[];
+  /** stars, score. */
+  score?: number;
+  /** short, long, and beside the choice "other". */
+  text?: string;
+}
+/**
+ * answered: they got to the end. closed: they closed it. already-answered: they did before, so nothing was shown.
+ * unavailable: nothing was shown, because the form isn't live, there's no network, or they opted out.
+ */
+export type FormResult = "answered" | "closed" | "already-answered" | "unavailable";
+
 export interface OpenRevClient {
   ready: Promise<void>;
   screen(name: string): Promise<void>;
@@ -47,6 +94,12 @@ export interface OpenRevClient {
   testsReady(wait?: number): Promise<void>;
   /** Calls back when a flag or test may have another answer. Gives a function that ends it. */
   onTestsChange(listener: () => void): () => void;
+  /** For <OpenRevForm>. */
+  showForm(id: string): Promise<{ form?: Form; reason?: "answered" | "unavailable" }>;
+  /** A live form to draw yourself, or null: it isn't live, they answered it, there's no network, or they opted out. It counts as shown. */
+  getForm(id: string): Promise<Form | null>;
+  /** The answers to a form from getForm. False if they weren't taken. `completed: false`: they stopped halfway. */
+  sendAnswers(id: string, answers: FormAnswer[], options?: { completed?: boolean }): Promise<boolean>;
 }
 
 declare const OpenRev: {
@@ -70,6 +123,10 @@ declare const OpenRev: {
   testsReady(wait?: number): Promise<void>;
   /** Calls back when a flag or test may have another answer. Gives a function that ends it. */
   onTestsChange(listener: () => void): () => void;
+  /** A live form to draw yourself, or null: it isn't live, they answered it, there's no network, or they opted out. It counts as shown. */
+  getForm(id: string): Promise<Form | null>;
+  /** The answers to a form from getForm. False if they weren't taken. `completed: false`: they stopped halfway. */
+  sendAnswers(id: string, answers: FormAnswer[], options?: { completed?: boolean }): Promise<boolean>;
   navigation(navigationRef: unknown): { onReady(): void; onStateChange(): void };
 };
 
@@ -77,5 +134,8 @@ declare const OpenRev: {
 export function useFlag(key: string): boolean;
 /** The version of a test for the component that shows it. Whoever gets to see the component counts. */
 export function useTest(key: string): string;
+
+/** A form of your dashboard in a sheet. Render it when you want to ask, and take it away in `onDone`. */
+export function OpenRevForm(props: { id: string; onDone: (result: FormResult) => void }): ReactElement | null;
 
 export default OpenRev;

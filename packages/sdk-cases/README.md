@@ -1,7 +1,7 @@
 # Shared SDK test cases
 
-`cases.json` describes what an app does and what OpenRev must receive, and `tests.json` does the same for A/B tests and
-feature flags. The React Native, Swift and Kotlin SDKs each run every case, so they can't drift apart: change a behaviour
+`cases.json` describes what an app does and what OpenRev must receive, `tests.json` does the same for A/B tests and feature
+flags, and `forms.json` for forms. The React Native, Swift and Kotlin SDKs each run every case, so they can't drift apart: change a behaviour
 here first, then in all three.
 
 | SDK | Runner |
@@ -41,5 +41,16 @@ server's own (`src/shared/tests.ts`), so a visitor gets the same version everywh
 | `["version", key, expected]`, `["on", key, expected]` | The SDK call, and what it must answer |
 | `["seen", key]` | The person sees the test |
 
-`asked` is how often the SDK must have asked for the list. `versionOf` checks that the last event's version is the one of
+`asked` is how often the SDK must have asked for the list, here or for forms. `versionOf` checks that the last event's version is the one of
 its visit.
+
+## Forms
+
+`answers` in `forms.json` says which answer comes from what someone picked and wrote, and `options` what a question offers.
+`cases` have these steps too:
+
+| Step | What happens |
+| --- | --- |
+| `["forms", list]` | What `/api/forms` answers from now on |
+| `["showForm", id, expected]` | The app asks for the form: `shown`, or why not: `answered` or `unavailable` |
+| `["answer", id, answers, how]` | Somebody answers. `how`: `halfway` if they closed it before the end, `refused` if the SDK must not take it |

@@ -1,13 +1,14 @@
 // OpenRev for mobile apps: the platform-agnostic client. index.js wires it to React Native; tests use it directly.
 // The Swift and Kotlin SDKs behave the same: packages/sdk-cases/cases.json is run against all three.
+import { createForms } from "./forms.js";
 import { createTests } from "./tests.js";
 
 // The same as package.json (a test checks): React Native bundles can't read the package file at run time.
-export const VERSION = "0.4.0";
+export const VERSION = "0.5.0";
 const SESSION_TIMEOUT = 30 * 60_000;
 /** A link can hand its visitor id to an install this young, as cross-domain links do for new browsers. */
 const ADOPT_WINDOW = 24 * 3_600_000;
-const KEYS = { visitor: "openrev:visitor", session: "openrev:session", optOut: "openrev:opt_out", referrer: "openrev:install_referrer", install: "openrev:install", queue: "openrev:queue", tests: "openrev:tests" };
+const KEYS = { visitor: "openrev:visitor", session: "openrev:session", optOut: "openrev:opt_out", referrer: "openrev:install_referrer", install: "openrev:install", queue: "openrev:queue", tests: "openrev:tests", forms: "openrev:forms" };
 /** How long a new install's first events wait for Google Play's referrer. */
 const REFERRER_WAIT = 5000;
 /** Google Play's referrers are shorter; Meta's encrypted ones are the longest. */
@@ -15,7 +16,11 @@ const MAX_REFERRER = 8000;
 /** Events kept while they can't be sent: the first ones. */
 const MAX_QUEUED = 50;
 const REQUEST_TIMEOUT = 30_000;
+/** What goes to /api/forms. */
+const FORM_EVENTS = ["shown", "answer"];
 const TESTS_TIMEOUT = 10_000;
+/** Somebody waits for a form. */
+const FORMS_TIMEOUT = 5000;
 /** Waits before sending again what couldn't be sent. */
 const RETRY_DELAYS = [10_000, 20_000, 40_000, 60_000];
 // The link parameters OpenRev reads: where someone came from, and beside that the ids of an ad. An id alone says nothing,
@@ -280,7 +285,7 @@ export function createClient(options) {
   reportSoon();
 
   const tests = createTests({
-    ask: askTests,
+    ask: (query) => get(`/api/tests/${encodeURIComponent(websiteId)}${query}`, TESTS_TIMEOUT),
     unit: testUnit,
     report(key, version, unit) {
       seen.push({ tests: { [key]: version }, unit, at: now() });
@@ -293,6 +298,21 @@ export function createClient(options) {
     log,
   });
 
+  const forms = createForms({
+    ask: async () => (await get(`/api/forms?website=${encodeURIComponent(websiteId)}&app=1`, FORMS_TIMEOUT))?.forms,
+    visit: () => (known && !optedOut ? sessionId() : null),
+    send(data) {
+      // OpenRev takes an answer only in a visit it knows, and back after half an hour, none has begun yet.
+      if (begun !== sessionId()) record("pageview", {});
+      record(data.type, data);
+      void flushSoon();
+    },
+    ready,
+    load: () => readJson(storage, KEYS.forms),
+    save: (value) => save(KEYS.forms, value),
+    now,
+  });
+
   function testUnit(visits) {
     return known && !optedOut ? (visits ? sessionId() : visitor.id) : null;
   }
@@ -303,17 +323,17 @@ export function createClient(options) {
     tests.preview(params.openrev_test);
   }
 
-  /** The running tests and flags. Asks for the website, and names nobody. */
-  async function askTests(query) {
+  /** The running tests and flags, or the forms. Asks for the website, and names nobody. */
+  async function get(path, timeout) {
     let timer;
     try {
       const res = await Promise.race([
-        fetchFn(`${base}/api/tests/${encodeURIComponent(websiteId)}${query}`, { headers: { "User-Agent": `openrev-react-native/${VERSION}` } }),
-        new Promise((_, reject) => (timer = setTimeout(() => reject(new Error("no answer in time")), TESTS_TIMEOUT))),
+        fetchFn(base + path, { headers: { "User-Agent": `openrev-react-native/${VERSION}` } }),
+        new Promise((_, reject) => (timer = setTimeout(() => reject(new Error("no answer in time")), timeout))),
       ]);
       return res.ok ? await res.json() : null;
     } catch (err) {
-      log("no tests from the server:", err?.message ?? err);
+      log(`no answer to ${path}:`, err?.message ?? err);
       return null;
     } finally {
       clearTimeout(timer);
@@ -347,7 +367,7 @@ export function createClient(options) {
     let timer;
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     const request = async () => {
-      const res = await fetchFn(endpoint, {
+      const res = await fetchFn(FORM_EVENTS.includes(event.type) ? `${base}/api/forms` : endpoint, {
         method: "POST",
         headers: { "Content-Type": "text/plain", "User-Agent": `openrev-react-native/${VERSION}` },
         // How long ago, by the phone's own clock: the server's may differ, and the event may have waited for a network.
@@ -464,7 +484,8 @@ export function createClient(options) {
   function record(type, fields, path = screen) {
     const sid = sessionId();
     let query = "";
-    if (type !== "engagement" && campaign) {
+    const form = FORM_EVENTS.includes(type);
+    if (type !== "engagement" && !form && campaign) {
       query = `?${Object.keys(campaign).map((k) => `${encode(k)}=${encode(campaign[k])}`).join("&")}`;
       // The server ignores an install it knows already, so the next event carries the campaign too.
       if (type !== "install") campaign = null;
@@ -475,12 +496,14 @@ export function createClient(options) {
       type,
       websiteId,
       href: `app://${appId}${path}${query}`,
-      referrer: null,
       visitorId: visitor.id,
       sessionId: sid,
-      screenWidth: platform.screenWidth,
-      language: platform.language,
-      app: { version: appVersion, os: platform.os, osVersion: platform.osVersion, device: platform.device === "tablet" ? "tablet" : "phone" },
+      ...(!form && {
+        referrer: null,
+        screenWidth: platform.screenWidth,
+        language: platform.language,
+        app: { version: appVersion, os: platform.os, osVersion: platform.osVersion, device: platform.device === "tablet" ? "tablet" : "phone" },
+      }),
       ...fields,
     };
     log(type, event.href, fields.name ?? "");
@@ -558,6 +581,7 @@ export function createClient(options) {
         if (install && queue.some((e) => e.type === "install")) saveInstall({ due: true });
         queue.length = 0;
         seen = [];
+        void forms.forget();
         saveQueue();
       }
       if (!optedOut && install?.due) reportSoon();
@@ -582,5 +606,11 @@ export function createClient(options) {
     testsReady: (wait = 1000) => tests.ready(wait),
     /** Calls back when a flag or test may have another answer. Gives a function that ends it. */
     onTestsChange: tests.onChange,
+    /** For the sheet: { form }, or the { reason } why there is none. */
+    showForm: forms.show,
+    /** A form to draw yourself, or null. It counts as shown. */
+    getForm: async (id) => (await forms.show(id)).form ?? null,
+    /** The answers to a form from getForm. Says whether they're on their way. */
+    sendAnswers: (id, answers, { completed = true } = {}) => forms.answer(id, answers, completed),
   };
 }

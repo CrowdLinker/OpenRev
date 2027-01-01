@@ -2,7 +2,7 @@
 
 Your app's own code can show the versions of an [A/B test](../features/tests.md), or what a feature flag turns on. Someone gets the same version in the app as on your website, as long as [a link brought them over](mobile-apps.md#from-the-website-to-the-app).
 
-It needs OpenRev 0.6.0, and version 0.4.0 of the SDK for React Native and Expo, 0.6.0 of the Swift package or 0.2.0 of the Android library.
+It needs OpenRev 0.6.0, and version 0.5.0 of the SDK for React Native and Expo, 0.6.0 of the Swift package or 0.3.0 of the Android library.
 
 ## Make the test
 

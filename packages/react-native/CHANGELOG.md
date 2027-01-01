@@ -1,9 +1,13 @@
 # Changelog of openrev-react-native
 
-## 0.4.0
+## 0.5.0
 
 New, and for OpenRev 0.6.0 and later:
 
+- **Forms in your app:** `<OpenRevForm id="FORM_ID" onDone={...} />` shows a form from your dashboard in a sheet, when your
+  app asks for it. To draw it yourself, use `OpenRev.getForm` and `OpenRev.sendAnswers`. See the
+  [guide](https://github.com/CrowdLinker/OpenRev/blob/main/docs/tracking/forms-in-apps.md). What people write is a new kind of
+  data for the privacy details in the stores. An app that shows no form sends and stores the same as before.
 - **A/B tests and feature flags:** `useTest("key")` gives a component the version of a test and counts who sees it, and
   `useFlag("key")` says whether a flag is on. Outside of components: `OpenRev.version`, `OpenRev.on`, `OpenRev.seen`,
   `OpenRev.testsReady` and `OpenRev.onTestsChange`. See the

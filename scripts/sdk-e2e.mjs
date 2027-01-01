@@ -13,6 +13,7 @@
 //   GET /e2e/visitor?user= or ?id= what the reports show for that visitor
 //   GET /e2e/installs              the report of app installs
 //   GET /e2e/tests                 how many saw each version of the A/B test "paywall" (the flag "new-books" is on)
+//   GET /e2e/form                  the id of a form for the app, and how often it was shown and answered
 //   GET /e2e/breakdown/<dimension> a report, as [name, visitors, revenue] rows
 //   GET /e2e/check-sample?user=&os=&device=  checks the events of the sample apps' demo (packages/*/sample)
 //   GET /e2e/screenshots?dir=      saves pictures of the dashboard (needs Playwright)
@@ -64,6 +65,17 @@ await api(`/api/sites/${site.id}`, { settings: { appIds: APP_IDS } }, "PATCH");
 const key = (await api(`/api/sites/${site.id}/keys`, { name: "backend" })).key;
 const { test: paywall } = await api(`/api/sites/${site.id}/tests`, { name: "Paywall", goal: "subscribed", pages: ["/Paywall"] });
 const { test: flag } = await api(`/api/sites/${site.id}/tests`, { kind: "flag", name: "New books", share: 10_000 });
+const { form } = await api(`/api/sites/${site.id}/forms`, {
+  name: "Heard",
+  config: {
+    questions: [
+      { type: "one", title: "How did you hear about us?", options: [{ label: "Podcast" }, { label: "A friend or colleague" }], other: true },
+      { type: "stars", title: "How do you like the app?", low: "Not at all", high: "A lot" },
+    ],
+    when: { on: "app" },
+  },
+});
+await api(`/api/sites/${site.id}/forms/${form.id}`, { status: "live" }, "PATCH");
 for (const { id } of [paywall, flag]) await api(`/api/sites/${site.id}/tests/${id}/start`, {});
 const stats = (path) => api(`/api/sites/${site.id}/stats/${path}${path.includes("?") ? "&" : "?"}period=today`);
 
@@ -197,7 +209,9 @@ createServer(async (req, res) => {
     const [name, dimension] = url.pathname.slice(5).split("/");
     try {
       const answer =
-        name === "installs"
+        name === "form"
+          ? { id: form.id, ...(await api(`/api/sites/${site.id}/forms/${form.id}/results?period=today`)).totals }
+          : name === "installs"
           ? await stats("installs")
           : name === "breakdown"
           ? (await stats(`breakdown/${dimension}?limit=50`)).rows.map((r) => [r.value, r.visitors, r.revenue])
