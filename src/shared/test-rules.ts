@@ -38,7 +38,7 @@ export const TEST_LIMITS = {
 };
 
 /** Which kind of problem it is, for programs. `invalid`: something in the test itself. */
-export type TestProblem = "invalid" | "not_allowed" | "page_not_allowed" | "page_taken" | "too_many_live" | "not_checked" | "not_yours" | "over" | "changed";
+export type TestProblem = "invalid" | "not_allowed" | "page_not_allowed" | "page_taken" | "not_alone" | "too_many_live" | "not_checked" | "not_yours" | "over" | "changed";
 
 /** What someone can do about it: shown as it is. */
 export class TestError extends Error {
