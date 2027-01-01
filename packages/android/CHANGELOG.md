@@ -2,6 +2,8 @@
 
 ## 0.3.0, not released yet
 
+New, and for OpenRev 0.7.0 and later:
+
 - **Forms:** `OpenRev.showForm(activity, "FORM_ID")` asks people a question in a sheet, when your code says so. With
   `OpenRev.getForm` and `OpenRev.sendAnswers` you draw it yourself. See the
   [guide](https://github.com/CrowdLinker/OpenRev/blob/main/docs/tracking/forms-in-apps.md). An app that shows no form

@@ -2,6 +2,8 @@
 
 ## 0.5.0, not released yet
 
+New, and for OpenRev 0.7.0 and later:
+
 - **Forms in your app:** `<OpenRevForm id="FORM_ID" onDone={...} />` shows a form from your dashboard in a sheet, when your
   app asks for it. To draw it yourself, use `OpenRev.getForm` and `OpenRev.sendAnswers`. See the
   [guide](https://github.com/CrowdLinker/OpenRev/blob/main/docs/tracking/forms-in-apps.md). What people write is a new kind of

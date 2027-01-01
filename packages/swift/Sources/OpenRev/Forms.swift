@@ -130,7 +130,7 @@ struct AnsweredForms: Codable, Sendable, Equatable {
 
 extension OpenRev.Form {
     /// The form with this id in the answer of /api/forms. One form that this version of the SDK can't read doesn't
-    /// take the others with it. OpenRev before 0.6.0 doesn't know forms for apps, and gives the website's.
+    /// take the others with it. OpenRev before 0.7.0 doesn't know forms for apps, and gives the website's.
     static func find(_ id: String, in data: Data) -> OpenRev.Form? {
         struct Maybe: Decodable {
             let form: OpenRev.Form?

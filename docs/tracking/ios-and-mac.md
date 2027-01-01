@@ -97,7 +97,7 @@ Up to 10 properties, as on the website: see [goals](goals.md).
 ## Forms
 
 `.openRevForm("FORM_ID", isPresented: $asking)` asks people a question in a sheet, such as how they heard about you: see
-[Forms in your app](forms-in-apps.md). It needs version 0.6.0 of the package and of OpenRev.
+[Forms in your app](forms-in-apps.md). It needs version 0.7.0 of the package and of OpenRev.
 
 ## Users
 

@@ -125,7 +125,7 @@ Up to 10 properties, as on the website: see [goals](goals.md).
 ## Forms
 
 `OpenRev.showForm(activity, "FORM_ID")` asks people a question in a sheet, such as how they heard about you: see
-[Forms in your app](forms-in-apps.md). It needs version 0.3.0 of the library and OpenRev 0.6.0.
+[Forms in your app](forms-in-apps.md). It needs version 0.3.0 of the library and OpenRev 0.7.0.
 
 ## Users
 

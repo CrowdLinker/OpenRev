@@ -2,7 +2,7 @@
 
 Your app can show a [form](../features/forms.md) from your dashboard, for example after a purchase: "How did you hear about us?". The answers are in the same results as those of your website's forms, with the customers and the revenue behind each one.
 
-It needs OpenRev 0.6.0, and one of these: version 0.5.0 of the SDK for React Native and Expo, version 0.6.0 of the Swift package, or version 0.3.0 of the Android library.
+It needs OpenRev 0.7.0, and one of these: version 0.5.0 of the SDK for React Native and Expo, version 0.7.0 of the Swift package, or version 0.3.0 of the Android library.
 
 ## Make the form
 

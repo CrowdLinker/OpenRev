@@ -41,7 +41,7 @@ public class Form internal constructor(json: JSONObject) {
     internal companion object {
         /**
          * The form with this id in the answer of /api/forms. One form that this version of the SDK can't read doesn't take
-         * the others with it. OpenRev before 0.6.0 doesn't know forms for apps, and gives the website's.
+         * the others with it. OpenRev before 0.7.0 doesn't know forms for apps, and gives the website's.
          */
         fun find(id: String, answer: String?): Form? = try {
             JSONObject(answer.orEmpty()).getJSONArray("forms").objects().firstOrNull { it.optString("id") == id }?.let(::Form)?.takeIf { it.forApps }

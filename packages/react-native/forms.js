@@ -34,7 +34,7 @@ export function createForms({ ask, visit, send, ready, load, save, now }) {
     async show(id) {
       await loaded;
       if (!visit()) return { reason: "unavailable" };
-      // OpenRev before 0.6.0 doesn't know forms for apps, and gives the website's.
+      // OpenRev before 0.7.0 doesn't know forms for apps, and gives the website's.
       const live = ((await ask()) ?? []).find((f) => f?.id === id && f.when?.on === "app");
       const form = live?.questions.every((q) => KINDS.includes(q.type)) ? live : null;
       if (!form || !visit()) return { reason: "unavailable" };
