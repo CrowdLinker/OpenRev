@@ -170,7 +170,7 @@ describe.each([
     await freshPicture();
     const before = await everything();
     const meta = (await share("/stats/meta")).json;
-    expect(meta.sections).toEqual([...SHARE_SECTIONS]);
+    expect(meta.sections).toEqual(SHARE_SECTIONS.filter((s) => s !== "tests"));
     expect(meta).toMatchObject({ recordings: true, heatmaps: true, speed: true, visitors: true });
     for (const [path] of READS) expect([path, (await share(path)).status]).toEqual([path, 200]);
     expect((await share("/replay/recordings")).json.recordings).toMatchObject([{ id: "a", visitor_email: "ada@example.com" }]);
