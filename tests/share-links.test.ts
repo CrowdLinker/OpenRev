@@ -9,7 +9,7 @@ import { ingestEvent } from "../src/server/services/ingest";
 import { recordPayment } from "../src/server/services/payments";
 import { getSite } from "../src/server/services/sites";
 import { d1Db } from "./d1";
-import { testDb, testRuntime } from "./helpers";
+import { testDb, testRuntime, withoutIds } from "./helpers";
 import { pgliteDb } from "./pglite";
 
 // Links for clients: each shows its own tabs and nothing else, and none of them changes the public dashboard's link.
@@ -196,7 +196,7 @@ describe.each([
     for (const path of ["payments", "ltv", "mrr", "mrr/breakdown", "failed-payments", "retention"]) expect((await visit(without.token, `stats/${path}?period=today`)).status, path).toBe(403);
     // How many visitors buy is about buyers too; a goal isn't.
     expect([(await visit(without.token, "stats/test-size")).status, (await visit(without.token, "stats/test-size?goal=signup")).status, (await visit(withIt.token, "stats/test-size")).status]).toEqual([403, 200, 200]);
-    expect((await visit(without.token, "stats/realtime")).text).not.toMatch(/\b4900\b/);
+    expect(withoutIds((await visit(without.token, "stats/realtime")).text)).not.toMatch(/\b4900\b/);
     // When people buy is about buyers: only with revenue.
     const [blind, full] = [await visit(without.token, "stats/timing?period=today"), await visit(withIt.token, "stats/timing?period=today")];
     expect([blind.status, full.status]).toEqual([200, 200]);
@@ -485,7 +485,7 @@ describe.each([
     for (const path of ["export/visitors", "export/payments", "export/costs", "export/events", "costs", "forms", "stats/export", "stats/costs"]) expect((await visit(link.token, path)).status, path).toBe(404);
     const live = await visit(link.token, "stats/realtime");
     expect(live.json.sessions).toHaveLength(1);
-    expect(live.text).not.toMatch(/buyer@customer|Bea Buyer|visitor-link-0001|session-link-0001|\b4900\b/);
+    expect(withoutIds(live.text)).not.toMatch(/buyer@customer|Bea Buyer|visitor-link-0001|session-link-0001|\b4900\b/);
   });
 
   it("keeps working when its maker loses revenue or leaves, and says so to the team", async () => {

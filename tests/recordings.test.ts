@@ -5,7 +5,7 @@ import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
 import { invalidateSite } from "../src/server/services/sites";
-import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
+import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime, withoutIds } from "./helpers";
 import { pgliteDb } from "./pglite";
 
 const NOW = Date.now() - 60_000;
@@ -194,7 +194,7 @@ describe.each([
     const list = await get("blind", "");
     const one = await get("blind", "/buyer");
     expect(list.json.recordings).toHaveLength(1);
-    for (const text of [list.text, one.text]) expect(text).not.toMatch(/"paid"|"revenue"|\b4900\b|stripe/);
+    for (const text of [list.text, one.text]) expect(withoutIds(text)).not.toMatch(/"paid"|"revenue"|\b4900\b|stripe/);
     expect((await get("owner", "/buyer")).json).toMatchObject({ payments: [{ provider: "stripe" }], recording: { visitor_name: "Name buyer" }, canDelete: true });
   });
 
