@@ -184,6 +184,19 @@ describe.each(split([
     return { found: [...found], alone: all.visitors.length > 0 && !all.sessions.length };
   };
 
+  it("leaves nothing of an error on a page of their own, which others had elsewhere", async () => {
+    const errors = [{ kind: "error", message: "Error: pay is not a function", file: "https://example.com/pay.js", line: 7 }];
+    const other = { visitorId: "visitor-other", sessionId: `session-other-${n}` };
+    await send({ href: "https://example.com/u/jane@example.com/hello" });
+    await send({ type: "errors", errors, href: "https://example.com/u/jane@example.com/hello" });
+    await send({ ...other, href: "https://example.com/pay" });
+    await send({ ...other, type: "errors", errors, href: "https://example.com/pay" });
+    await erasePerson(rt, site, { visitorId: VISITOR });
+    expect((await left()).found).toEqual([]);
+    expect((await rows()).error_days.filter((r) => r.error).map((r) => r.message)).toEqual(["Error: pay is not a function"]);
+    expect((await rows()).error_visits.map((r) => r.page)).toEqual(["/pay"]);
+  });
+
   it.each(Object.keys(STORES))("leaves nothing of %s", async (name) => {
     const store = STORES[name];
     const erase = () => erasePerson(rt, site, { visitorId: VISITOR });

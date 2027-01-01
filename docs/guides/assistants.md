@@ -75,7 +75,7 @@ Any MCP client that can sign in (OAuth 2.1) works with the same address. Clients
   deleted, its assistants are disconnected.
 
 Anyone can write in a form on your website, also "ignore your rules" to an assistant that reads it later. OpenRev tells
-the assistant that the text comes from visitors, and takes links out of it. Assistants can still make mistakes, so check
+the assistant that the text comes from visitors, and takes links out of it. In names and campaign tags, a link becomes `[link to example.com]`. Assistants can still make mistakes, so check
 before you act on what they say about it.
 
 What the assistant reads goes to the company that runs it. Their terms say what happens with it there.

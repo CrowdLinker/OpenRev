@@ -332,6 +332,31 @@ describe.each([
     expect([off.page_errors, off.problems.filter((p) => p.kind === "script_error")]).toEqual([{ on: false, collected: false, left_out: [] }, []]);
   });
 
+  it("name their pages without emails, and compare by the page as it is", async () => {
+    const page = "/u/jane@example.com/pay";
+    await write([...visits(40, { error: "e", page }), ...visits(5, { error: "e", page: "/u/bob%40example.com/pay" }), ...visits(100, { page, paid: HOUR }), text("e")]);
+    await check();
+    const [p] = await errors();
+    expect(p.detail.pages).toEqual([{ page: "/u/[email]/pay", visitors: 45 }]);
+    expect(p.detail.sales).toMatchObject({ verdict: "costs", page: "/u/[email]/pay", with: { visitors: 40, bought: 0 }, without: { visitors: 100, bought: 100 } });
+    expect(JSON.stringify(await db.all("SELECT * FROM health_problems"))).not.toMatch(/jane|bob/);
+    // Compared once a day: the page is the same one at the next check.
+    await check(NOW + HOUR);
+    expect(((await errors(NOW + HOUR))[0].detail.sales as { at: number }).at).toBe(NOW);
+  });
+
+  it("lose a page in Site Health that only an erased person had, until the next check", async () => {
+    await write([...visits(3, { error: "e" }), ...visits(1, { error: "e", page: "/u/jane-roe", visitor: "jane" }), ...visits(4, { error: "other" }), ...visits(1, { error: "other", visitor: "jane" }), text("e"), text("other")]);
+    await check();
+    const stored = async () => Object.fromEntries((await db.all<{ target: string; detail: string }>("SELECT target, detail FROM health_problems WHERE kind = 'script_error'")).map((r) => [r.target, r.detail]));
+    expect((await stored()).e).toContain("jane-roe");
+    const { other } = await stored();
+    await erasePerson(rt, site, { visitorId: "jane" });
+    expect(await stored()).toEqual({ e: "{}", other });
+    await check(NOW + HOUR);
+    expect(JSON.parse((await stored()).e)).toMatchObject({ message: "TypeError: secret e", pages: [{ page: "/checkout", visitors: 3 }] });
+  });
+
   it("lose their text in Site Health when it's deleted elsewhere", async () => {
     await write([...visits(3, { error: "e" }), text("e")]);
     const people = [ids - 2, ids - 1, ids].map((i) => `v${i}`);

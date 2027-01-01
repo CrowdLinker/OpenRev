@@ -5,12 +5,13 @@ import type { Database } from "../db/types";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { REVENUE_HIDDEN, REVENUE_HIDDEN_PUBLIC } from "../lib/revenue";
 import { IMPROVEMENTS } from "../lib/test-size";
+import { withoutEmails } from "../lib/plain";
 import { resolveRange } from "../lib/time";
 import { sanitizeGoalName } from "../lib/validate";
 import { rangeNotes } from "../services/rollup-reports";
-import { FilterError, firstDataTimestamp, parseFilters, type StatsQuery } from "../services/stats";
+import { FilterError, firstDataTimestamp, parseFilters, type Dimension, type StatsQuery } from "../services/stats";
 import { testPage, testSizeQuery, testSizeReport } from "../services/test-size";
-import { getMembership, getSite, proxySiteAccess, roleAtLeast, type Role, type Site } from "../services/sites";
+import { getMembership, getSite, proxySiteAccess, roleAtLeast, sharedSections, type Role, type Site } from "../services/sites";
 
 export function fail(status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 429 | 500, message: string): never {
   throw new HTTPException(status, { message });
@@ -80,16 +81,28 @@ export function requireRevenue(c: Context<AppEnv>) {
   if (!c.get("canSeeRevenue")) fail(403, c.get("isPublic") ? REVENUE_HIDDEN_PUBLIC : REVENUE_HIDDEN);
 }
 
-/** Builds the stats query (date range + filters) from request query params. */
-export async function statsQuery(c: Context<AppEnv>, site: Site): Promise<StatsQuery> {
-  return buildStatsQuery(c.get("rt").db, site, c.req.query(), { revenue: c.get("canSeeRevenue") });
+/** Whether this is a share link, which never says who someone is. Only on a demo instance can one have the Visitors tab. */
+export const hidesPeople = (c: Context<AppEnv>) => c.get("isPublic") && !sharedSections(c.get("site").settings, !!c.get("rt").config.demoMode).includes("visitors");
+
+/** What the Revenue tab breaks revenue down by: all that a share link without the Dashboard can be asked about visits. */
+export const REVENUE_DIMENSIONS: readonly Dimension[] = ["channel", "source", "utm_campaign", "country", "entry_page"];
+
+/** Builds the stats query (date range + filters) from request query params, or from `query`. */
+export async function statsQuery(c: Context<AppEnv>, site: Site, query: Record<string, string | undefined> = c.req.query()): Promise<StatsQuery> {
+  const q = await buildStatsQuery(c.get("rt").db, site, query, { revenue: c.get("canSeeRevenue"), hideEmails: hidesPeople(c) });
+  if (c.get("isPublic") && q.filters.some((f) => !REVENUE_DIMENSIONS.includes(f.dim))) {
+    // A filter answers the same question as a table of what it filters by.
+    const tabs = sharedSections(site.settings, !!c.get("rt").config.demoMode);
+    if (!tabs.some((t) => t === "dashboard" || t === "visitors" || t === "recordings")) fail(403, "This public dashboard doesn't share what this filter is about.");
+  }
+  return q;
 }
 
 /**
  * Builds a stats query from plain params (`period`, `from`, `to`, `interval`, `filters`, `filter_*`, `timezone`).
- * `revenue: false` is for viewers who can't see revenue: reports then skip payments.
+ * `revenue: false` is for viewers who can't see revenue: reports then skip payments. `hideEmails` is for share links.
  */
-export async function buildStatsQuery(db: Database, site: Site, q: Record<string, string | undefined>, opts: { revenue: boolean }): Promise<StatsQuery> {
+export async function buildStatsQuery(db: Database, site: Site, q: Record<string, string | undefined>, opts: { revenue: boolean; hideEmails?: boolean }): Promise<StatsQuery> {
   const tz = q.timezone && isTz(q.timezone) ? q.timezone : site.timezone;
   const siteForTz = tz === site.timezone ? site : { ...site, timezone: tz };
   // "All time" starts at the first visit, payment or imported day; without revenue, payments don't move it.
@@ -103,6 +116,7 @@ export async function buildStatsQuery(db: Database, site: Site, q: Record<string
   let filters: StatsQuery["filters"];
   try {
     filters = parseFilters(q);
+    if (opts.hideEmails) filters = filters.map((f) => ({ ...f, values: f.values.map(withoutEmails), hideEmails: true }));
   } catch (err) {
     if (err instanceof FilterError) fail(400, err.message);
     throw err;

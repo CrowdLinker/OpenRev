@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { getPeerIp, publicUrl, type AppEnv } from "../context";
 import type { Database } from "../db/types";
 import { randomId, uuid } from "../lib/ids";
+import { withoutPeople } from "../lib/link-privacy";
 import { goodLinkPassword, hashLinkPassword, PASSWORD_RULE, tryLinkPassword } from "../lib/link-password";
 import { proxyAuthEnabled } from "../lib/proxy-auth";
 import { RateLimiter } from "../lib/rate-limit";
@@ -10,7 +11,7 @@ import { cachedShareStats } from "../lib/share-cache";
 import { clearBadgeCache } from "../services/badge";
 import { countOpen, openLink, SHARE_KEY_HEADER, shareKey, shareKeyFits, siteThroughLink, type OpenLink, type ShareLinkRow } from "../services/share-links";
 import { DEMO_ONLY, effectiveAccess, SHARE_SECTIONS, sharedSections, type AccessProfile, type Site } from "../services/sites";
-import { fail, readJson, requireUser, siteForUser } from "./helpers";
+import { fail, hidesPeople, readJson, requireUser, siteForUser } from "./helpers";
 
 /** Links for clients per website. */
 const MAX_LINKS = 200;
@@ -211,7 +212,14 @@ export async function throughLink(c: Context<AppEnv>, next: () => Promise<void>)
   // The link's own choice: members follow their own "Can see revenue".
   c.set("canSeeRevenue", !link.site.settings.hideRevenue);
   // Share links are public and read-only: viewers of the same link share a briefly cached response (lib/share-cache.ts).
-  return cachedShareStats(c, next, link.stored);
+  const clean = async () => {
+    await next();
+    // All of it, whichever report it is: page addresses, campaign tags, goals, notes. Only a demo's visitors have names there.
+    if (!hidesPeople(c) || !c.res.headers.get("content-type")?.startsWith("application/json")) return;
+    const text = await c.res.clone().text();
+    if (/@|%40/.test(text)) c.res = new Response(JSON.stringify(withoutPeople(JSON.parse(text))), c.res);
+  };
+  return cachedShareStats(c, clean, link.stored);
 }
 
 /** POST /api/share/:token/unlock: the password for a key that the browser sends from then on. No cookie, so it works in a frame too. */

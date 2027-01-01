@@ -110,6 +110,17 @@ jobs:
           pgrep -f qemu-system > /dev/null || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
           timeout 300 adb wait-for-device
           timeout 400 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          # Its network can come half a minute after that, and the tests don't wait for it.
+          if adb shell 'nc --help 2>&1' | grep -qi "not found"; then
+            echo "This Android has no nc to ask with"
+          else
+            reached=
+            for _ in $(seq 1 30); do
+              case "$(timeout 10 adb shell 'printf "GET /e2e/site HTTP/1.0\r\n\r\n" | nc -w 3 10.0.2.2 3999' 2>&1)" in *" 200 "*) reached=1; break ;; esac
+              sleep 2
+            done
+            [ -n "$reached" ] || { echo "::error::The emulator doesn't reach OpenRev, a minute after its start"; exit 1; }
+          fi
           adb shell input keyevent 82
           for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
       - name: Tests on the device

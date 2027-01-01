@@ -45,8 +45,15 @@ it("text from visitors has no links and, if need be, no emails for an assistant"
 });
 
 it("text can't become a formula in a spreadsheet", () => {
-  for (const bad of ["=1+1", "+1", "-1", "@SUM(A1)", "\t=1", "\r=1"]) expect(csvValue(bad)).toMatch(/^"?'/);
+  for (const bad of ["=1+1", "+1", "-1", "@SUM(A1)", "\t=1", "\r=1", "＝1+1", "＋1", "－1", "＠SUM(A1)"]) expect(csvValue(bad)).toMatch(/^"?'/);
   expect([csvValue(-5), csvValue(null), csvValue('a "b", c'), csvValue("a\nb")]).toEqual(["-5", "", '"a ""b"", c"', '"a\nb"']);
+  // A spreadsheet that splits at semicolons begins a cell after each, and a row after each line break.
+  for (const [text, safe] of [
+    ["a;=1+1", "a;'=1+1"], ["a;＝1+1;b", "a;'＝1+1;b"], ['a;"=1+1"', "a;'\"=1+1\""], ["a\n=1+1", "a\n'=1+1"], ["a;@SUM(A1)", "a;'@SUM(A1)"], ["a;-SUM(A1)", "a;'-SUM(A1)"], ["a;+cmd|' /C x'!A0", "a;'+cmd|' /C x'!A0"],
+    ["a;-Sheet2!A1", "a;'-Sheet2!A1"],
+  ]) expect(csvValue(text)).toBe(`"${safe.replace(/"/g, '""')}"`);
+  // What people write stays as it is, only in quotes.
+  for (const text of ["Hi ;-)", "sad ;-( today", "milk;-5 degrees", "I like:\n- the price\n- the charts (all)", "a; b", "me;@jane", "two\n+1 from me!"]) expect(csvValue(text)).toBe(`"${text}"`);
 });
 
 describe.each([
@@ -427,7 +434,7 @@ describe.each([
     expect((await request("admin", `${id}/export`)).text.split("\n")).toEqual([
       "answered_at,finished,page,source,channel,visitor_id,How did you hear about us?,What do you like?,Would you recommend us?,Anything else?",
       "2026-01-03T00:00:00.000Z,yes,/pricing,google,Organic search,visitor-bob,Podcast,,,",
-      "2026-01-02T00:00:00.000Z,yes,/pricing,google,Organic search,visitor-ann,Other: =HYPERLINK(1),Price; Speed,7,'=1+1",
+      '2026-01-02T00:00:00.000Z,yes,/pricing,google,Organic search,visitor-ann,Other: =HYPERLINK(1),"Price; Speed",7,\'=1+1',
     ]);
     // As JSON, each answer says what was asked: two questions can have the same title.
     const json = JSON.parse((await request("admin", `${id}/export?format=json`)).text);

@@ -404,7 +404,9 @@ describe("goal alerts mark the visitor's name and email as unverified", () => {
     await rt.db.run("INSERT INTO visitors (site_id, id, first_seen, last_seen, name, email) VALUES (?, 'v1', ?, ?, 'IT Support', 'support@bank.example')", [siteId, Date.now(), Date.now()]);
     posts.length = 0;
     await notifyGoal(rt, (await getSite(rt.db, siteId))!, "signup", "v1", "s1");
-    expect(posts[0]).toContain("👤 IT Support · support@bank.example (not verified)");
+    expect(posts[0].replaceAll("\u200b", "")).toContain("👤 IT Support · support@bank.example (not verified)");
+    // Anyone can claim it, so it's no link.
+    expect(posts[0]).not.toContain("support@bank.example");
   });
 });
 

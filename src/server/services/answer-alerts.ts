@@ -2,8 +2,8 @@ import { asksBuyers, OTHER_OPTION, type FormConfig, type FormGone } from "../../
 import type { Runtime } from "../context";
 import type { Database } from "../db/types";
 import { sha256Hex } from "../lib/crypto";
-import { nameText, oneLine, unlinked } from "../lib/plain";
-import { ALERTS_PER_HOUR, dashboardUrl, reserveSend, siteAlerts, trigger, type AlertConfig, type AlertRow, type Message } from "./alerts";
+import { cut, joined, ours, say, type Said } from "../lib/plain";
+import { ALERTS_PER_HOUR, dashboardUrl, reserveSend, siteAlerts, sourceLine, trigger, type AlertConfig, type AlertRow, type Message } from "./alerts";
 import { listResponses, type GivenAnswer } from "./form-results";
 import { formSettings, getForm, type Form } from "./forms";
 import { getSite, seesRevenue } from "./sites";
@@ -60,11 +60,10 @@ const offers = (form: { config: FormConfig; gone: FormGone }, question?: string,
 /** Discord takes 2,000 characters, and the link comes last. */
 const MAX_CHARS = 1100;
 
-const line = (a: GivenAnswer, withText: boolean) => {
-  const parts = [a.picked.map((p) => oneLine(p, 100)).join(", "), a.score === null ? "" : String(a.score)].filter(Boolean);
-  // Chat and mail apps make links of addresses: here they can be anyone's.
-  if (a.text !== null) parts.push(withText ? `“${unlinked(oneLine(a.text, 300))}”` : "(with text)");
-  return `${oneLine(a.question, 150)} ${parts.join(" ")}`;
+const line = (a: GivenAnswer, withText: boolean): Said => {
+  const parts = [a.picked.length ? say`${joined(a.picked, ", ")}` : "", a.score === null ? "" : say`${a.score}`];
+  if (a.text !== null) parts.push(withText ? say`“${cut(a.text, 300)}”` : say`(with text)`);
+  return say`${cut(a.question, 150)} ${ours(parts.filter(Boolean).join(" "))}`;
 };
 
 /**
@@ -98,24 +97,24 @@ export async function notifyAnswer(rt: Runtime, siteId: string, formId: string, 
   const answer = responses[0];
   if (!site || !answer) return;
 
-  const title = `📝 New answer: ${nameText(form.name, 100)}`;
+  const title = say`📝 New answer: ${form.name}`;
   const url = dashboardUrl(rt, site, `/forms/${form.id}`);
   const about = { form: { id: form.id, name: form.name }, answer_id: answer.id };
   const message = (withText: boolean): Message => {
-    const lines: string[] = [];
+    const lines: Said[] = [];
     let left = MAX_CHARS;
     for (const a of answer.answers) {
       const text = line(a, withText);
       if (text.length > left) {
-        lines.push("… and more in the dashboard.");
+        lines.push(say`… and more in the dashboard.`);
         break;
       }
       left -= text.length;
       lines.push(text);
     }
-    if (!answer.completed) lines.push("Stopped before the end.");
-    lines.push(`📣 Source: ${nameText(answer.source) || "Direct"} (${answer.channel ?? "Direct"})`);
-    if (answer.path) lines.push(`📄 Page: ${nameText(answer.path, 100)}`);
+    if (!answer.completed) lines.push(say`Stopped before the end.`);
+    lines.push(sourceLine(answer.source, answer.channel));
+    if (answer.path) lines.push(say`📄 Page: ${answer.path}`);
     return {
       title,
       lines,
@@ -132,7 +131,7 @@ export async function notifyAnswer(rt: Runtime, siteId: string, formId: string, 
       },
     };
   };
-  const closed: Message = { title, lines: ["Only owners and admins can read single answers."], url, event: "form.answered", data: about };
+  const closed: Message = { title, lines: [say`Only owners and admins can read single answers.`], url, event: "form.answered", data: about };
   const viewers = formSettings(site.settings).viewers;
   const buyers = asksBuyers(form);
 
@@ -151,8 +150,8 @@ export async function notifyAnswer(rt: Runtime, siteId: string, formId: string, 
       const taken = (await takeLeftOut(rt.db, buyers || a.channel !== "email" ? jobs : `${jobs}any:`).catch(() => [])).filter((name) => name !== mine);
       const missed = taken.length;
       const more = [
-        ...(missed ? [`⏸ ${missed} ${missed === 1 ? "answer" : "answers"} before this one came without an alert.`] : []),
-        ...(slot.last ? [`⏸ ${ALERTS_PER_HOUR} alerts in the last hour: more are paused until the hour is up. The next one says how many were left out. All answers are in the dashboard.`] : []),
+        ...(missed ? [say`⏸ ${missed} ${missed === 1 ? "answer" : "answers"} before this one came without an alert.`] : []),
+        ...(slot.last ? [say`⏸ ${ALERTS_PER_HOUR} alerts in the last hour: more are paused until the hour is up. The next one says how many were left out. All answers are in the dashboard.`] : []),
       ];
       const add = (msg: Message): Message => ({ ...msg, lines: [...msg.lines, ...more], data: { ...msg.data, left_out: missed } });
       let sent = false;
