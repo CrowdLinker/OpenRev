@@ -194,6 +194,39 @@ class ScreensTest : DeviceTest() {
         shot("heatmap-sideways-list")
     }
 
+    /**
+     * One heatmap after another: each is a new web view, and the text of each has to be there for TalkBack. An emulator's web view
+     * sometimes shows the page and says that it's empty. Where that happens, this says how often, and what brings the text back.
+     */
+    @Test fun readsEveryHeatmap() {
+        if (Build.VERSION.SDK_INT < 30) return
+        open()
+        tap("demo")
+        wait("headline")
+        goTo("heatmaps")
+        wait("heatmap-link").click()
+        waitForText("page views. Tap a spot")
+        val silent = mutableListOf<String>()
+        repeat(16) { round ->
+            val (device, views) = if (round % 2 == 0) "Computers " to "2,310" else "Phones " to "1,240"
+            wait(By.textStartsWith(device)).click()
+            fun isThere(seconds: Long) = until(seconds) { this.device.wait(Until.findObject(By.textContains("$views page views. Tap a spot")), 2_000) } != null
+            if (isThere(15)) return@repeat
+            shot("heatmap-silent-$round")
+            val ways = listOf<Pair<String, () -> Unit>>(
+                "waiting" to {},
+                "a tap in it" to { wait("player").click() },
+                "turning the device" to { this.device.setOrientationLeft(); Thread.sleep(3_000); this.device.setOrientationNatural() },
+                "leaving the app and coming back" to { this.device.pressHome(); Thread.sleep(3_000); open() },
+                "opening it again" to { back(); wait("heatmap-link").click(); wait(By.textStartsWith(device)).click() },
+            )
+            val help = ways.firstOrNull { (_, way) -> way(); isThere(8) }
+            silent += "$round ($device): ${help?.first ?: "nothing helped"}"
+        }
+        this.device.unfreezeRotation()
+        assertTrue("${silent.size} of 16 heatmaps had no text. What brought it back: $silent", silent.isEmpty())
+    }
+
     /** Google Play's picture of a recording (scripts/store-pictures.mjs): the real thing, on a screen as high as the other pictures. */
     @Test fun recordingForTheStore() {
         if (Build.VERSION.SDK_INT < 36 || isTablet) return
