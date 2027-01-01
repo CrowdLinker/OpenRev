@@ -260,6 +260,13 @@ describe.each(DB)("recordings and heatmaps on a phone (%s)", (_name, makeDb) => 
     expect(totals.json.data).toMatchObject({ path: "/unsubscribe/[email]", page_views: { all: 61 } });
     for (const { text } of [await call(phone.ann, "/heatmaps"), totals, ...answers]) expect(text).not.toMatch(/anna|bob|example\.org/);
 
+    // The visits to one of them are found by it too.
+    await recorded("a", 1, { page: "/unsubscribe/anna@example.org" });
+    await recorded("b", 1, { page: "/unsubscribe/bob%40example.org" });
+    await recorded("c", 1, { page: "/pricing" });
+    expect(await Promise.all(pages.map((p) => ids(`?page=${p.id}`)))).toEqual([["a"], ["b"], ["c"]]);
+    expect(await ids("?page=nothing")).toEqual([]);
+
     // Only from here, and only for this website.
     const { id } = pages[0];
     await db.run("INSERT INTO site_members (site_id, user_id, role, can_see_revenue, created_at) VALUES ('two', 'ann', 'owner', 1, 0)");

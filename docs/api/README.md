@@ -536,7 +536,7 @@ The newest first. Params, all optional:
 | Param | |
 |---|---|
 | `show` | `all` (default), `paid`, `left` (reached a checkout and didn't pay), `checkout`, `goal`, `errors`, or `trouble` (errors, rage clicks or clicks without effect) |
-| `page` | Visits that saw this page, such as `/pricing` |
+| `page` | Visits that saw this page, such as `/pricing`, or the `id` of a page from `/heatmaps` |
 | `device` | `mobile`, `tablet` or `desktop` |
 | `visitor`, `payment` | One visitor's recordings, or those before a payment, whenever they were |
 | `period`, or `from` and `to` | As in reports |

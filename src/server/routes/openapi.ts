@@ -439,7 +439,7 @@ export function openApiSpec(base: string) {
             "Only for a phone that was connected with “May watch recordings and see heatmaps”, of someone who may do that in the dashboard. Visitors' names and email addresses aren't in it. `paid` and `revenue` (minor units) are left out for keys that can't see revenue, which get a 403 for `show=paid`, `show=left` and `payment`. `on` is false while the website records nothing. Times are in epoch ms.",
           parameters: [
             { name: "show", in: "query", schema: { type: "string", enum: ["all", "paid", "left", "checkout", "goal", "errors", "trouble"], default: "all" }, description: "`left` reached a checkout and didn't pay. `trouble` had errors, rage clicks or clicks without effect." },
-            { name: "page", in: "query", schema: { type: "string" }, description: "Visits that saw this page, such as /pricing." },
+            { name: "page", in: "query", schema: { type: "string" }, description: "Visits that saw this page, such as /pricing, or the `id` of a page from `/heatmaps`." },
             { name: "device", in: "query", schema: { type: "string", enum: ["desktop", "mobile", "tablet"] } },
             { name: "visitor", in: "query", schema: { type: "string" }, description: "One visitor's recordings, whenever they were." },
             { name: "payment", in: "query", schema: { type: "string" }, description: "The visits before this payment, whenever they were." },

@@ -62,9 +62,12 @@ export function addV1WatchRoutes(
     const device = oneOf("device", get("device"), DEVICES);
     const show = oneOf("show", get("show"), SHOWS) ?? "all";
     if (!revenue && (show === "paid" || show === "left" || payment)) fail(403, "Revenue is hidden for you, and who paid with it");
-    const { db } = c.get("rt");
+    const rt = c.get("rt");
+    const { db } = rt;
     const q = await buildStatsQuery(db, site, range, { revenue });
-    const found = await listRecordings(db, q, { show, page, visitor, payment, device }, { revenue, offset, limit: Math.min(limit || PAGE, MOST) });
+    // A path begins with a slash, an `id` from the list of heatmaps never does.
+    const path = page && !page.startsWith("/") ? ((await pageOfId(rt, site, page)) ?? page) : page;
+    const found = await listRecordings(db, q, { show, page: path, visitor, payment, device }, { revenue, offset, limit: Math.min(limit || PAGE, MOST) });
     if (!found || found === "too_many") fail(400, "Too many filters");
     return ok(c, withoutPeople(found.recordings.map(shown)), { on: replaySettings(site.settings).enabled, more: found.more, currency: site.currency, range: rangeInfo(q, "payments") });
   });
