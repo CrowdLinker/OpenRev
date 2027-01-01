@@ -207,11 +207,14 @@ class ScreensTest : DeviceTest() {
         wait("heatmap-link").click()
         waitForText("page views. Tap a spot")
         val silent = mutableListOf<String>()
-        repeat(16) { round ->
+        var opened = 0
+        // Each silent one takes a minute or more. Four are enough to know.
+        while (opened < 50 && silent.size < 4) {
+            val round = opened++
             val (device, views) = if (round % 2 == 0) "Computers " to "2,310" else "Phones " to "1,240"
             wait(By.textStartsWith(device)).click()
             fun isThere(seconds: Long) = until(seconds) { this.device.wait(Until.findObject(By.textContains("$views page views. Tap a spot")), 2_000) } != null
-            if (isThere(15)) return@repeat
+            if (isThere(15)) continue
             shot("heatmap-silent-$round")
             val ways = listOf<Pair<String, () -> Unit>>(
                 "waiting" to {},
@@ -224,7 +227,7 @@ class ScreensTest : DeviceTest() {
             silent += "$round ($device): ${help?.first ?: "nothing helped"}"
         }
         this.device.unfreezeRotation()
-        assertTrue("${silent.size} of 16 heatmaps had no text. What brought it back: $silent", silent.isEmpty())
+        assertTrue("${silent.size} of $opened heatmaps had no text. What brought it back: $silent", silent.isEmpty())
     }
 
     /** Google Play's picture of a recording (scripts/store-pictures.mjs): the real thing, on a screen as high as the other pictures. */
