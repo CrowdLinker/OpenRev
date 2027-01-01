@@ -27,10 +27,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.crowdlinker.openrev.kit.Account
 import com.crowdlinker.openrev.kit.DeviceKind
 import com.crowdlinker.openrev.kit.Endpoints
+import com.crowdlinker.openrev.kit.HeatmapPages
 import com.crowdlinker.openrev.kit.NoAnswer
 import com.crowdlinker.openrev.kit.PairingLink
 import com.crowdlinker.openrev.kit.Period
 import com.crowdlinker.openrev.kit.ReportDimension
+import com.crowdlinker.openrev.kit.Request
 import com.crowdlinker.openrev.kit.Response
 import com.crowdlinker.openrev.kit.Transport
 import com.crowdlinker.openrev.kit.demo.DemoTransport
@@ -420,11 +422,39 @@ class FlowTest {
         }
     }
 
+    /** Two pages can read the same: each opens its own heatmap. */
+    @Test fun opensPagesWithAHiddenAddress() {
+        val asked = mutableListOf<String>()
+        val visits = mutableListOf<String>()
+        val pages = listOf("first", "second").joinToString(",") { """{"id":"$it","path":"/bye/[email]","page_views":61,"few":false}""" }
+        val transport = Transport { request ->
+            when {
+                "/heatmaps/page" in request.url -> {
+                    asked += request.url
+                    DemoTransport.shared.send(Request(request.url.replace(Regex("page=(first|second)"), "path=%2Fpricing"), request.method, request.headers, request.body))
+                }
+                "/recordings" in request.url && "page=" in request.url -> DemoTransport.shared.send(request).also { visits += request.url }
+                "/heatmaps" in request.url -> Response(200, """{"status":"success","data":{"on":true,"pages":[$pages]}}""".encodeToByteArray())
+                else -> DemoTransport.shared.send(request)
+            }
+        }
+        changing(transport).run {
+            tap("section-more")
+            tap("place-heatmaps")
+            rule.onAllNodesWithTag("heatmap-link")[1].performScrollTo().performClick()
+            wait("device")
+            assertTrue("$asked", asked.isNotEmpty() && asked.all { "page=second" in it && "path=" !in it })
+            tap("watch-visits")
+            rule.onNodeWithText("Visits that saw /bye/[email]").assertIsDisplayed()
+            assertTrue("$visits", visits.isNotEmpty() && visits.all { "page=second" in it })
+        }
+    }
+
     /** Where phones weren't recorded, the other devices are one tap away. */
     @Test fun offersOtherDevices() {
         demo().run {
             window.section = AppSection.MORE
-            window.go(Route.Visits("/nowhere", DeviceKind.DESKTOP))
+            window.go(Route.Visits(HeatmapPages.Address("/nowhere"), DeviceKind.DESKTOP))
             settle()
             rule.onNodeWithText("No recordings from computers").assertIsDisplayed()
             tap("all-devices")

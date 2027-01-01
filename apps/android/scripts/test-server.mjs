@@ -300,6 +300,8 @@ function fillWatched(id, hour, visitors) {
       },
     });
     db.prepare("UPDATE sessions SET device = 'mobile' WHERE site_id = ? AND id = ?").run(id, visit.id);
+    // So that the heatmap's page has a visit to watch.
+    if (n === 1) insert({ table: "events", row: { id: "watched-pricing", site_id: id, session_id: visit.id, visitor_id: visitors[n], ts: start, type: "pageview", path: "/pricing", hostname: "" } });
   });
   const { places, picture } = read("heatmaps/pricing-mobile.json");
   const day = Math.floor(now / 86_400_000) * 86_400_000;

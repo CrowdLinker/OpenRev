@@ -70,11 +70,17 @@ data class RecordingState(val isOn: Boolean, val hasAny: Boolean) {
 
 /** Pages that have a heatmap. */
 data class HeatmapPages(val isOn: Boolean, val pages: List<Page>) {
-    data class Page(val path: String, val views: Long, /** Too few views to tell much. */ val isFew: Boolean)
+    data class Page(val address: Address, val views: Long, /** Too few views to tell much. */ val isFew: Boolean)
+
+    /**
+     * @param path to show. Two pages can have the same one, as an email address in it reads `[email]`.
+     * @param id to ask for the page by. Servers up to 0.6.0 have none, and are asked by the path.
+     */
+    data class Address(val path: String, val id: String? = null)
 
     companion object {
         fun read(json: JsonElement): HeatmapPages =
-            json.asObject().let { c -> HeatmapPages(c.flag("on"), c.list("pages") { Page(it.required("path"), it.count("page_views") ?: 0, it.flag("few")) }) }
+            json.asObject().let { c -> HeatmapPages(c.flag("on"), c.list("pages") { Page(Address(it.required("path"), it.text("id")), it.count("page_views") ?: 0, it.flag("few")) }) }
     }
 }
 

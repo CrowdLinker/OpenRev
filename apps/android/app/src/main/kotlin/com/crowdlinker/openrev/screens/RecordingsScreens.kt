@@ -141,7 +141,7 @@ private fun WatchProblem(problem: LoadProblem, modifier: Modifier = Modifier) {
  * @param page only visits that saw it.
  */
 @Composable
-fun RecordingsScreen(page: String? = null, from: DeviceKind? = DeviceKind.MOBILE) {
+fun RecordingsScreen(page: HeatmapPages.Address? = null, from: DeviceKind? = DeviceKind.MOBILE) {
     val site = LocalSite.current
     val settings = LocalSettings.current
     val sees = LocalApp.current.seesRevenue(site)
@@ -160,7 +160,7 @@ fun RecordingsScreen(page: String? = null, from: DeviceKind? = DeviceKind.MOBILE
         "Recordings", "recordings", Controls(hasFilters = false),
         header = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Footnote(if (page != null) "Visits that saw $page" else "What people did on your website, as if you looked over their shoulder. What they typed is hidden.")
+                Footnote(if (page != null) "Visits that saw ${page.path}" else "What people did on your website, as if you looked over their shoulder. What they typed is hidden.")
                 if (isOn == false && hasAny) Footnote("Recordings are off now, so there are no new ones. $TURN_ON")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Choice(listOf(null, DeviceKind.MOBILE, DeviceKind.DESKTOP, DeviceKind.TABLET), device, { it?.plural?.replaceFirstChar(Char::uppercase) ?: "All devices" }, R.drawable.ic_phone, "device") { device = it }
@@ -340,9 +340,9 @@ fun HeatmapsScreen() {
                     !all.isOn && all.pages.isEmpty() -> EmptyReport("Heatmaps are off", TURN_ON, Place.HEATMAPS.icon)
                     all.pages.isEmpty() -> EmptyReport("Nothing measured in this period", "A page shows up here when people have looked at it.", Place.HEATMAPS.icon)
                     else -> LinedLinks(all.pages) { page ->
-                        LinkRow(Route.Heat(page.path), Modifier.testTag("heatmap-link")) {
+                        LinkRow(Route.Heat(page.address), Modifier.testTag("heatmap-link")) {
                             Column(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(3.dp)) {
-                                Text(page.path, color = palette.primary, style = Type.subheadline.medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(page.address.path, color = palette.primary, style = Type.subheadline.medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 val views = if (page.views == 1L) "1 page view" else "${formats.count(page.views)} page views"
                                 Text(if (page.isFew) "$views · too few to tell much" else views, color = palette.secondary, style = Type.footnote)
                             }
@@ -356,19 +356,19 @@ fun HeatmapsScreen() {
 
 /** One page's heatmap, first for phones. */
 @Composable
-fun HeatmapScreen(path: String) {
+fun HeatmapScreen(page: HeatmapPages.Address) {
     val site = LocalSite.current
     val formats = LocalFormats.current
     val go = LocalGo.current
     var device by keep("device") { mutableStateOf(DeviceKind.MOBILE) }
-    val state = keep("heatmap") { Reading<Heatmap>() }.read(Endpoints.heatmap(path, site.scope(LocalSettings.current.period), device))
+    val state = keep("heatmap") { Reading<Heatmap>() }.read(Endpoints.heatmap(page, site.scope(LocalSettings.current.period), device))
     val map = state.value
     FullPage(
-        path, "heatmap",
+        page.path, "heatmap",
         header = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Segments(DeviceKind.entries.sortedBy { it != DeviceKind.MOBILE }, device, { kind -> DeviceName.of(kind.code) + "s" + (map?.devices?.get(kind)?.let { " ${formats.count(it)}" } ?: "") }, Modifier.widthIn(max = 480.dp).testTag("device")) { device = it }
-                TextAction("Watch visits to this page", { go(Route.Visits(path, device)) }, Modifier.testTag("watch-visits"), Type.subheadline.medium)
+                TextAction("Watch visits to this page", { go(Route.Visits(page, device)) }, Modifier.testTag("watch-visits"), Type.subheadline.medium)
             }
         },
     ) {

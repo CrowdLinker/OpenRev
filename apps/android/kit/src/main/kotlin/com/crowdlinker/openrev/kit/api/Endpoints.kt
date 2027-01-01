@@ -181,9 +181,9 @@ object Endpoints {
     fun recordingState(websiteId: String?) =
         Endpoint("recordings", item("websiteId", websiteId) + item("period", "all") + item("limit", "1"), isWhole = true, isPrivate = true, read = RecordingState::read)
 
-    fun recordings(scope: Scope, show: Recording.Show = Recording.Show.ALL, device: DeviceKind? = null, page: String? = null, limit: Int = 30, offset: Int = 0) =
+    fun recordings(scope: Scope, show: Recording.Show = Recording.Show.ALL, device: DeviceKind? = null, page: HeatmapPages.Address? = null, limit: Int = 30, offset: Int = 0) =
         Endpoint(
-            "recordings", scope.unfiltered.parameters + item("show", show.code) + item("device", device?.code) + item("page", page) + item("limit", "$limit") + item("offset", "$offset"),
+            "recordings", scope.unfiltered.parameters + item("show", show.code) + item("device", device?.code) + item("page", page?.let { it.id ?: it.path }) + item("limit", "$limit") + item("offset", "$offset"),
             isPrivate = true,
         ) { Rows.read(it, Recording::read) }
 
@@ -195,8 +195,8 @@ object Endpoints {
     fun heatmapPages(scope: Scope) = Endpoint("heatmaps", scope.unfiltered.parameters, isPrivate = true, read = HeatmapPages::read)
 
     /** Without a device it's about phones, or the device with the most page views. */
-    fun heatmap(path: String, scope: Scope, device: DeviceKind? = null) =
-        Endpoint("heatmaps/page", scope.unfiltered.parameters + item("path", path) + item("device", device?.code), isPrivate = true, read = Heatmap::read)
+    fun heatmap(page: HeatmapPages.Address, scope: Scope, device: DeviceKind? = null) =
+        Endpoint("heatmaps/page", scope.unfiltered.parameters + (if (page.id != null) item("page", page.id) else item("path", page.path)) + item("device", device?.code), isPrivate = true, read = Heatmap::read)
 
     /** The sections this server brings along, for this person. Most have none. */
     fun sections(websiteId: String?) = Endpoint("sections", item("websiteId", websiteId), isPrivate = true) { Rows.read(it, ServerSection::read) }

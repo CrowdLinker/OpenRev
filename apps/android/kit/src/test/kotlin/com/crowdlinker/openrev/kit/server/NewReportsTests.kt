@@ -10,6 +10,7 @@ import com.crowdlinker.openrev.kit.FormResults
 import com.crowdlinker.openrev.kit.FormSummary
 import com.crowdlinker.openrev.kit.HealthLevel
 import com.crowdlinker.openrev.kit.HealthReport
+import com.crowdlinker.openrev.kit.HeatmapPages
 import com.crowdlinker.openrev.kit.InstallGroup
 import com.crowdlinker.openrev.kit.LoadProblem
 import com.crowdlinker.openrev.kit.NoteEffect
@@ -229,7 +230,7 @@ class NewReportsTests {
     fun recordingsAndHeatmaps() = runBlocking {
         for (token in listOf(server.ownerToken, server.phoneToken, server.lookingToken)) {
             val client = server.client(token)
-            for (endpoint in listOf(Endpoints.recordings(scope), Endpoints.recordingState(site), Endpoints.recording("watched-1", site), Endpoints.heatmap("/pricing", scope))) {
+            for (endpoint in listOf(Endpoints.recordings(scope), Endpoints.recordingState(site), Endpoints.recording("watched-1", site), Endpoints.heatmap(HeatmapPages.Address("/pricing"), scope))) {
                 try {
                     client.load(endpoint)
                     fail("It was shown")
@@ -250,8 +251,13 @@ class NewReportsTests {
         assertEquals(listOf("watched-1"), phone.get(Endpoints.recordingsOf(detail.recording.visitorId!!, site)).items.map { it.id })
         for (part in 1..detail.parts) assertEquals(0x1f, phone.file(RemoteFile.part("watched-1", part, site)).first().toInt())
 
-        assertEquals(listOf("/pricing"), phone.get(Endpoints.heatmapPages(scope)).pages.map { it.path })
-        val map = phone.get(Endpoints.heatmap("/pricing", scope))
+        val page = phone.get(Endpoints.heatmapPages(scope)).pages.single().address
+        assertEquals("/pricing", page.path)
+        val map = phone.get(Endpoints.heatmap(page, scope))
+        // The same visits, whether the server names the page by an id or by its address.
+        val visits = phone.get(Endpoints.recordings(scope, page = HeatmapPages.Address("/pricing"))).items.map { it.id }
+        assertTrue(visits.isNotEmpty())
+        assertEquals(visits, phone.get(Endpoints.recordings(scope, page = page)).items.map { it.id })
         assertEquals(DeviceKind.MOBILE, map.device)
         assertEquals(200L, map.views)
         assertEquals(0L, map.devices[DeviceKind.TABLET])

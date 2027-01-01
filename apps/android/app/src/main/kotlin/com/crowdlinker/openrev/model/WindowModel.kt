@@ -18,6 +18,7 @@ import com.crowdlinker.openrev.kit.DeviceKind
 import com.crowdlinker.openrev.kit.Filter
 import com.crowdlinker.openrev.kit.Funnel
 import com.crowdlinker.openrev.kit.Granularity
+import com.crowdlinker.openrev.kit.HeatmapPages
 import com.crowdlinker.openrev.kit.Note
 import com.crowdlinker.openrev.kit.PairingLink
 import com.crowdlinker.openrev.kit.Period
@@ -61,8 +62,8 @@ sealed interface Route {
     data class Watch(val recording: String) : Route
 
     /** Recorded visits that saw this page. */
-    data class Visits(val page: String, val device: DeviceKind) : Route
-    data class Heat(val page: String) : Route
+    data class Visits(val page: HeatmapPages.Address, val device: DeviceKind) : Route
+    data class Heat(val page: HeatmapPages.Address) : Route
     data class BeforeAndAfter(val note: Note) : Route
 }
 
