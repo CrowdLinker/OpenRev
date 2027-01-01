@@ -319,15 +319,34 @@ describe.each([
     it("are only changes: nothing else about the test, no code, and why something isn't possible", async () => {
       const { id } = await make({ pages: ["/pricing"] });
       const key = await keyFor(id);
-      await edit({ key, changes: text("<img src=x onerror=alert(1)>"), name: "Mine", pages: [], status: "live", weeks: 8 });
+      await edit({ key, changes: text("3 < 4 & 5"), name: "Mine", pages: [], status: "live", weeks: 8 });
       const { test } = (await call("owner", "GET", `/${id}`)).json;
       // Text stays text.
-      expect(test).toMatchObject({ name: "Pricing", status: "draft", config: { pages: ["/pricing"], weeks: 2, changes: text("<img src=x onerror=alert(1)>") } });
-      for (const changes of [{ html: "<b>" }, { parts: [{ is: "text", at: ["h1"], was: "a", to: "b" }] }, { page: "https://elsewhere.com" }]) {
+      expect(test).toMatchObject({ name: "Pricing", status: "draft", config: { pages: ["/pricing"], weeks: 2, changes: text("3 < 4 & 5") } });
+      for (const changes of [text("<img src=x onerror=alert(1)>"), text("{{ 1 }}"), { html: "<b>" }, { parts: [{ is: "text", at: ["h1"], was: "a", to: "b" }] }, { page: "https://elsewhere.com" }]) {
         const { status, json } = await edit({ key, changes });
         expect([status, typeof json.error]).toEqual([400, "string"]);
       }
       for (const body of ["", "no", "null", "[]", "7", JSON.stringify({ key, changes: text("a\u0000b") }), "x".repeat(300_000)]) expect((await edit(body)).status, body.slice(0, 20)).toBeGreaterThanOrEqual(400);
+    });
+
+    it("that a website could read as code neither start nor reach a page, when they were saved before that was refused", async () => {
+      const started = await make({ pages: ["/pricing"] });
+      const key = await keyFor(started.id);
+      await edit({ key, changes: text("New") });
+      await edit({ key, checked: text("New") });
+      const code = async (id: string) => db.run("UPDATE tests SET config = ? WHERE id = ?", [JSON.stringify({ ...JSON.parse((await db.first<{ config: string }>("SELECT config FROM tests WHERE id = ?", [id]))!.config), changes: text("{{ 1 }}") }), id]);
+      const good = (await db.first<{ config: string }>("SELECT config FROM tests WHERE id = ?", [started.id]))!.config;
+      await code(started.id);
+      const { updated_at } = (await call("owner", "GET", `/${started.id}`)).json.test;
+      expect(await startAt(started.id, updated_at)).toMatchObject({ status: 400, json: { error: expect.stringContaining("read as code") } });
+      await db.run("UPDATE tests SET config = ? WHERE id = ?", [good, started.id]);
+      expect((await startAt(started.id, updated_at)).status).toBe(200);
+      expect(await live()).toHaveLength(1);
+      // What websites get is stored with the website.
+      await db.run("UPDATE sites SET settings = REPLACE(settings, ?, ?) WHERE id = 'site'", ['"to":"New"', '"to":"{{ 1 }}"']);
+      invalidateSite("site");
+      expect(await live()).toEqual([]);
     });
 
     it("need a key for this draft, and only owners and admins get one", async () => {
