@@ -121,16 +121,21 @@ private class Stage {
     private var view: WebView? = null
     private var isOpen = false
 
+    /** The app was left, perhaps before the page was there to hear it. */
+    private var isAway = false
+
     fun say(script: String) {
         if (isOpen) view?.evaluateJavascript(script, null)
     }
 
     fun pause() {
+        isAway = true
         say("openrevPlayer.pause()")
         view?.onPause()
     }
 
     fun resume() {
+        isAway = false
         view?.onResume()
     }
 
@@ -196,6 +201,7 @@ private class Stage {
                     isOpen = true
                     val extras = ""","currency":${JsonPrimitive(playing.currency)},"theme":"${if (isDark) "dark" else "light"}","address":${JsonPrimitive(client.address.url)}"""
                     say("""openrevPlayer.open({"kind":"${playing.kind}","data":${playing.data.json}$extras})""")
+                    if (isAway) say("openrevPlayer.pause()")
                     tell(PlayerState.PLAYING)
                 }
                 "file" -> (said["name"] as? JsonPrimitive)?.contentOrNull?.let { name ->
