@@ -18,7 +18,7 @@ import { getForm } from "../services/forms";
 import { installGroup, installReport } from "../services/installs";
 import { failedGroup, failedReport } from "../services/failed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
-import { tracedRevenue } from "../services/traced";
+import { inWords, tracedRevenue } from "../services/traced";
 import { AI_PAGE_SORTS, aiPages } from "../services/ai-pages";
 import { listNotes, noteEffect } from "../services/before-after";
 import { crawlerReport } from "../services/crawlers";
@@ -160,7 +160,7 @@ const TOOLS = [
   {
     name: "get_revenue_traced",
     description:
-      "How much of a period's revenue is credited to a visit (rate, 0 to 1), for first payments and renewals apart, and why the rest isn't, per reason and provider. left_out has the sales no set-up could have traced. Filters don't apply.",
+      "How much of a period's revenue is credited to a visit (rate, 0 to 1), for first payments and renewals apart, and why the rest isn't, per reason and provider: label, why and fix say it in the dashboard's words, and guide is the page that says more (null when there's none). left_out has the sales no set-up could have traced. Filters don't apply.",
     inputSchema: { type: "object", properties: { ...websiteProp, period: rangeProps.period, from: rangeProps.from, to: rangeProps.to } },
   },
   {
@@ -490,7 +490,7 @@ async function siteTool(rt: Runtime, key: ApiKeyAuth, name: string, args: Args, 
     case "get_failed_payments":
       return { range: rangeInfo(q, "payments"), ...money, ...(await failedReport(rt.db, q, failedGroup(args.group_by), { limit: Number(args.limit) || undefined })) };
     case "get_revenue_traced":
-      return { range: rangeInfo(q, "payments"), ...money, ...(await tracedRevenue(rt.db, q)) };
+      return { range: rangeInfo(q, "payments"), ...money, ...inWords(await tracedRevenue(rt.db, q)) };
     case "get_app_installs":
       return { range: rangeInfo(q, "payments"), ...money, ...(await installReport(rt.db, q, installGroup(args.group_by))) };
     case "get_search_keywords": {
