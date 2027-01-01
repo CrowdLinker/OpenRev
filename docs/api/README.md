@@ -299,7 +299,7 @@ Each row has a `value` and these numbers, amounts in minor units. `total` has th
 
 - `rate`: from 0 to 1, or `null` without revenue. It's `traced_revenue` divided by `revenue`. `payments` is how many sales that covers.
 - `first_payments` and `renewals`: the same four fields for each.
-- `reasons`: what isn't traced, per `reason` ([the values](../revenue/README.md#why-a-payment-has-no-source)) and `provider`, with `revenue` and `payments`. Each also has the dashboard's words: `label` (short), `why` (what happened) and `fix` (what to do about the next sales). Show these in your app, so that it has words for new reasons too.
+- `reasons`: what isn't traced, per `reason` ([the values](../revenue/README.md#why-a-payment-has-no-source)) and `provider`, with `revenue` and `payments`. Each also has the dashboard's words: `label` (short), `why` (what happened) and `fix` (what to do about the next sales). `guide` is the full address of the page that says more, or `null` when there's none. Show these in your app, so that it has words for new reasons too.
 - `left_out`: the sales the rate leaves out, each with `revenue` and `payments`: `before_openrev`, `outside_website`, `set_by_hand` and `not_checked`.
 
 Refunds don't count, and filters don't apply. Public share links don't have this report.

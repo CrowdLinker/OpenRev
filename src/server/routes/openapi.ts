@@ -233,7 +233,7 @@ export function openApiSpec(base: string) {
         get: {
           summary: "Revenue traced: how much of the revenue is credited to a visit, and why the rest isn't",
           description:
-            "Covers first payments and renewals, not refunds. `rate` (0 to 1, null without revenue) leaves out the sales in `left_out`: `before_openrev` (made before the first visit OpenRev saw, or renewals of subscriptions that started before it), `outside_website` (an invoice, a point of sale, an order made by hand), `set_by_hand` (the owner named the source or picked the visit) and `not_checked` (older payments OpenRev hasn't looked at yet). `reasons` lists what isn't traced per `match_reason` and provider, in the dashboard's words too: `label` (short), `why` (what happened) and `fix` (what to do about the next sales). Show these, as new reasons can come. Filters don't apply.",
+            "Covers first payments and renewals, not refunds. `rate` (0 to 1, null without revenue) leaves out the sales in `left_out`: `before_openrev` (made before the first visit OpenRev saw, or renewals of subscriptions that started before it), `outside_website` (an invoice, a point of sale, an order made by hand), `set_by_hand` (the owner named the source or picked the visit) and `not_checked` (older payments OpenRev hasn't looked at yet). `reasons` lists what isn't traced per `match_reason` and provider, in the dashboard's words too: `label` (short), `why` (what happened) and `fix` (what to do about the next sales). `guide` is the address of the page that says more, or `null`. Show these, as new reasons can come. Filters don't apply.",
           parameters: rangeParams,
           responses: ok("Revenue traced"),
         },
