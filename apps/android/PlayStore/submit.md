@@ -4,19 +4,46 @@ Every click in the [Play Console](https://play.google.com/console), in order, wi
 
 The values come from [texts.json](texts.json). To change one, change it there and run `node apps/android/scripts/store-texts.mjs page`, which puts it in here.
 
-You need the account owner, or somebody with the Admin permission. Steps 1 and 2 can take days, so do them first. Nobody sees the app before step 9.
+You need the account owner, or somebody with the Admin permission. Step 1 can take days, or weeks without a D-U-N-S number, so begin with it. Nobody sees the app before step 9.
 
 ## 1. Your account, once
 
-Open **Settings** or **Manage account**, then **Account details**:
+If you have an account that works, go to [Check an account](#check-an-account). If Google closed yours because nobody used it, you need a new one. Google says that [such a closing doesn't keep you from making another account](https://support.google.com/googleplay/android-developer/answer/9899234). It doesn't say whether the same Google account can do it, so try yours first. The old fee isn't paid back.
 
-1. **Account type.** It should say Organization. If it says Personal, stop and [read this first](https://support.google.com/googleplay/android-developer/answer/13634885): it can become an organization, but never go back. A personal account from after November 13, 2023 first needs [a closed test with 12 testers for 14 days](https://support.google.com/googleplay/android-developer/answer/14151465).
-2. **Legal name, address and D-U-N-S number** of the company are right. They show on Google Play.
-3. **Contact email and phone** are verified, both those for Google and those that Google Play shows.
-4. **Open verifications.** Google shows them on the Play Console's home page. Without them it may remove the developer profile and its apps.
-5. **Trader status.** A company that publishes an app as part of its business is most likely a trader in the EU, but you decide that yourself. Google Play shows it there and in the UK.
+### Make a new one
 
-Also look for an email from Google about closing an account that isn't used.
+Have these ready. The name and address have to be **exactly the same** everywhere: at Dun & Bradstreet, in the Google payments profile and on the documents.
+
+- **The D-U-N-S number** of the company. [Look it up, or ask for one](https://www.dnb.com/duns/get-a-duns.html). It's free, and a new one can take 30 days or more. Without it there's no organization account.
+- **A document that shows the company is registered**, such as its certificate of incorporation. [Google's list](https://support.google.com/googleplay/android-developer/answer/15633622) depends on the country: choose yours at the bottom of that page.
+- **A photo ID** of somebody who may act for the company: valid, in color, and a photo of the document itself, not of a copy.
+- **A credit or debit card** for 25 US dollars, once. Prepaid cards don't work.
+- **An email address on the company's own domain and a phone number that people may see**, and both again for Google, which stay private.
+- **The company's website and its public phone number.**
+
+Then, in this order:
+
+1. **The website.** Add it to [Search Console](https://search.google.com/search-console) with the same Google account that you'll use for Google Play. Google then [confirms it by itself](https://support.google.com/googleplay/android-developer/answer/13205715). With another account, the website's owner there has to agree.
+2. **Sign up** at https://play.google.com/console/signup. Accept the agreement and pay.
+3. **Account type: Organization.** It can't be changed later. Only [personal accounts](https://support.google.com/googleplay/android-developer/answer/14151465) from after November 13, 2023 need a closed test with 12 testers for 14 days first. An organization doesn't.
+4. **Payments profile:** choose the company's, or make one of the type Organization with the D-U-N-S number.
+5. **Documents:** upload what the Play Console's home page asks for. Google says that checking them may take a few days, and writes an email when it's done.
+6. **Website:** in **Manage account**, **Account details**, send the request to confirm it.
+7. **Phone numbers:** they can be confirmed [only after the documents and the website](https://support.google.com/googleplay/android-developer/answer/10841920). A code comes by text message or call.
+
+**What everybody can see on Google Play afterwards:** the developer name, which you choose, and the company's legal name, address, D-U-N-S number, developer email and developer phone number. In the EU and the UK also whether you're a trader.
+
+Sign in now and then, also after the app is out. Google closes accounts that nobody uses.
+
+### Check an account
+
+Open **Manage account**, **Account details**:
+
+1. **Account type** says Organization. If it says Personal, [read this first](https://support.google.com/googleplay/android-developer/answer/13634885).
+2. **Legal name, address and D-U-N-S number** of the company are right.
+3. **Contact email and phone** are confirmed, both those for Google and those that Google Play shows.
+4. **Nothing is open** on the home page. Without what it asks for, Google may remove the developer profile and its apps.
+5. **Trader status.** A company that publishes an app as part of its business is most likely a trader in the EU, but you decide that yourself.
 
 ## 2. The privacy policy
 
