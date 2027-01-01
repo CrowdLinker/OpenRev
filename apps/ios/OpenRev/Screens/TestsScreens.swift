@@ -133,7 +133,7 @@ struct TestScreen: View {
         }
         .environment(\.currency, reading.currency)
         .reading(reading, .test(key, websiteID: site.websiteID))
-        .onChange(of: reading.value?.test, initial: true) { _, test in if let test { app.opened(test) } }
+        .onChange(of: reading.value?.test, initial: true) { _, test in if let test { app.opened(test, in: site) } }
         .accessibilityIdentifier("test")
     }
 

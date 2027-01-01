@@ -34,7 +34,9 @@ jobs:
       # A green run must have run the tests against the server, not skipped them.
       - run: |
           swift build --package-path apps/ios/OpenRevKit --build-tests
-          node apps/ios/scripts/test-server.mjs --run "swift test --package-path apps/ios/OpenRevKit" 2>&1 | tee tests.log
+          # Not at the same time: computing the demo takes every processor, and OpenRev then answers too late.
+          swift test --skip-build --package-path apps/ios/OpenRevKit --skip ServerTests
+          node apps/ios/scripts/test-server.mjs --run "swift test --skip-build --package-path apps/ios/OpenRevKit --filter ServerTests" 2>&1 | tee tests.log
           ! grep -E "skipped" tests.log
 
   app:

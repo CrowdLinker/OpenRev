@@ -103,6 +103,14 @@ struct SiteLayout: View {
     @State private var watch = Watch()
 
     var body: some View {
+        layout
+            // An older server doesn't have every screen.
+            .onChange(of: watch.missing) { _, missing in if missing.contains(window.section) { window.section = .today } }
+            .onChange(of: watch.serverSections, leaveMissingSection)
+    }
+
+    /// In two steps: as one it's too much for the compiler.
+    private var layout: some View {
         Group { if width == .compact { PhoneLayout() } else { PadLayout() } }
             .environment(watch)
             .reading(watch.health, .health(websiteID: site.websiteID), every: .seconds(300))
@@ -110,12 +118,12 @@ struct SiteLayout: View {
             .reading(watch.forms, .forms(websiteID: site.websiteID))
             .reading(watch.recordings, .recordings(site.scope(.today), limit: 1))
             .reading(watch.sections, .sections(websiteID: site.websiteID), every: .seconds(300))
-            // An older server doesn't have every screen.
-            .onChange(of: watch.missing) { _, missing in if missing.contains(window.section) { window.section = .today } }
-            // A section of the server's that's no longer there, or not for this person.
-            .onChange(of: watch.sections.value) { _, sections in
-                if window.section == .server, let sections, !sections.items.contains(where: { $0.id == window.server?.id }) { window.section = .today }
-            }
+    }
+
+    /// A section of the server's that's no longer there, or not for this person.
+    private func leaveMissingSection() {
+        guard window.section == .server, watch.sections.value != nil else { return }
+        if !watch.serverSections.contains(where: { $0.id == window.server?.id }) { window.section = .today }
     }
 }
 

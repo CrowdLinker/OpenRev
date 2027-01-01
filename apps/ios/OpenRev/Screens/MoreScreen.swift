@@ -76,11 +76,12 @@ struct PlaceScreen: View {
 
 /// On Today, and only when there is something. Never more than one: the worst, and how many others.
 struct AttentionCard: View {
+    @Environment(\.site) private var site
     @Environment(Watch.self) private var watch
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        let all = watch.attention(opened: app.openedTests)
+        let all = watch.attention { app.hasOpened($0, in: site) }
         if let worst = all.first {
             VStack(alignment: .leading, spacing: 10) {
                 LinkRow(route: worst.route) { AttentionLabel(item: worst) }.accessibilityIdentifier("attention")
@@ -115,12 +116,13 @@ private struct AttentionLabel: View {
 }
 
 struct AttentionScreen: View {
+    @Environment(\.site) private var site
     @Environment(Watch.self) private var watch
     @Environment(AppModel.self) private var app
 
     var body: some View {
         ReportPage(reading: watch.health, title: "Needs attention") {
-            let all = watch.attention(opened: app.openedTests)
+            let all = watch.attention { app.hasOpened($0, in: site) }
             Card {
                 if all.isEmpty {
                     EmptyNote("Nothing needs you right now.")

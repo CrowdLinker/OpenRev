@@ -28,7 +28,8 @@ import WidgetKit
         self.store = store
         self.defaults = defaults
         withoutRevenue = Set(defaults.stringArray(forKey: Self.withoutRevenueKey) ?? [])
-        openedTests = Set(defaults.stringArray(forKey: Self.openedTestsKey) ?? [])
+        // Earlier test builds didn't write down which OpenRev a test is from.
+        openedTests = Set((defaults.stringArray(forKey: Self.openedTestsKey) ?? []).filter { $0.contains("/") })
         store.forgetKeysOfAnEarlierInstallation()
         accounts = store.load()
         listSites()
@@ -98,6 +99,8 @@ import WidgetKit
         accounts.removeAll { $0.id == account.id }
         changed()
         forgetRevenue(of: account)
+        openedTests = openedTests.filter { !$0.hasPrefix(account.id + "/") }
+        defaults.set(Array(openedTests), forKey: Self.openedTestsKey)
         Task { [store] in
             await store.forget(account)
             await store.finishSigningOut()
@@ -132,9 +135,12 @@ import WidgetKit
         }
     }
 
-    func opened(_ test: SiteTest) {
-        guard test.isNews(), !openedTests.contains(test.id) else { return }
-        openedTests.insert(test.id)
+    private func name(_ test: SiteTest, in site: Site) -> String { site.id + "/" + test.id }
+    func hasOpened(_ test: SiteTest, in site: Site) -> Bool { openedTests.contains(name(test, in: site)) }
+
+    func opened(_ test: SiteTest, in site: Site) {
+        guard test.isNews(), !hasOpened(test, in: site) else { return }
+        openedTests.insert(name(test, in: site))
         defaults.set(Array(openedTests), forKey: Self.openedTestsKey)
     }
 

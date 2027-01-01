@@ -55,7 +55,7 @@ import OpenRevKit
     var serverSections: [ServerSection] { sections.value?.items ?? [] }
 
     /// The worst first. Tests that were decided count until someone has opened them.
-    func attention(opened: Set<String>) -> [Attention] {
+    func attention(hasOpened: (SiteTest) -> Bool) -> [Attention] {
         var all: [Attention] = []
         for problem in health.value?.urgent ?? [] {
             all.append(
@@ -69,7 +69,7 @@ import OpenRevKit
             all.append(
                 Attention(id: "section-\(section.id)", symbol: section.symbol, isProblem: card.tone == .bad, title: card.title, text: card.text ?? card.label ?? section.title, route: route))
         }
-        for test in tests.value?.items ?? [] where test.isNews() && !opened.contains(test.id) {
+        for test in tests.value?.items ?? [] where test.isNews() && !hasOpened(test) {
             all.append(Attention(id: test.id, symbol: "flask.fill", isProblem: false, title: test.name, text: test.outcome ?? String(localized: "This test is over."), route: .test(key: test.key, name: test.name)))
         }
         return all

@@ -113,6 +113,10 @@ private final class Player: NSObject, WKNavigationDelegate, WKUIDelegate {
         view.backgroundColor = .systemGroupedBackground
         view.scrollView.backgroundColor = .systemGroupedBackground
         view.scrollView.contentInsetAdjustmentBehavior = .never
+        load()
+    }
+
+    private func load() {
         guard let page = Bundle.main.url(forResource: "openrev-player", withExtension: "html"), let html = try? String(contentsOf: page, encoding: .utf8) else { return giveUp() }
         view.loadHTMLString(html, baseURL: nil)
         patience = Task { [weak self] in

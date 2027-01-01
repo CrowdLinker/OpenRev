@@ -310,9 +310,36 @@ extension DemoReports {
         json["renewals"] = renewals.json
         json["left_out"] = ["before_openrev": none, "outside_website": none, "set_by_hand": none, "not_checked": none]
         json["reasons"] = reasons.sorted { ($0.value.revenue, $1.key) > ($1.value.revenue, $0.key) }.map { reason, sales in
-            ["reason": reason, "provider": catalog.provider, "revenue": sales.revenue, "payments": sales.payments] as JSON
+            (["reason": reason, "provider": catalog.provider, "revenue": sales.revenue, "payments": sales.payments] as JSON).merging(words(reason)) { $1 }
         }
         return json
+    }
+
+    /// The same as src/shared/trace-reasons.ts, for the demo's reasons and providers.
+    private func words(_ reason: String) -> JSON {
+        let docs = "https://github.com/CrowdLinker/OpenRev/blob/main/docs", isShopify = catalog.provider == "shopify"
+        switch reason {
+        case "earlier_sale_untraced":
+            return [
+                "label": "First sale has no source", "why": "This renewal or refund belongs to a sale that has no source itself.",
+                "fix": "Look at that customer's first sale: what fixes it fixes the next ones.", "guide": NSNull(),
+            ]
+        case "script_blocked":
+            return [
+                "label": "Script probably blocked",
+                "why": "Most of your other recent sales carry a visitor id, so your checkout works. This buyer's browser probably blocked the script.",
+                "fix": "Serve the script from your own domain: ad blockers then leave it alone.", "guide": docs + "/tracking/proxy.md",
+            ]
+        default:
+            return [
+                "label": "Checkout didn't say who bought",
+                "why": "\(isShopify ? "Shopify" : "Stripe") sent the sale without a visitor id, so OpenRev can't tell which visit led to it.",
+                "fix": isShopify
+                    ? "Check that the OpenRev script is in your theme (layout/theme.liquid). It then adds the visitor to the cart by itself."
+                    : "Pass the visitor's id when you create the checkout.",
+                "guide": docs + "/revenue/\(catalog.provider).md",
+            ]
+        }
     }
 
     // MARK: Who comes back, and when

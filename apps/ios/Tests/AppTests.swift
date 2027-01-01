@@ -65,6 +65,27 @@ struct AppTests {
         #expect(!AppModel(store: store, defaults: defaults).seesRevenue(site))
     }
 
+    /// Which decided tests somebody has opened goes with the OpenRev they're from.
+    @Test func forgetsOpenedTests() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString), suite = "tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let store = AccountStore(folder: folder, cacheFolder: folder.appending(path: "answers"), secrets: MemorySecrets(), transport: Server())
+        let app = AppModel(store: store, defaults: defaults)
+        let site = try #require(app.addDemo())
+        let tests = try await site.client.load(.tests(websiteID: site.websiteID)).value.items
+        let test = try #require(tests.first { $0.isNews() })
+        app.opened(test, in: site)
+        #expect(app.hasOpened(test, in: site))
+        #expect(AppModel(store: store, defaults: defaults).hasOpened(test, in: site))
+        app.remove(site.account)
+        #expect(!app.hasOpened(test, in: site))
+        #expect(defaults.stringArray(forKey: "openedTests") == [])
+    }
+
     /// The menu ticks what the charts show, also when the server chose something that isn't offered.
     @Test func periodMenuFollowsTheServer() {
         let settings = ReportSettings(period: .last30Days)
