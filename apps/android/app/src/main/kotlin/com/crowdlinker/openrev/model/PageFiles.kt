@@ -2,16 +2,18 @@ package com.crowdlinker.openrev.model
 
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import com.crowdlinker.openrev.kit.ServerAddress
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.URL
 
 /**
  * Loads the pictures, styles and fonts of recorded pages in the web view's place. The web view would keep them in files, and some
  * versions tell every website the app's name. This asks for each like a browser without a history: no cookies, no referrer, and
- * nothing is saved.
+ * nothing is saved. It shares nothing with the client that asks the OpenRev, so the key can't get here.
  */
 object PageFiles {
     /** What a website may know: how to answer, and which browser asks. */
@@ -26,8 +28,41 @@ object PageFiles {
 
     private fun nothing(status: Int = 403) = WebResourceResponse("text/plain", "utf-8", status, "Not loaded", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
-    /** Null for what isn't on a network. The web view calls this on a thread of its own. */
-    fun load(request: WebResourceRequest): WebResourceResponse? {
+    /**
+     * Whether a recorded page may have something from there: from the internet with https, and never from the person's own OpenRev or a
+     * network they're on. Anyone can send a recording, and what's in it must not reach what only this device can.
+     */
+    fun isAllowed(url: URL, own: ServerAddress, addresses: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() }): Boolean {
+        val home = URL(own.url)
+        fun port(url: URL) = if (url.port == -1) url.defaultPort else url.port
+        if (url.protocol != "https" || url.host.isEmpty() || (url.host.equals(home.host, ignoreCase = true) && port(url) == port(home))) return false
+        if (ServerAddress.isLocal(url.host)) return false
+        return addresses(url.host).let { all ->
+            all.isNotEmpty() && all.none { it.isAnyLocalAddress || it.isLoopbackAddress || it.isLinkLocalAddress || it.isSiteLocalAddress || ServerAddress.isLocal(it.hostAddress.orEmpty().substringBefore('%')) }
+        }
+    }
+
+    /** Follows a few redirects, and looks at each address before it's asked. */
+    private fun open(first: URL, prepare: (HttpURLConnection) -> Unit, own: ServerAddress): HttpURLConnection? {
+        var url = first
+        repeat(6) {
+            if (!isAllowed(url, own)) return null
+            val connection = url.openConnection() as HttpURLConnection
+            connection.instanceFollowRedirects = false
+            prepare(connection)
+            val next = if (connection.responseCode in setOf(301, 302, 303, 307, 308)) connection.getHeaderField("Location") else return connection
+            connection.disconnect()
+            url = URL(url, next ?: return null)
+        }
+        return null
+    }
+
+    /**
+     * Null for what isn't on a network. The web view calls this on a thread of its own.
+     *
+     * @param own the OpenRev the recording is from.
+     */
+    fun load(request: WebResourceRequest, own: ServerAddress): WebResourceResponse? {
         when (request.url.scheme?.lowercase()) {
             "https" -> {}
             "http", "ws", "wss", "ftp" -> return nothing()
@@ -36,11 +71,13 @@ object PageFiles {
         if (request.method != "GET") return nothing()
         var connection: HttpURLConnection? = null
         return try {
-            connection = URL(request.url.toString()).openConnection() as HttpURLConnection
-            connection.connectTimeout = 8_000
-            connection.readTimeout = 15_000
-            connection.useCaches = false
-            for ((name, value) in asked(request.requestHeaders)) connection.setRequestProperty(name, value)
+            val headers = asked(request.requestHeaders)
+            connection = open(URL(request.url.toString()), {
+                it.connectTimeout = 8_000
+                it.readTimeout = 15_000
+                it.useCaches = false
+                for ((name, value) in headers) it.setRequestProperty(name, value)
+            }, own) ?: return nothing()
             val status = connection.responseCode
             if (status !in 200..299) {
                 connection.disconnect()

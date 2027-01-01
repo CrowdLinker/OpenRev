@@ -38,6 +38,8 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: The texts and pictures for Google Play
+        run: node apps/android/scripts/store-texts.mjs
       # Signed with a key that this machine makes up and forgets. It's for trying the app, never for Google Play.
       - name: Build the APK for testers
         working-directory: apps/android

@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Message
 import android.util.Base64
 import android.view.View
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -38,6 +39,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.crowdlinker.openrev.R
+import com.crowdlinker.openrev.kit.Account
 import com.crowdlinker.openrev.kit.Client
 import com.crowdlinker.openrev.kit.LoadProblem
 import com.crowdlinker.openrev.kit.Playable
@@ -175,7 +177,7 @@ private class Stage {
             // Nothing leads anywhere from here, whatever a recorded page says.
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
 
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = PageFiles.load(request)
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = PageFiles.load(request, client.address)
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 tell(PlayerState.BROKEN)
@@ -224,17 +226,25 @@ private class Stage {
 /** How many such screens there are: one comes before the other goes. */
 private var hidden = 0
 
-/** For screens of which nothing may be kept on the device: not even the picture Android makes of an app for its list of recent ones. */
+/**
+ * For screens of which nothing may be kept on the device: not even the picture Android makes of an app for its list of recent ones.
+ * Before Android 13 only a window that can't be photographed at all does that. The demo has nothing to hide.
+ */
 @Composable
 fun HiddenInRecents() {
     val activity = LocalActivity.current ?: return
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    if (LocalSite.current.account.kind == Account.Kind.DEMO) return
     DisposableEffect(activity) {
+        fun hide(isHidden: Boolean) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity.setRecentsScreenshotEnabled(!isHidden)
+            else if (isHidden) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
         hidden += 1
-        activity.setRecentsScreenshotEnabled(false)
+        hide(true)
         onDispose {
             hidden -= 1
-            if (hidden == 0) activity.setRecentsScreenshotEnabled(true)
+            if (hidden == 0) hide(false)
         }
     }
 }

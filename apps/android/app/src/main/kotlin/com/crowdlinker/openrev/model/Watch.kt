@@ -115,14 +115,14 @@ data class Watched(
     }
 
     /** The worst first. Tests that were decided count until someone has opened them. */
-    fun attention(opened: Set<String>): List<Attention> =
+    fun attention(isOpened: (WebsiteTest) -> Boolean): List<Attention> =
         health.value?.urgent.orEmpty().map {
             Attention(it.id, if (it.isOutage) R.drawable.ic_bolt else R.drawable.ic_warning, true, it.title, it.text, Route.At(Place.HEALTH))
         } + sections.mapNotNull { section ->
             val card = section.today?.takeIf { it.tone == SectionTone.NEEDS || it.tone == SectionTone.BAD } ?: return@mapNotNull null
             val route = card.to?.let { Route.Section(it, card.title) } ?: section.route
             Attention("section-${section.id}", section.symbol, card.tone == SectionTone.BAD, card.title, card.text ?: card.label ?: section.title, route)
-        } + tests.value?.items.orEmpty().filter { it.isNews() && it.id !in opened }.map {
+        } + tests.value?.items.orEmpty().filter { it.isNews() && !isOpened(it) }.map {
             Attention(it.id, R.drawable.ic_tests, false, it.name, it.outcome ?: "This test is over.", Route.Test(it.key, it.name))
         }
 }

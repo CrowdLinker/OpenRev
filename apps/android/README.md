@@ -35,16 +35,18 @@ To reach an OpenRev on your computer, run `adb reverse tcp:3000 tcp:3000` and en
 | `kit/` | everything that isn't a screen: API client, models, formats, saved answers, accounts, the demo. Plain Kotlin that knows nothing about Android |
 | `app/` | the app, in Jetpack Compose, and its widget, in Glance |
 | `device/` | tests that use the installed app on a phone or an emulator |
-| `PlayStore/` | texts, pictures and steps for Google Play |
+| `PlayStore/` | for Google Play: [every click](PlayStore/submit.md), texts, pictures, [data safety](PlayStore/data-safety.md) and [signing](PlayStore/release.md). `scripts/store-texts.mjs` and `scripts/store-pictures.mjs` make and check them |
 | `scripts/test-server.mjs` | a local OpenRev with a year of made-up visits |
 
 - **The application ID** is in `app/build.gradle.kts` and can never change once the app is in Google Play.
 - **Keys** are encrypted with a key in the Android Keystore, in a folder that no backup includes. The app follows no redirects, so a key never reaches another server.
 - **Saved answers** let every screen show something at once and offline. They are deleted with their account, and no backup includes them either.
 - **Reports take turns** (`Turns.kt`): two at a time for each server, with rests when a busy website's OpenRev says that its database had a lot of work (`Server-Timing`).
+- **Recordings and heatmaps** are played by a page that comes with the app ([player.md](../../docs/api/player.md)), in a web view without cookies, storage or the key. Nothing of them is kept on the device. The app loads the pictures, styles and fonts of recorded pages itself (`PageFiles`), with https and without its name. `scripts/update-player.sh` brings a newer player.
+- **Changes** are only these: stopping a test, turning a flag on or off, and the buttons of sections that a server brings along. Each needs a key with that right, and the app asks first.
 - **The demo** computes its reports on the device from made-up visits. Tests load the same visits into a real OpenRev and check that both say the same.
 - **Money** that a server leaves out (for people without "Can see revenue") is left out here too, never shown as zero.
-- **Libraries** are Google's (Compose, Glance, WorkManager, CameraX), Kotlin's (coroutines, serialization) and ZXing, which reads the code. No analytics, no ads, no crash reports. Their versions are in `gradle/libs.versions.toml`.
+- **Libraries** are Google's (Compose, Glance, WorkManager, CameraX, WebKit), Kotlin's (coroutines, serialization) and ZXing, which reads the code. The player has rrweb in it. No analytics, no ads, no crash reports. Their versions are in `gradle/libs.versions.toml`.
 
 ## The same as on the iPhone, and different
 
@@ -63,6 +65,7 @@ The screens, their order, texts, numbers, colors and charts, light and dark, the
 | Dates | "Dec 29, 2026 at 5:11 PM" | "Dec 29, 2026, 5:11 PM" | written by Android, in the phone's language |
 | Certificates of your own | if installed and trusted | the same | for an OpenRev at home |
 | Local network | iOS asks for permission | not asked, up to target API 36 | see "Later" below |
+| Recordings in the list of recent apps | covered | not in it. Before Android 13 that also blocks screenshots of those screens | only that keeps them out there |
 | Keyboard | ⌘ | Ctrl: 1 to 4, R, K, F and comma | |
 
 Notifications: neither app has any, so this one doesn't ask for the permission.

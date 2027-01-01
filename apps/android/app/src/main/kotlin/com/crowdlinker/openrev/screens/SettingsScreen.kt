@@ -60,12 +60,12 @@ fun SettingsSheet(onClose: () -> Unit) {
                     }, icon = R.drawable.ic_sparkles)
                 }
             }
-            FormSection("About", "The app talks only to your OpenRev. Keys are encrypted with this device's Keystore.") {
+            FormSection("About", "The app sends your data only to your OpenRev. When you watch a recording, the recorded page's pictures, styles and fonts load from that website and the services it uses. Keys are encrypted with this device's Keystore.") {
                 FormValue("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
                 Line(start = 16.dp)
                 FormAction("Privacy policy", { links.openUri("https://openrev.si/privacy/app") })
                 Line(start = 16.dp)
-                FormAction("OpenRev on GitHub", { links.openUri("https://github.com/CrowdLinker/OpenRev") })
+                FormAction("Write to us", { runCatching { links.openUri("mailto:hello@crowdlinker.com?subject=OpenRev%20app") } })
                 Line(start = 16.dp)
                 FormAction("Licenses", { showsLicenses = true })
             }
@@ -124,6 +124,7 @@ private fun LicensesSheet(onClose: () -> Unit) {
     val parts = listOf(
         Triple("Jetpack Compose, Glance, WorkManager and CameraX", "Apache License 2.0", "https://source.android.com/license"),
         Triple("Kotlin, coroutines and serialization", "Apache License 2.0", "https://github.com/JetBrains/kotlin/tree/master/license"),
+        Triple("rrweb, in the player for recordings", "MIT License, Copyright (c) 2018 Contributors", "https://github.com/rrweb-io/rrweb/blob/master/LICENSE"),
         Triple("ZXing", "Apache License 2.0", "https://github.com/zxing/zxing/blob/master/LICENSE"),
         Triple("Material Symbols", "Apache License 2.0", "https://github.com/google/material-design-icons/blob/master/LICENSE"),
         Triple("Inter", "SIL Open Font License 1.1", "https://github.com/rsms/inter/blob/master/LICENSE.txt"),

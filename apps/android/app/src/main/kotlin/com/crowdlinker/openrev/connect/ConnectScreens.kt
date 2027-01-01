@@ -103,7 +103,7 @@ fun WelcomeScreen() {
                     CapsuleButton("Connect your OpenRev", { window.sheet = Sheet.Connect }, Modifier.fillMaxWidth().testTag("connect"))
                     CapsuleButton("Look around in the demo", { scope.launch { app.addDemo()?.let(window::open) } }, Modifier.fillMaxWidth().testTag("demo"), ButtonLook.TINTED)
                 }
-                Text("The app talks only to your OpenRev, and sends nothing to anyone else.", color = palette.secondary, style = Type.footnote, textAlign = TextAlign.Center)
+                Text("The app sends your data only to your OpenRev. When you watch a recording, the recorded page's pictures, styles and fonts load from that website and the services it uses.", color = palette.secondary, style = Type.footnote, textAlign = TextAlign.Center)
             }
         }
     }

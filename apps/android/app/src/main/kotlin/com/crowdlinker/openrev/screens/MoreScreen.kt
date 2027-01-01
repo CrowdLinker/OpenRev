@@ -141,11 +141,18 @@ fun PlaceScreen(place: Place) = when (place) {
 
 // What needs somebody
 
+@Composable
+private fun needsAttention(watched: Watched): List<Attention> {
+    val app = LocalApp.current
+    val account = LocalSite.current.account
+    return watched.attention { app.hasOpened(it, account) }
+}
+
 /** On Today, and only when there is something. Never more than one: the worst, and how many others. */
 @Composable
 fun AttentionCard() {
     val go = LocalGo.current
-    val all = LocalWatched.current.attention(LocalApp.current.openedTests)
+    val all = needsAttention(LocalWatched.current)
     val worst = all.firstOrNull() ?: return
     Column(Modifier.fillMaxWidth().clip(CardShape).background(palette.card).border(1.dp, (if (worst.isProblem) palette.red else palette.brand).copy(alpha = 0.5f), CardShape).padding(14.dp)) {
         Column(Modifier.reachingOut()) { LinkRow(worst.route, Modifier.testTag("attention")) { AttentionLabel(worst) } }
@@ -170,7 +177,7 @@ private fun AttentionLabel(item: Attention) {
 @Composable
 fun AttentionScreen() {
     val watched = LocalWatched.current
-    val all = watched.attention(LocalApp.current.openedTests)
+    val all = needsAttention(watched)
     ReportPage(watched.health, "Needs attention", "attention-list") {
         Card { if (all.isEmpty()) EmptyReport("Nothing needs attention", "", R.drawable.ic_check_circle) else LinedLinks(all) { item -> LinkRow(item.route) { AttentionLabel(item) } } }
     }

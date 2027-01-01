@@ -186,7 +186,7 @@ fun TestScreen(key: String, name: String) {
     val site = LocalSite.current
     val state = keep("test") { Reading<TestDetail>() }.read(Endpoints.test(key, site.websiteId))
     val detail = state.value
-    LaunchedEffect(detail?.test) { detail?.test?.let(app::opened) }
+    LaunchedEffect(detail?.test) { detail?.test?.let { app.opened(it, site.account) } }
     ReportPage(state, detail?.test?.name ?: name, "test") {
         if (detail == null) {
             Card { CardContent(state, 420.dp) {} }

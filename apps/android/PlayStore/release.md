@@ -1,52 +1,50 @@
-# From this folder to Google Play
+# The signed bundle
 
-Everything here is prepared, except what only the owner of the Google account can do. Nothing has been created or paid for.
+Google Play takes a file `OpenRev.aab` that is signed with an **upload key**. You make that key once, on your own computer. GitHub then builds and signs each bundle, and you download it. Nothing is uploaded to Google by itself. What to do with the file is in [submit.md](submit.md).
 
-## Decide first
+The upload key only proves that a bundle comes from you. The key that signs what people install is made and kept by Google (Play App Signing). If you ever lose the upload key, or somebody else gets it, [Google can replace it](https://support.google.com/googleplay/android-developer/answer/9842756).
 
-1. **The application ID**, `com.crowdlinker.openrev`. It can never change after the first upload, and no other app can ever use it. It's in `app/build.gradle.kts`, once.
-2. **Who the developer is.** Take an account for an **organization** (Crowdlinker Inc.), not a personal one. It needs a D-U-N-S number, the same as Apple's. New personal accounts must first run a closed test with at least 12 people for 14 days before an app may be published.
-3. **Plain http at home**, because of one answer in [data-safety.md](data-safety.md).
+Never put the key or its password into the repository, an issue, a chat or an email.
 
-## Once
+## 1. Make the key, once
 
-1. **Open a [Google Play developer account](https://play.google.com/console/signup)** (25 USD, once). Google checks the organization, its website, and a person's identity, which can take some days.
-2. **Create the upload key**, on your own computer, and keep the file and its password where you keep other secrets, with a copy. Never in this repository:
+You need a computer with a terminal and Java. `keytool -help` tells whether it's there; if not, install [Temurin](https://adoptium.net). Work in an empty folder that isn't inside the repository.
+
+1. In your password manager, make a long password and save it as `OpenRev upload key`.
+2. In the terminal:
    ```bash
-   keytool -genkeypair -v -keystore ~/openrev-upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000
+   keytool -genkeypair -keystore openrev-upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Crowdlinker Inc."
    ```
-   It only proves that uploads come from you. The key that signs what people install is made and kept by Google (**Play App Signing**, which new apps have to use). If the upload key is lost, Google can replace it.
-3. **Create the app** in the Play Console: Home, Create app. Name from [listing.md](listing.md), English (United States), App, Free. Accept Play App Signing with a key that Google makes.
-4. **Update the privacy policy** as [data-safety.md](data-safety.md) says.
-5. **App content**: work through the list, with the answers from [data-safety.md](data-safety.md) and [listing.md](listing.md). Under App access choose that parts of the app are restricted, and paste [review-notes.md](review-notes.md).
-
-## Each upload
-
-1. Raise `versionCode` in `app/build.gradle.kts` by one, every time. `versionName` is what people see.
-2. Build and sign the bundle:
+   It asks for a password, twice. Paste the one from step 1. Nothing shows while you paste. The name `upload` must stay as it is.
+3. Turn the file into text, so that GitHub can keep it:
    ```bash
-   cd apps/android
-   ./gradlew :app:bundleRelease
-   jarsigner -keystore ~/openrev-upload.jks -signedjar OpenRev.aab app/build/outputs/bundle/release/app-release.aab upload
+   openssl base64 -A -in openrev-upload.jks -out openrev-upload.txt
    ```
-3. Upload `OpenRev.aab` to a track, see below.
+4. Put `openrev-upload.jks` into your password manager too, as an attachment. That's your copy.
 
-The APK from GitHub Actions is not for Google Play: its key is thrown away after each run. A phone that has it must remove it before it can install the one from Google Play.
+## 2. Give it to GitHub, once
 
-## Internal testing
+In the repository: **Settings**, **Environments**, **New environment**, `google-play`.
 
-1. In the Play Console: Test and release, Testing, Internal testing. Create a list with your testers' Google addresses, up to 100.
-2. Create a release, upload the bundle, and start the rollout. There's usually no review, and it's there within minutes.
-3. Open the link under "How testers join" on each phone, accept, and install from Google Play.
+1. **Required reviewers**: tick it and add yourself, so each signing waits for your OK.
+2. **Deployment branches and tags**: Selected branches and tags, add `android-app` and `main`.
+3. Under **Environment secrets**, add these two:
 
-Try on real phones what an emulator can't show: scanning the code with the camera, an OpenRev on your own network, the widget over a whole day on your launcher, and a tablet if you have one. Turn on TalkBack there too, and check that it reads what is on the screen after scrolling.
+| Secret | What to paste |
+|---|---|
+| `UPLOAD_KEY` | everything in `openrev-upload.txt`, opened with a text editor |
+| `UPLOAD_KEY_PASSWORD` | the password |
 
-## Google Play
+Then delete the folder from step 1. If the environment doesn't exist yet when a run starts, GitHub makes one without any protection; the run then stops, because the secrets are missing.
 
-1. Main store listing: the texts from [listing.md](listing.md), the pictures from [screenshots](screenshots).
-2. Production: choose the countries, create a release from the tested bundle, send it for review. The first one can take a week or more. With Managed publishing on, you pick the moment yourself.
-3. When it's out, the dashboard's account page can link to it, next to the App Store's. That's a change in `src/dashboard/pages/Account.tsx`, which this app didn't touch.
+## 3. Get a bundle
 
-## Later versions
+1. Start it in one of two ways:
+   - From `main`: Actions, Google Play bundle, Run workflow. GitHub shows this button only when the workflow is in `main`.
+   - From `android-app`: change the file `apps/android/PlayStore/upload` and push it. It has one line, a number and what's new, for example `1 First bundle for Google Play`. Exactly the pushed commit is built.
+2. Open the run under Actions, **Review deployments**, tick `google-play`, **Approve and deploy**.
+3. When it's green, download **OpenRev-for-Google-Play** at the bottom of the run's page, and unzip it. Inside is `OpenRev.aab`.
 
-Google Play raises the target API level it asks for every August. 36 is what it asks for since August 2026. For 37, read "Later" in the [README](../README.md) first.
+Each run has a higher version code than the one before, as Google asks. CI rehearses the signing with a made-up key at every push to `android-app`.
+
+The APK from the workflow "Android app" isn't for Google Play: its key is thrown away after each run. A phone that has it must remove it before it can install the app from Google Play.

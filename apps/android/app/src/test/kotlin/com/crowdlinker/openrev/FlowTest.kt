@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.crowdlinker.openrev.kit.Account
 import com.crowdlinker.openrev.kit.DeviceKind
+import com.crowdlinker.openrev.kit.Endpoints
 import com.crowdlinker.openrev.kit.NoAnswer
 import com.crowdlinker.openrev.kit.PairingLink
 import com.crowdlinker.openrev.kit.Period
@@ -36,6 +37,9 @@ import com.crowdlinker.openrev.kit.demo.DemoTransport
 import com.crowdlinker.openrev.model.AppSection
 import com.crowdlinker.openrev.model.Route
 import com.crowdlinker.openrev.model.Sheet
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -240,6 +244,19 @@ class FlowTest {
         rule.onNodeWithTag("search").performTextInput("zzzz")
         waitForText("Nobody matches")
         shot("nobody-matches")
+    }
+
+    /** What someone has looked at is forgotten with the OpenRev it's from, and only then. */
+    @Test fun forgetsOpenedTests() = demo().run {
+        val demo = app.accounts.single()
+        val decided = runBlocking { app.sites.first().client.load(Endpoints.tests(app.sites.first().websiteId)).value.items.first { it.isNews() } }
+        val other = demo.copy(id = "another")
+        app.opened(decided, demo)
+        app.opened(decided, other)
+        MainScope().launch { app.remove(demo) }
+        rule.waitUntil(20_000) { rule.waitForIdle(); app.accounts.isEmpty() }
+        assertFalse(app.hasOpened(decided, demo))
+        assertTrue(app.hasOpened(decided, other))
     }
 
     @Test fun leavesTheDemo() = demo().run {

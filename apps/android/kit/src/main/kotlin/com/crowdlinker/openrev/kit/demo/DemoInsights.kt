@@ -331,13 +331,15 @@ internal fun DemoReports.traced(): Json {
             "Look at that customer's first sale: what fixes it fixes the next ones.",
         ),
     )
+    val docs = "https://github.com/CrowdLinker/OpenRev/blob/main/docs"
+    val guides = mapOf("no_visitor_id" to "$docs/revenue/${catalog.provider}.md", "script_blocked" to "$docs/tracking/proxy.md")
     val none = mapOf("revenue" to 0, "payments" to 0)
     return total.toJson() + mapOf(
         "first_payments" to first.toJson(), "renewals" to renewals.toJson(),
         "left_out" to mapOf("before_openrev" to none, "outside_website" to none, "set_by_hand" to none, "not_checked" to none),
         "reasons" to reasons.entries.sortedWith(compareByDescending<Map.Entry<String, Share>> { it.value.revenue }.thenBy { it.key }).map { (reason, sales) ->
             val (label, why, fix) = words.getValue(reason)
-            mapOf("reason" to reason, "provider" to catalog.provider, "revenue" to sales.revenue, "payments" to sales.payments, "label" to label, "why" to why, "fix" to fix)
+            mapOf("reason" to reason, "provider" to catalog.provider, "revenue" to sales.revenue, "payments" to sales.payments, "label" to label, "why" to why, "fix" to fix, "guide" to guides[reason])
         },
     )
 }

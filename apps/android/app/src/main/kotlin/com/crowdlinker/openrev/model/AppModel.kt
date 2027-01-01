@@ -37,14 +37,18 @@ class AppModel(val store: AccountStore, private val preferences: SharedPreferenc
     /** Websites whose revenue this person can't see. Learned from answers, and kept so screens don't jump at the next start. */
     private var withoutRevenue by mutableStateOf(preferences.getStringSet(WITHOUT_REVENUE, null).orEmpty().toSet())
 
-    /** Decided tests whose result someone has looked at here. Today tells of the others. */
-    var openedTests by mutableStateOf(preferences.getStringSet(OPENED_TESTS, null).orEmpty().toSet())
-        private set
+    /** Decided tests whose result someone has looked at here, each with its account's id in front. Today tells of the others. */
+    private var openedTests by mutableStateOf(preferences.getStringSet(OPENED_TESTS, null).orEmpty().toSet())
 
-    fun opened(test: WebsiteTest) {
-        if (!test.isNews() || test.id in openedTests) return
-        openedTests = openedTests + test.id
-        preferences.edit { putStringSet(OPENED_TESTS, openedTests) }
+    fun hasOpened(test: WebsiteTest, account: Account): Boolean = "${account.id}/${test.id}" in openedTests
+
+    fun opened(test: WebsiteTest, account: Account) {
+        if (test.isNews() && !hasOpened(test, account)) keepOpened(openedTests + "${account.id}/${test.id}")
+    }
+
+    private fun keepOpened(tests: Set<String>) {
+        openedTests = tests
+        preferences.edit { putStringSet(OPENED_TESTS, tests) }
     }
 
     /** Shows widgets what the app knows, so they have something when the server is slow. */
@@ -117,6 +121,7 @@ class AppModel(val store: AccountStore, private val preferences: SharedPreferenc
         val token = if (account.isPaired) store.token(account) else null
         changed(accounts.filter { it.id != account.id })
         forgetRevenue(account)
+        keepOpened(openedTests.filterTo(HashSet()) { !it.startsWith(account.id + "/") })
         scope.launch {
             // The server may be out of reach now: the token is deleted there as soon as it isn't.
             if (token != null) withContext(Dispatchers.IO) { store.signOutLater(token, account.address) }
