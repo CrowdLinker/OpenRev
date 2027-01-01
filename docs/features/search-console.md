@@ -75,9 +75,22 @@ one to [import Google Analytics](../guides/import-history.md#with-a-service-acco
   it and the synced data, and asks Google to revoke a Google connection (if Google can't be reached, it's deleted
   anyway: [check the account's connections](https://myaccount.google.com/connections) to be sure).
 
+## One landing page
+
+Did a new title help? Filter the dashboard by one landing page (**Entry page** is `/pricing`), and the card shows only the
+keywords that led there, with the page's click rate and average position, and both for the period before.
+
+- **Look at the click rate,** the share of people who saw the page on Google and clicked. When the position changed a lot
+  as well, the card says so: a page further up gets more clicks with any title.
+- **The total can be lower than in Search Console.** Google leaves out rare search terms, to protect the people who typed
+  them ([Google explains it](https://developers.google.com/search/blog/2022/10/performance-data-deep-dive)).
+- **Pages are matched like everywhere in OpenRev:** without the host, the query string and a slash at the end. So
+  `https://example.com/pricing/` and `http://www.example.com/pricing?ref=x` are both `/pricing`, and their clicks and
+  impressions are added up. `/Pricing` is another page.
+
 ## Limits
 
-- Search Console data can't be filtered by OpenRev's filters (country, campaign…). The card asks you to clear filters.
+- OpenRev's other filters (country, campaign…) don't work on Search Console data. The card asks you to clear them.
 - Days follow Search Console's own dates (Pacific time).
 - The card shows Google web search only, not Images, News or Discover.
 
@@ -85,5 +98,6 @@ one to [import Google Analytics](../guides/import-history.md#with-a-service-acco
 
 - `GET /api/v1/analytics/search-keywords?period=30d&sort=revenue` returns the keywords and totals. `sort` is `clicks`
   (default), `revenue` or `impressions`. See the [REST API](../api/README.md#get-analyticssearch-keywords).
+  `page=/pricing` narrows it to one landing page.
 - AI assistants can use the MCP tool `get_search_keywords`, for example: *"Which Google keywords brought the most
   revenue last quarter?"*
