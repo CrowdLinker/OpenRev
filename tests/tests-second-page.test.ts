@@ -87,7 +87,9 @@ describe.each([
     cookie = `${SESSION_COOKIE}=${await createSession(db, "ann")}`;
     invalidateSite("one");
   });
-  afterEach(() => {
+  afterEach(async () => {
+    // Emails are sent on the side. Without their fake, they'd go out for real.
+    while (waiting.length) await Promise.all(waiting.splice(0));
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
