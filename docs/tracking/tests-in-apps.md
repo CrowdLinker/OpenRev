@@ -2,7 +2,7 @@
 
 Your app's own code can show the versions of an [A/B test](../features/tests.md), or what a feature flag turns on. Someone gets the same version in the app as on your website, as long as [a link brought them over](mobile-apps.md#from-the-website-to-the-app).
 
-It needs OpenRev 0.6.0, and version 0.4.0 of the SDK for React Native and Expo or 0.6.0 of the Swift package.
+It needs OpenRev 0.6.0, and version 0.4.0 of the SDK for React Native and Expo, 0.6.0 of the Swift package or 0.2.0 of the Android library.
 
 ## Make the test
 
@@ -116,6 +116,62 @@ In UIKit and AppKit:
 
 Record the screen too (`openRevScreen` or `OpenRev.screen`), because someone only counts in a visit that OpenRev knows.
 
+## Android (Kotlin)
+
+Wait for OpenRev's answer once, before the first screen that has a test. In Compose:
+
+```kotlin
+import io.github.crowdlinker.openrev.OpenRev
+
+@Composable
+fun App() {
+    var ready by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        OpenRev.testsReady()  // a second at most, and hardly a wait after the first launch
+        ready = true
+    }
+    if (ready) Navigation() else SplashScreen()
+}
+```
+
+Then show the version, and count who sees it:
+
+```kotlin
+@Composable
+fun Paywall() {
+    val version = remember { OpenRev.version("paywall-headline") }
+    LaunchedEffect(Unit) { OpenRev.seen("paywall-headline") }  // in the part that differs, for both versions
+    Text(if (version == "new") "Read as much as you like" else "Subscribe")
+}
+```
+
+The library doesn't bring Compose. To follow a flag while the app is open, copy this into your app and use
+`if (rememberFlag("new-search")) NewSearch() else Search()`:
+
+```kotlin
+@Composable
+fun rememberFlag(key: String): Boolean {
+    var on by remember(key) { mutableStateOf(OpenRev.isOn(key)) }
+    DisposableEffect(key) {
+        val changes = OpenRev.onTestsChange { on = OpenRev.isOn(key) }
+        onDispose { changes.close() }
+    }
+    return on
+}
+```
+
+With activities and fragments:
+
+| Call | What it does |
+| --- | --- |
+| `OpenRev.version("paywall-headline")` | The version's name: `"original"` or `"new"` |
+| `OpenRev.isOn("new-search")` | `true` if the flag is on, or if they get the new version of a test |
+| `OpenRev.seen("paywall-headline")` | They see it now, whichever version. Call it in `onResume`. Someone counts once |
+| `OpenRev.testsReady()` | Waits for the first answer, a second at most. Another limit: `testsReady(300)`. In Java: `OpenRev.testsReady(1000, callback)` |
+| `OpenRev.onTestsChange(listener)` | Calls back on the main thread when something may have changed, until you close what it returns |
+
+Record the screen too (`trackScreens` or `OpenRev.screen`), because someone only counts in a visit that OpenRev knows.
+
 ## See a version yourself
 
 The test's page has a link for each version. Take the part that starts with `openrev_test=` and put it on a link that opens your app:
@@ -124,7 +180,7 @@ The test's page has a link for each version. Take the part that starts with `ope
 myapp://open?openrev_test=paywall-headline:new
 ```
 
-In React Native, the link reaches the SDK by itself. In Swift, hand it over with [`OpenRev.handleURL`](ios-and-mac.md#from-the-website-to-the-app). The app shows that version until it's closed, and you don't count. It works for drafts too.
+In React Native, and in an Android activity that the link opens, the SDK reads it by itself. In Swift, hand it over with [`OpenRev.handleURL`](ios-and-mac.md#from-the-website-to-the-app). The app shows that version until it's closed, and you don't count. It works for drafts too.
 
 ## Good to know
 

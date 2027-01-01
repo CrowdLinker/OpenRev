@@ -21,11 +21,24 @@ internal sealed class Answer {
 internal fun interface Transport {
     /** Sends one event, and calls [done] once, on any thread. */
     fun send(body: String, done: (Answer) -> Unit)
+
+    /** Asks for the running A/B tests and flags, and calls [done] once, on any thread. The request names nobody. */
+    fun tests(query: String, done: (String?) -> Unit) = done(null)
 }
 
-/** Posts events with the HTTP client every Android device has, on a thread of its own. */
-internal class HttpTransport(private val endpoint: URL, private val userAgent: String, private val onThread: () -> Unit = {}) : Transport {
-    private val thread = Executors.newSingleThreadExecutor { task ->
+/** Uses the HTTP client every Android device has, on threads of its own. */
+internal class HttpTransport(
+    private val endpoint: URL,
+    private val websiteId: String,
+    private val userAgent: String,
+    private val onThread: () -> Unit = {},
+) : Transport {
+    private val thread = newThread()
+
+    /** Another one, so an app that waits for its tests doesn't wait for an event too. */
+    private val testsThread by lazy(::newThread)
+
+    private fun newThread() = Executors.newSingleThreadExecutor { task ->
         Thread({
             onThread()
             task.run()
@@ -37,6 +50,26 @@ internal class HttpTransport(private val endpoint: URL, private val userAgent: S
 
     override fun send(body: String, done: (Answer) -> Unit) {
         thread.execute { done(post(body.toByteArray())) }
+    }
+
+    override fun tests(query: String, done: (String?) -> Unit) {
+        testsThread.execute { done(getTests(query)) }
+    }
+
+    private fun getTests(query: String): String? {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = URL(endpoint, "tests/$websiteId$query").openConnection() as HttpURLConnection
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 10_000
+            connection.useCaches = false
+            connection.setRequestProperty("User-Agent", userAgent)
+            if (connection.responseCode == 200) connection.inputStream.use { read(it, 1_000_000) } else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     private fun post(body: ByteArray): Answer {
@@ -68,10 +101,10 @@ internal class HttpTransport(private val endpoint: URL, private val userAgent: S
     }
 
     /** OpenRev answers with a few bytes. Anything longer is another page, and isn't worth reading to the end. */
-    private fun read(stream: InputStream): String {
+    private fun read(stream: InputStream, limit: Int = 16_384): String {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(4096)
-        while (out.size() < 16_384) {
+        while (out.size() < limit) {
             val n = stream.read(buffer)
             if (n < 0) break
             out.write(buffer, 0, n)
