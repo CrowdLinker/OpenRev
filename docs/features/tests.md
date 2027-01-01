@@ -125,6 +125,8 @@ When the new version won, or there's no winner, **Show the new version to everyo
 2. Set the share of visitors who have it, from 0 to 100%.
 3. Choose **Turn on**.
 
+**For certain people:** put their user ids on the flag's list, such as your own team or a few customers who want to try something first. They have it whatever the share is, so 0% with a list means only them. It works where [your own server asks](../tracking/tests-in-code.md#a-flag-for-certain-people). At most 500 people can be on a list. Better use ids than email addresses.
+
 A change reaches your website within about 90 seconds. With a larger share, everyone who has it keeps it. Turned off, nobody has it. At most 20 tests and flags can be on at the same time.
 
 Your code asks [whether a visitor has the flag](../tracking/tests-in-code.md). A flag has no result. To know what a change brings, make a test.
@@ -143,6 +145,6 @@ A link never shows drafts, flags that are off, what you wrote about a test, what
 
 ## What visitors and others can see
 
-While a test or flag is on, its key, its pages, its shares and what it changes on the page are public, because your website needs them. The key is a short form of the name, so don't put a secret in a name. What you wrote about it, the goal and the numbers aren't public. A draft can only be seen with its link.
+While a test or flag is on, its key, its pages, its shares and what it changes on the page are public, because your website needs them. The key is a short form of the name, so don't put a secret in a name. What you wrote about it, the goal, the numbers and a flag's list of people aren't public. A draft can only be seen with its link.
 
-Whoever [asks you to delete their data](../tracking/privacy-and-cookies.md) is also deleted from your tests. 30 days after its end, a test keeps only totals.
+Whoever [asks you to delete their data](../tracking/privacy-and-cookies.md) is also deleted from your tests and taken off the lists of your flags. 30 days after its end, a test keeps only totals.
