@@ -24,6 +24,13 @@ The script sends events to its own address up to `/js/`, plus `/api/events`. Her
 
 If you use another script variant (`script.hash.js`, `script.cookieless.js`…), proxy that file instead.
 
+## Keep the files' names
+
+Put the files in any folder, but keep their names. This matters for [tests in the browser](../features/tests.md): on a visitor's first page, they tell from the name whether they may set a cookie.
+
+- **With the consent build, never call it `script.js`.** Serve `script.consent.js` as `script.consent.js`. Under the name `script.js`, a test would set the visitor cookie before the visitor has agreed.
+- **With any other name, such as `or.js`,** a test sets no cookie. Visitors without OpenRev's cookie see the original and don't count, so a test gets fewer visitors. That's most visitors on their first page, and everyone who hasn't agreed to cookies.
+
 ## Rules every proxy must follow
 
 1. **Keep the visitor's `User-Agent`.** OpenRev drops events whose user agent is missing, very short or looks like a bot or HTTP library (`node-fetch`, `undici`, `python-requests`, `curl`, `Go-http-client`…). Many server HTTP clients send their own user agent unless you pass the visitor's. The events endpoint then answers `{"ok":false,"reason":"bot"}`.
