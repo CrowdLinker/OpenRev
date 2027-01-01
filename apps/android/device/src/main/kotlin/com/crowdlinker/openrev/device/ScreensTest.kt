@@ -230,6 +230,29 @@ class ScreensTest : DeviceTest() {
         assertTrue("${silent.size} of $opened heatmaps had no text. What brought it back: $silent", silent.isEmpty())
     }
 
+    /** The same for recordings, which the same player shows. */
+    @Test fun readsEveryRecording() {
+        if (Build.VERSION.SDK_INT < 30) return
+        open()
+        tap("demo")
+        wait("headline")
+        goTo("recordings")
+        var silent = 0
+        var opened = 0
+        while (opened < 50 && silent < 4) {
+            opened++
+            tap("recording")
+            wait("player")
+            if (until(15) { device.wait(Until.findObject(By.textContains("What happened")), 2_000) } == null) {
+                silent++
+                shot("recording-silent-$opened")
+            }
+            back()
+            wait("recordings")
+        }
+        assertEquals("Recordings without text, of $opened", 0, silent)
+    }
+
     /** Google Play's picture of a recording (scripts/store-pictures.mjs): the real thing, on a screen as high as the other pictures. */
     @Test fun recordingForTheStore() {
         if (Build.VERSION.SDK_INT < 36 || isTablet) return

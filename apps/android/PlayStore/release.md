@@ -47,6 +47,8 @@ Then delete the folder from step 1. If the environment doesn't exist yet when a 
 2. Open the run under Actions, **Review deployments**, tick `google-play`, **Approve and deploy**.
 3. When it's green, download **OpenRev-for-Google-Play** at the bottom of the run's page, and unzip it. Inside is `OpenRev.aab`.
 
+**Don't use the bundle with version code 11** (run 1, commit `59d48eac`): about one heatmap in 25 is silent for somebody who uses TalkBack.
+
 Each run has a higher version code than the one before, as Google asks. CI rehearses the signing with a made-up key at every push to `android-app`.
 
 The APK from the workflow "Android app" isn't for Google Play: its key is thrown away after each run. A phone that has it must remove it before it can install the app from Google Play.
