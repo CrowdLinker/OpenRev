@@ -41,6 +41,16 @@ function changes(film) {
   return changed;
 }
 
+/** When the screen turned light in the film: it turned dark five seconds earlier, which can be before the first frame. */
+function light(changed) {
+  const turns = [];
+  for (let frame = 1; frame < Math.min(changed.length, 40 * rate); frame++) {
+    if (changed[frame] > 1.5 && !(frame / rate - turns.at(-1) < 2)) turns.push(frame / rate);
+  }
+  if (!turns.length) throw new Error("The film doesn't show when the screen turned light");
+  return turns[1] - turns[0] < 8 ? turns[1] : turns[0];
+}
+
 async function caption(file, { text, small }) {
   await tab.setViewportSize(size);
   await tab.setContent(`<!doctype html><meta charset="utf-8"><style>
@@ -78,9 +88,9 @@ async function dots() {
 
 async function make(name, plan) {
   const film = join(from, `${name}.mp4`);
-  const began = Number(readFileSync(join(from, `${name}.start`), "utf8"));
-  const marks = Object.fromEntries(JSON.parse(readFileSync(join(from, `${name}.json`), "utf8")).map((mark) => [mark.name, { ...mark, at: mark.at - began }]));
   const changed = changes(film);
+  const began = Number(readFileSync(join(from, `${name}.light`), "utf8")) - light(changed);
+  const marks = Object.fromEntries(JSON.parse(readFileSync(join(from, `${name}.json`), "utf8")).map((mark) => [mark.name, { ...mark, at: mark.at - began }]));
   // The test says when it asked for a tap. The screen answers a little later, and that's when the finger was there.
   for (const mark of Object.values(marks)) {
     if (mark.x === undefined) continue;

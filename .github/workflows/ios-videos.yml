@@ -65,7 +65,10 @@ jobs:
             xcrun simctl io "$SIMULATOR" recordVideo --codec h264 --force "$RUNNER_TEMP/film/$name.mp4" 2> "$RUNNER_TEMP/film/$name.txt" &
             camera=$!
             for _ in $(seq 300); do if grep -q "Recording started" "$RUNNER_TEMP/film/$name.txt"; then break; fi; sleep 0.1; done
-            python3 -c "import time; print(time.time())" > "$RUNNER_TEMP/film/$name.start"
+            # The film begins with the first change on the screen, whenever that is. The moment it turns light again tells the time.
+            sleep 2; xcrun simctl ui "$SIMULATOR" appearance dark; sleep 5
+            python3 -c "import time; print(time.time())" > "$RUNNER_TEMP/film/$name.light"
+            xcrun simctl ui "$SIMULATOR" appearance light; sleep 4
             xcodebuild test-without-building -project apps/ios/OpenRev.xcodeproj -scheme OpenRev -destination "platform=iOS Simulator,id=$SIMULATOR" \
               -derivedDataPath "$RUNNER_TEMP/build" -parallel-testing-enabled NO -only-testing:"OpenRevUITests/PreviewUITests/test$video" \
               > "$RUNNER_TEMP/film/$name.log" 2>&1 || failed=1

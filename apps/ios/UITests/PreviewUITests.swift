@@ -68,7 +68,30 @@ final class PreviewUITests: AppTestCase {
             to: whole.withOffset(CGVector(dx: size.width * x, dy: size.height * (0.45 - share / 2))), speed: 260)
     }
 
+    /// Opens something and comes back, so that it's there at once when it's opened for the film. The demo makes up its
+    /// figures as it goes, which takes this machine seconds, and a phone hardly any time.
+    private func rehearse(_ element: XCUIElement, until shown: XCUIElement) {
+        settled(element).tap()
+        wait(shown, 90)
+        Thread.sleep(forTimeInterval: 8)
+        back()
+        Thread.sleep(forTimeInterval: 2)
+    }
+
+    private func choose(period: String) {
+        settled(wait(element("period"))).tap()
+        settled(wait(button("label == %@", period))).tap()
+        Thread.sleep(forTimeInterval: 12)
+    }
+
     private func button(_ format: String, _ value: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: format, value)).firstMatch }
+
+    /// One of the player's choices. Each has a part that can't be seen, too.
+    private func choice(_ label: String) -> XCUIElement {
+        let all = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label))
+        wait(all.firstMatch)
+        return all.allElementsBoundByIndex.first { $0.frame.width > 30 && $0.frame.height > 10 } ?? all.firstMatch
+    }
 
     func testMoney() throws {
         try begin()
@@ -82,7 +105,12 @@ final class PreviewUITests: AppTestCase {
         let sale = app.buttons.matching(NSPredicate(format: "label CONTAINS 'from ' AND NOT label CONTAINS 'Renewal' AND NOT label CONTAINS 'from Direct'")).firstMatch
         wait(sale)
         XCTAssertTrue(sale.isHittable)
+        rehearse(sale, until: text(containing: "Paid"))
+        wait(element("headline"))
         scene("today", 6)
+        // The video's text is over the lowest part of a phone.
+        if !isPad { scroll("to the sale", by: 0.25) }
+        scene("sales", 2)
         tap("sale", sale)
         wait(text(containing: "Paid"), 90)
         scene("journey", 5)
@@ -107,6 +135,10 @@ final class PreviewUITests: AppTestCase {
         go(to: "revenue")
         wait(element("revenue"), 90)
         let chart = wait(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Revenue over time'")).firstMatch, 90)
+        choose(period: "Last 90 days")
+        rehearse(scroll(to: element("all-profit")), until: element("profit"))
+        for _ in 0..<2 where !isPad { app.swipeDown() }
+        choose(period: "Last 30 days")
         scene("revenue", 5)
         drag("days", from: chart.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)), to: chart.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.5)),
             rests: 0.8, speed: 70, holds: 1)
@@ -115,24 +147,23 @@ final class PreviewUITests: AppTestCase {
         let quarter = wait(button("label == %@", "Last 90 days"))
         scene("menu", 1)
         tap("quarter", quarter)
-        scene("90 days", 1)
-        // The demo makes up these days now.
-        Thread.sleep(forTimeInterval: 12)
-        scene("90 days drawn", 4)
+        scene("90 days", 5)
         let profit = element("all-profit")
         if !profit.isHittable { scroll("to profit", by: 0.35) }
         scene("profit card", 2)
         tap("profit", profit)
         wait(element("profit"), 90)
-        Thread.sleep(forTimeInterval: 6)
-        scene("channels", 6)
+        scene("channels", 7)
         go(to: "tests")
         let ended = button("label CONTAINS %@", "Yearly prices first")
         wait(ended, 90)
+        rehearse(ended, until: element("test-answer"))
         scene("tests", 3)
         tap("test", ended)
         wait(element("test-answer"), 90)
-        scene("winner", 8)
+        scene("winner", 4)
+        if !isPad { scroll("to the new version", by: 0.2) }
+        scene("new version", 7)
         try save(video: "earns")
     }
 
@@ -144,27 +175,23 @@ final class PreviewUITests: AppTestCase {
         tap("recording", button("label CONTAINS %@", "Rage clicks"))
         wait(app.webViews.buttons["Pause"], 90)
         marks.append(Mark(at: Date().timeIntervalSince1970, name: "plays"))
-        // To its end, and then once more from just before the visitor gets stuck.
-        let play = wait(app.webViews.buttons["Play"], 150)
-        for _ in 0..<2 { app.webViews.buttons["Back 10 seconds"].tap() }
-        scene("before the error", 1)
-        tap("play", play)
-        wait(app.webViews.buttons["Pause"], 20)
-        wait(app.webViews.buttons["Play"], 60)
-        scene("the end", 2)
+        wait(app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Something went wrong'")).firstMatch, 120)
+        marks.append(Mark(at: Date().timeIntervalSince1970, name: "error"))
+        wait(app.webViews.buttons["Play"], 150)
         back()
         go(to: "heatmaps")
-        wait(element("heatmap"), 90)
+        let views = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'page views'")).firstMatch
+        rehearse(wait(element("heatmap"), 90), until: views)
         scene("heatmaps", 2)
         tap("heatmap", element("heatmap"))
-        wait(app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'page views'")).firstMatch, 90)
+        wait(views, 90)
         scene("clicks", 5)
-        tap("scrolling", wait(app.webViews.buttons["Scrolling"]))
+        tap("scrolling", choice("Scrolling"))
         scene("how far", 4)
         back()
         go(to: "forms")
         let form = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'form-'")).firstMatch
-        wait(form, 90)
+        rehearse(wait(form, 90), until: text(containing: "People who answered"))
         scene("forms", 2)
         tap("form", form)
         wait(text(containing: "People who answered"), 90)
