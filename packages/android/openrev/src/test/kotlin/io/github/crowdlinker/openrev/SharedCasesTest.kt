@@ -9,7 +9,7 @@ import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 import java.io.File
 
-/** Runs packages/sdk-cases/cases.json, and tests.json for A/B tests and flags, as the React Native and Swift SDKs do. */
+/** Runs packages/sdk-cases/cases.json, tests.json for A/B tests and flags, and forms.json, as the React Native and Swift SDKs do. */
 @RunWith(Parameterized::class)
 internal class SharedCasesTest(@Suppress("unused") private val name: String, private val case: JSONObject) {
     @Test
@@ -58,6 +58,7 @@ internal class SharedCasesTest(@Suppress("unused") private val name: String, pri
                     app.server.tests = JSONArray((value as JSONArray).toString())
                     for (test in app.server.tests.items().filterIsInstance<JSONObject>()) if (test.has("endsIn")) test.put("until", app.loop.time + test.getLong("endsIn"))
                 }
+                "forms" -> app.server.forms = value as JSONArray
                 "draft" -> app.server.drafts[value as String] = step.getJSONObject(2)
                 "restart" -> app.kill()
                 "launchURL" -> app.launch(url = value as String)
@@ -87,6 +88,17 @@ internal class SharedCasesTest(@Suppress("unused") private val name: String, pri
                 app.loop.advance(1000)
                 assertTrue("ready", ready)
             }
+            "showForm" -> {
+                var shown: FormToShow? = null
+                client.showForm(value as String) { shown = it }
+                val word = if (shown!!.form != null) "shown" else if (shown!!.answered) "answered" else "unavailable"
+                assertEquals("showForm $value", step.getString(2), word)
+            }
+            "answer" -> {
+                var taken: Boolean? = null
+                client.answer(value as String, step.getJSONArray(2).items().map { answerOf(it as JSONObject) }, step.optString(3) != "halfway") { taken = it }
+                assertEquals("answer $value", step.optString(3) != "refused", taken)
+            }
             "version" -> assertEquals("version $value", step.getString(2), client.version(value as String))
             "on" -> assertEquals("on $value", step.getBoolean(2), client.isOn(value as String))
             "seen" -> client.seen(value as String)
@@ -96,9 +108,17 @@ internal class SharedCasesTest(@Suppress("unused") private val name: String, pri
         }
     }
 
+    private fun answerOf(json: JSONObject): FormAnswer {
+        val q = json.getString("q")
+        val choices = json.optJSONArray("choices")
+        return if (choices != null) FormAnswer.choices(q, choices.items().map { it as String }, json.text("text"))
+        else if (json.has("score")) FormAnswer.score(q, json.getInt("score")) else FormAnswer.text(q, json.getString("text"))
+    }
+
     /** Whether [actual] has everything in [expected]: objects may have more fields. */
     private fun matches(actual: Any?, expected: Any?): Boolean = when (expected) {
         is JSONObject -> actual is JSONObject && expected.keys().asSequence().all { matches(actual.opt(it), expected.get(it)) }
+        is JSONArray -> actual is JSONArray && actual.length() == expected.length() && (0 until expected.length()).all { matches(actual.opt(it), expected.get(it)) }
         is Number -> actual is Number && actual.toDouble() == expected.toDouble()
         else -> actual == expected
     }
@@ -107,6 +127,21 @@ internal class SharedCasesTest(@Suppress("unused") private val name: String, pri
 
     companion object {
         private fun JSONArray.items(): List<Any> = (0 until length()).map { get(it) }
+
+        /** Checks what a question offers and which answer comes of it, and gives the cases. */
+        private fun forms(folder: File?): List<Any> {
+            val all = JSONObject(File(folder, "sdk-cases/forms.json").readText())
+            fun question(one: JSONObject) = FormQuestion(JSONObject(one.getJSONObject("question").toString()).put("id", "q1").put("title", ""))
+            for (one in all.getJSONArray("answers").items().map { it as JSONObject }) {
+                val answer = question(one).answer(one.getJSONArray("picked").items().map { "$it" }, one.getString("text"))
+                if (one.isNull("answer")) assertEquals(null, answer) else assertTrue("$one: ${answer?.json}", one.getJSONObject("answer").similar(answer?.json))
+            }
+            for (one in all.getJSONArray("options").items().map { it as JSONObject }) {
+                val labels = one.getJSONArray("options").items().map { if (it is JSONObject) it.getString("label") else "$it" }
+                assertEquals(labels, question(one).offered("Other").map { it.label })
+            }
+            return all.getJSONArray("cases").items()
+        }
 
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
@@ -120,8 +155,8 @@ internal class SharedCasesTest(@Suppress("unused") private val name: String, pri
                 assertEquals("$key:$unit", one.getLong("hash"), LiveTest.murmur3("$key:$unit"))
                 assertEquals("$key:$unit", one.getInt("place"), LiveTest.place(key, unit))
             }
-            val all = (JSONArray(File(folder, "sdk-cases/cases.json").readText()).items() + tests.getJSONArray("cases").items()).map { it as JSONObject }
-            check(all.size > 40)
+            val all = (JSONArray(File(folder, "sdk-cases/cases.json").readText()).items() + tests.getJSONArray("cases").items() + forms(folder)).map { it as JSONObject }
+            check(all.size > 60)
             return all.filter { it.optJSONObject("skip")?.has("kotlin") != true }.map { arrayOf(it.getString("name"), it) }
         }
     }

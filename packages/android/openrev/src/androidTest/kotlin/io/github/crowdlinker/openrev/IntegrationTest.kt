@@ -18,6 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.net.URL
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -123,6 +124,38 @@ class IntegrationTest {
             Thread.sleep(200)
         }
         assertEquals(expected, counted)
+    }
+
+    /** A form opens, its answers reach the results, and the next start of the app doesn't ask again. */
+    @Test
+    fun aFormIsAnsweredOnce() {
+        val site = JSONObject(get("site")).getString("websiteId")
+        val before = JSONObject(get("form"))
+        val id = before.getString("id")
+        val folder = app.noBackupFilesDir.resolve("openrev-" + UUID.randomUUID())
+        val http = HttpTransport(endpointOf(base)!!, site, "openrev-android/test")
+        fun launch() = Client(AppInfo(site, APP_ID, "1.0", "android", "14", "phone", "en"), Store { folder }, http, ThreadLoop { e -> throw e }).also { it.start() }
+        fun show(client: Client): FormToShow {
+            val shown = CompletableFuture<FormToShow>()
+            client.showForm(id) { shown.complete(it) }
+            return shown.get(20, TimeUnit.SECONDS)
+        }
+        val client = launch()
+        val form = show(client).form!!
+        assertEquals(listOf(FormQuestion.Type.ONE, FormQuestion.Type.STARS), form.questions.map { it.type })
+        Thread.sleep(1000) // OpenRev refuses what no person can do
+        val taken = CompletableFuture<Boolean>()
+        client.answer(id, listOf(FormAnswer.choices(form.questions[0].id, listOf("other"), "A bus"), FormAnswer.score(form.questions[1].id, 4)), true) { taken.complete(it) }
+        assertTrue(taken.get(20, TimeUnit.SECONDS))
+        var after = before
+        for (i in 0 until 50) {
+            after = JSONObject(get("form"))
+            if (after.getInt("responses") > before.getInt("responses")) break
+            Thread.sleep(200)
+        }
+        for (count in listOf("shown", "responses", "completed")) assertEquals(count, before.getInt(count) + 1, after.getInt(count))
+        assertTrue(show(launch()).answered)
+        folder.deleteRecursively()
     }
 
     /** The network goes away, comes back without answers, and the app is killed in between: every event counts once. */

@@ -117,6 +117,25 @@ internal class FakeServer : Transport {
         )
     }
 
+    override fun sendForm(body: String, done: (Answer) -> Unit) {
+        check(JSONObject(body).getString("type") in listOf("shown", "answer"))
+        send(body, done)
+    }
+
+    /** What /api/forms says. */
+    var forms = JSONArray()
+
+    override fun forms(done: (String?) -> Unit) {
+        asked++
+        done(
+            when (mode) {
+                "offline" -> null
+                "html" -> "<html>Sign in</html>"
+                else -> JSONObject().put("forms", forms).toString()
+            },
+        )
+    }
+
     private fun answer(event: JSONObject): Answer {
         requests++
         if (mode == "offline") return Answer.Offline

@@ -1,5 +1,6 @@
 package io.github.crowdlinker.openrev
 
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
@@ -159,6 +160,10 @@ internal class Client(
     /** The visit that OpenRev knows, from a screen or a goal. */
     private var begun: String? = null
 
+    /** The forms somebody has open, or had, and since when. */
+    private val openForms = mutableMapOf<String, Pair<Form, Long>>()
+    private var answeredForms = AnsweredForms()
+
     // Calls, from any thread
 
     /**
@@ -245,6 +250,9 @@ internal class Client(
             tests.forget()
             if (value) {
                 seenTests.clear()
+                openForms.clear()
+                answeredForms = AnsweredForms()
+                store.removeForms()
                 // An install that wasn't sent yet counts if they opt in later.
                 if (events.any { it.payload.optString("type") == "install" }) state?.install?.due = true
                 save()
@@ -356,6 +364,7 @@ internal class Client(
             if (!it.due && !it.unanswered && it.facts.has("referrer") && events.none { e -> e.payload.optString("type") == "install" }) forgetReferrer(it)
         }
         tests.restore(store.loadTests())
+        answeredForms = AnsweredForms(store.loadForms())
         return true
     }
 
@@ -485,12 +494,14 @@ internal class Client(
         payload.put("id", id)
             .put("type", type)
             .put("websiteId", info.websiteId)
-            .put("referrer", JSONObject.NULL)
-            .put("language", info.language)
-            .put(
-                "app",
-                JSONObject().put("version", info.version).put("os", info.os).put("osVersion", info.osVersion).put("device", info.device),
-            )
+        if (!isAboutForm(type)) {
+            payload.put("referrer", JSONObject.NULL)
+                .put("language", info.language)
+                .put(
+                    "app",
+                    JSONObject().put("version", info.version).put("os", info.os).put("osVersion", info.osVersion).put("device", info.device),
+                )
+        }
         address(payload, type, path, time)
         lastNumber += 1
         val key = Store.key(lastNumber, id)
@@ -511,7 +522,7 @@ internal class Client(
         val state = state!!
         payload.put("sessionId", session(time)).put("visitorId", state.visitorId)
         var query = ""
-        if (type != "engagement") {
+        if (type != "engagement" && !isAboutForm(type)) {
             query = queryString(state.campaign)
             if (holding && state.campaign.isNotEmpty()) heldCampaign = state.campaign
             // The server ignores an install it knows already, so the next event carries the campaign too.
@@ -532,7 +543,8 @@ internal class Client(
         // The server can't tell engaged time it gets twice from more of it: better lost than doubled.
         if (event.isEngagement) store.removeEvent(event.key)
         log?.invoke("sending ${event.payload.optString("type")} ${event.payload.optString("href")} ${event.payload.optString("name")}")
-        transport.send(bodyOf(event.payload)) { answer -> loop.post { received(answer, event) } }
+        val done = { answer: Answer -> loop.post { received(answer, event) } }
+        if (isAboutForm(event.payload.optString("type"))) transport.sendForm(bodyOf(event.payload), done) else transport.send(bodyOf(event.payload), done)
     }
 
     /** How long ago a test was seen, by the device's own clock: the server's may differ, and the event may have waited. */
@@ -652,6 +664,48 @@ internal class Client(
             record("tests", JSONObject().put("tests", JSONObject().put(test.key, test.version)).put("seenAt", test.time), loop.now())
         }
     }
+
+    // Forms
+
+    fun showForm(id: String, done: (FormToShow) -> Unit) = ready {
+        if (!load() || state?.optedOut != false) return@ready done(FormToShow(null))
+        transport.forms { answer ->
+            loop.post {
+                val form = Form.find(id, answer)
+                val time = loop.now()
+                when {
+                    state?.optedOut != false || form == null -> done(FormToShow(null))
+                    answeredForms.isOver(form, session(time)) -> done(FormToShow(null, answered = true))
+                    else -> {
+                        openForms[id] = form to time
+                        recordForm("shown", form, JSONObject(), time)
+                        done(FormToShow(form))
+                    }
+                }
+            }
+        }
+    }
+
+    fun answer(id: String, answers: List<FormAnswer>, completed: Boolean, done: (Boolean) -> Unit = {}) {
+        val time = loop.now()
+        val list = JSONArray(answers.map { it.json })
+        loop.post {
+            val (form, since) = openForms[id] ?: return@post done(false)
+            if (!load() || state?.optedOut != false || list.length() == 0 || answeredForms.isOver(form, session(time))) return@post done(false)
+            val data = JSONObject().put("ms", time - since).put("completed", completed).put("answers", list)
+            if (!recordForm("answer", form, data, time)) return@post done(false)
+            store.saveForms(answeredForms.add(id, session(time), completed))
+            done(true)
+        }
+    }
+
+    private fun recordForm(type: String, form: Form, data: JSONObject, time: Long): Boolean {
+        // OpenRev takes an answer only in a visit it knows, and back after half an hour, none has begun yet.
+        if (begun != session(time)) record("pageview", JSONObject(), time)
+        return record(type, data.put("formId", form.id).put("version", form.version), time)
+    }
+
+    private fun isAboutForm(type: String) = type == "shown" || type == "answer"
 
     private fun beginsVisit(type: String) = type == "pageview" || type == "goal"
 

@@ -47,6 +47,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         readTestSettings()
         val demoUser = intent.getStringExtra("demoUser")
+        // Only the first time: a turned phone would open a second one.
+        if (savedInstanceState == null) intent.getStringExtra("form")?.let { OpenRev.showForm(this, it) }
         setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { Library(demoUser) } } }
     }
 

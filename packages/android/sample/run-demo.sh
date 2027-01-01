@@ -50,3 +50,19 @@ adb logcat -d -s OpenRev AndroidRuntime >"$shots/logcat.txt"
 result=$(e2e "check-sample?user=$user&os=Android&device=mobile")
 echo "$result" | tee "$shots/report.json"
 echo "$result" | grep -q '"ok": true'
+
+# Opened with a form to show. Turning the phone keeps it, and doesn't count it again.
+shown() { e2e form | python3 -c 'import json,sys; print(json.load(sys.stdin)["shown"])'; }
+before=$(shown)
+adb shell am force-stop "$app"
+adb shell am start -W -n "$app/.MainActivity" --es form "$(e2e form | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+for _ in $(seq 120); do [ "$(shown)" = $((before + 1)) ] && break; sleep 0.5; done
+sleep 3
+shot 4-form
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 1
+sleep 4
+shot 5-form-turned
+adb logcat -d -s OpenRev AndroidRuntime | tail -40 >"$shots/form-logcat.txt"
+[ "$(shown)" = $((before + 1)) ] || { echo "The form was shown $(($(shown) - before)) times" >&2; cat "$shots/form-logcat.txt" >&2; exit 1; }
+if grep -q "FATAL EXCEPTION" "$shots/form-logcat.txt"; then cat "$shots/form-logcat.txt" >&2; exit 1; fi
