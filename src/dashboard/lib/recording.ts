@@ -44,7 +44,7 @@ export interface Playable {
 
 const MAX_PART = 24_000_000;
 /** Of a whole recording, unzipped. A long visit has a few MB. */
-export const MAX_BYTES = 120_000_000;
+const MAX_BYTES = 120_000_000;
 const MAX_EVENTS = 300_000;
 /** Per event, and of a whole recording. */
 const MAX_NODES = 200_000;
@@ -104,7 +104,11 @@ const NEVER = new Set(["srcdoc", "autofocus", "accesskey", "ping", "sandbox", "a
 
 /** Elements that can hold a shadow tree, next to custom ones. Adding one to another element fails. */
 const HOSTS = new Set(["article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "main", "nav", "p", "section", "span"]);
-const HERE = typeof location === "undefined" ? "" : location.origin.toLowerCase();
+let HERE = typeof location === "undefined" ? "" : location.origin.toLowerCase();
+/** For a page that isn't on the OpenRev whose recordings it plays (src/player): nothing in them may ask that one. */
+export function keepFrom(address: string) {
+  HERE = new URL(address).origin.toLowerCase();
+}
 
 /**
  * Only what a picture, a style sheet or a font needs, and nothing from this dashboard: rrweb records full addresses, so
@@ -396,6 +400,34 @@ const MARKS = new Map<string, [Mark["kind"], string]>([
   ["rage", ["rage", ""]],
   ["dead", ["dead", ""]],
 ]);
+
+/** The server doesn't keep more of one recording. */
+const MAX_PARTS = 400;
+
+/** All parts, four at a time. `cut`: there's more than `most` bytes, so the beginning is all there is. */
+export async function loadParts(count: number, get: (n: number) => Promise<Uint8Array | null>, onPart: () => void, most = MAX_BYTES) {
+  const parts: (Part | null)[] = [];
+  let next = 1;
+  let failed = 0;
+  let bytes = 0;
+  let cut = false;
+  const work = async () => {
+    while (next <= Math.min(count, MAX_PARTS)) {
+      const n = next++;
+      const data = await get(n);
+      parts[n] = data && (await readPart(data));
+      if (!parts[n]) failed++;
+      bytes += parts[n]?.bytes ?? 0;
+      onPart();
+      if (bytes > most) {
+        cut = next <= count;
+        return;
+      }
+    }
+  };
+  await Promise.all([work(), work(), work(), work()]);
+  return { parts: parts.filter((p): p is Part => !!p), failed, cut };
+}
 
 /**
  * One time line from all parts. Each page the visitor opened is a clip, played one after the other: two tabs open at

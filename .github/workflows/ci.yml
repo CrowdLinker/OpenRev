@@ -108,6 +108,11 @@ jobs:
       - run: npx vitest run tests/tests-head.test.ts tests/tests-frameworks.test.ts
         env:
           BROWSER: ${{ matrix.browser }}
+      # The phone apps' player runs in this one on every iPhone.
+      - if: matrix.browser == 'webkit'
+        run: npx vitest run tests/player.test.ts
+        env:
+          BROWSER: webkit
 
   # The check that pull requests need, by this name. It has to run whatever happens to the others: GitHub skips a job
   # when one that it needs fails, and a skipped check counts as passed.
