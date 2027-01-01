@@ -4,6 +4,7 @@ import { hmacHex } from "../lib/crypto";
 import { randomId, randomToken } from "../lib/ids";
 import { forgetBefore, handSessionId, handSiteId } from "./by-hand";
 import { answersNaming, eraseAnswers, unsay, type Mention } from "./form-answers";
+import { erasePages } from "./health-erase";
 import { getInstanceValue } from "./instance";
 import { eraseErrors } from "./page-errors";
 import type { NormalizedPayment } from "./payments";
@@ -365,7 +366,9 @@ export async function erasePerson(rt: Runtime, site: Site, who: Who, options: Er
     await deleteVisitorRecordings(rt, site.id, part);
     const own = (table: string): Statement => ({ sql: `DELETE FROM ${table} WHERE site_id = ? AND ${theirs}`, params: [site.id, ...part] });
     const hold = (table: string, column: string): Statement => ({ sql: `UPDATE ${table} SET site_id = site_id WHERE site_id = ? AND ${inList(column, part)}`, params: [site.id, ...part] });
+    const named = await erasePages(db, site.id, part);
     await db.batch([
+      ...named,
       // Everything stored per visitor is in this list. First the daily totals: the days are found through the visits.
       ...eraseStatements(site.id, part),
       // Payments that arrived while this ran. Someone else's from the same browser keeps its name and loses the visit.

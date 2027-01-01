@@ -63,7 +63,7 @@ const READS: Record<string, [how: ("totals" | "from" | "paid" | "recent" | "job"
   "services/social.ts": [["from"], "visits per post"],
   "services/speed-report.ts": [["from"], "fast and slow visits; the speeds have their own counters"],
   "services/speed.ts": [["recent"], "the visit that is being measured, and today's pageviews"],
-  "services/stats.ts": [["totals", "from", "paid", "recent"], "the dashboard: totals without filters; from a date with filters, funnels, journeys and visitors"],
+  "services/stats.ts": [["totals", "from", "paid", "recent"], "the dashboard: totals without filters; from a date with filters, funnels, journeys and visitors; pages seen before a goal are missing when their day is deleted"],
   "services/suggest.ts": [["paid", "recent"], "visits around a payment without a source: what is left"],
   "services/test-checkout.ts": [["recent"], "the visit of a test payment"],
   "services/test-payments.ts": [["recent"], "the visit of a test payment"],
