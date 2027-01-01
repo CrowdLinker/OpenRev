@@ -31,9 +31,9 @@ pid=
 launch() {
   if [ "$platform" = ios ]; then
     SIMCTL_CHILD_OPENREV_HOST=$OPENREV_HOST SIMCTL_CHILD_OPENREV_WEBSITE_ID=$OPENREV_WEBSITE_ID \
-      SIMCTL_CHILD_OPENREV_DEMO_USER=$OPENREV_DEMO_USER SIMCTL_CHILD_OPENREV_DEMO_LINK=${1:-} xcrun simctl launch "$device" "$app"
+      SIMCTL_CHILD_OPENREV_DEMO_USER=$OPENREV_DEMO_USER SIMCTL_CHILD_OPENREV_DEMO_LINK=${1:-} SIMCTL_CHILD_OPENREV_DEMO_FORM=${2:-} xcrun simctl launch "$device" "$app"
   else
-    NSUnbufferedIO=YES OPENREV_DEMO_LINK=${1:-} "$bundle/Contents/MacOS/LittleLibrary" >>"$shots/macos.log" 2>&1 &
+    NSUnbufferedIO=YES OPENREV_DEMO_LINK=${1:-} OPENREV_DEMO_FORM=${2:-} "$bundle/Contents/MacOS/LittleLibrary" >>"$shots/macos.log" 2>&1 &
     pid=$!
   fi
 }
@@ -78,3 +78,13 @@ kill_app
 result=$(e2e "check-sample?user=$user&os=$os&device=$kind")
 echo "$result" | tee "$shots/$platform-report.json"
 echo "$result" | grep -q '"ok": true'
+
+# Opened with a form to show.
+shown() { e2e form | python3 -c 'import json,sys; print(json.load(sys.stdin)["shown"])'; }
+before=$(shown)
+launch "" "$(e2e form | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+for _ in $(seq 120); do [ "$(shown)" != "$before" ] && break; sleep 0.5; done
+sleep 3
+shot 4-form
+[ "$(shown)" = $((before + 1)) ] || { echo "The form was counted $(($(shown) - before)) times instead of once" >&2; exit 1; }
+kill_app

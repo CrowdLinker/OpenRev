@@ -5,6 +5,7 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.MalformedURLException
 import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.Executors
 
 /** What came back for an event. */
@@ -24,6 +25,12 @@ internal fun interface Transport {
 
     /** Asks for the running A/B tests and flags, and calls [done] once, on any thread. The request names nobody. */
     fun tests(query: String, done: (String?) -> Unit) = done(null)
+
+    /** Sends one event about a form, like [send]. */
+    fun sendForm(body: String, done: (Answer) -> Unit) = send(body, done)
+
+    /** Asks for the forms for apps, like [tests]. */
+    fun forms(done: (String?) -> Unit) = done(null)
 }
 
 /** Uses the HTTP client every Android device has, on threads of its own. */
@@ -35,7 +42,7 @@ internal class HttpTransport(
 ) : Transport {
     private val thread = newThread()
 
-    /** Another one, so an app that waits for its tests doesn't wait for an event too. */
+    /** Another one, so an app that waits for its tests or a form doesn't wait for an event too. */
     private val testsThread by lazy(::newThread)
 
     private fun newThread() = Executors.newSingleThreadExecutor { task ->
@@ -49,19 +56,28 @@ internal class HttpTransport(
     }
 
     override fun send(body: String, done: (Answer) -> Unit) {
-        thread.execute { done(post(body.toByteArray())) }
+        thread.execute { done(post(endpoint, body.toByteArray())) }
+    }
+
+    override fun sendForm(body: String, done: (Answer) -> Unit) {
+        thread.execute { done(post(URL(endpoint, "forms"), body.toByteArray())) }
     }
 
     override fun tests(query: String, done: (String?) -> Unit) {
-        testsThread.execute { done(getTests(query)) }
+        testsThread.execute { done(get("tests/$websiteId$query", 10_000)) }
     }
 
-    private fun getTests(query: String): String? {
+    override fun forms(done: (String?) -> Unit) {
+        // Somebody waits for it.
+        testsThread.execute { done(get("forms?website=${URLEncoder.encode(websiteId, "UTF-8")}&app=1", 5_000)) }
+    }
+
+    private fun get(path: String, timeout: Int): String? {
         var connection: HttpURLConnection? = null
         return try {
-            connection = URL(endpoint, "tests/$websiteId$query").openConnection() as HttpURLConnection
-            connection.connectTimeout = 10_000
-            connection.readTimeout = 10_000
+            connection = URL(endpoint, path).openConnection() as HttpURLConnection
+            connection.connectTimeout = timeout
+            connection.readTimeout = timeout
             connection.useCaches = false
             connection.setRequestProperty("User-Agent", userAgent)
             if (connection.responseCode == 200) connection.inputStream.use { read(it, 1_000_000) } else null
@@ -72,11 +88,11 @@ internal class HttpTransport(
         }
     }
 
-    private fun post(body: ByteArray): Answer {
+    private fun post(address: URL, body: ByteArray): Answer {
         var connected = false
         var connection: HttpURLConnection? = null
         return try {
-            connection = endpoint.openConnection() as HttpURLConnection
+            connection = address.openConnection() as HttpURLConnection
             connection.requestMethod = "POST"
             connection.connectTimeout = 15_000
             connection.readTimeout = 20_000

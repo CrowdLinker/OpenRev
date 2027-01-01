@@ -2,6 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import sdkPackage from "../packages/react-native/package.json";
 import cases from "../packages/sdk-cases/cases.json";
 import { createClient, VERSION } from "../packages/react-native/core.js";
+import { createForms } from "../packages/react-native/forms.js";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
@@ -31,6 +32,39 @@ describe("React Native SDK package", () => {
 
   it("reports the version in its package.json", () => {
     expect(VERSION).toBe(sdkPackage.version);
+  });
+
+  it("sends a form's answers as they were given", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const now = () => 0;
+    const form = { id: "heard", version: 1, questions: [{ id: "q1", type: "many" }], when: { on: "app" } };
+    const forms = createForms({ ask: async () => [form], visit: () => "s1", send: (e) => void sent.push(e), ready: Promise.resolve(), load: async () => null, save: async () => {}, now });
+    await forms.show("heard");
+    const answers = [{ q: "q1", choices: ["a"] }];
+    expect(await forms.answer("heard", answers)).toBe(true);
+    answers[0].choices.push("b");
+    answers.pop();
+    expect(sent[1].answers).toEqual([{ q: "q1", choices: ["a"] }]);
+  });
+
+  it("asks again for refused answers, and not after one that was taken", async () => {
+    const form = (version: number) => ({ id: "heard", version, questions: [{ id: "q1", type: "one" }], when: { on: "app" } });
+    const sent: Record<string, unknown>[] = [];
+    let version = 1;
+    const forms = createForms({ ask: async () => [form(version)], visit: () => "s1", send: (e) => void sent.push(e), ready: Promise.resolve(), load: () => null, save: () => {}, now: Date.now });
+    const answers = [{ q: "q1", choices: ["a"] }];
+    await forms.show("heard");
+    const early = forms.answer("heard", answers, false);
+    version = 2;
+    await forms.show("heard");
+    expect(await early).toBe(true);
+    // The answers belong to the form they were given to.
+    expect(sent.at(-1)).toMatchObject({ type: "answer", version: 1 });
+    expect(await forms.answer("heard", answers)).toBe(true);
+    forms.refused("heard", false); // the first one: they answered more since
+    expect(await forms.show("heard")).toEqual({ reason: "answered" });
+    forms.refused("heard", true);
+    expect(await forms.show("heard")).toHaveProperty("form");
   });
 
   it("makes ids only from a secure random source", async () => {

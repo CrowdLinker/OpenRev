@@ -43,7 +43,7 @@ const SHOWN = 600;
 const answers = new RateLimiter(10 * 60_000);
 const shown = new RateLimiter(10 * 60_000);
 
-/** Where visitors' browsers get the live forms and send answers. Public, like /api/events. */
+/** Where visitors' browsers, and the app SDKs with `app=1`, get the live forms and send answers. Public, like /api/events. */
 export function formAnswerRoutes() {
   const app = new Hono<AppEnv>();
 
@@ -51,7 +51,7 @@ export function formAnswerRoutes() {
 
   app.get("/api/forms", async (c) => {
     const website = c.req.query("website") ?? "";
-    const forms = website && website.length <= 64 ? await publicForms(c.get("rt").db, website) : [];
+    const forms = website && website.length <= 64 ? await publicForms(c.get("rt").db, website, c.req.query("app") === "1") : [];
     return c.json({ forms }, 200, { ...cors, "Cache-Control": "public, max-age=60" });
   });
 

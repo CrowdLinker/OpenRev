@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import cases from "../packages/sdk-cases/cases.json";
+import forms from "../packages/sdk-cases/forms.json";
 import tests from "../packages/sdk-cases/tests.json";
 import { createClient } from "../packages/react-native/core.js";
+import { answerOf, optionsOf } from "../packages/react-native/forms.js";
 import { murmur3, pickVersion, placeOf } from "../packages/react-native/tests.js";
 import * as server from "../src/shared/tests";
 
-// Runs packages/sdk-cases/cases.json, and tests.json for A/B tests and flags, against the React Native SDK. The Swift and Kotlin SDKs run the same file.
+// Runs packages/sdk-cases/cases.json, tests.json for A/B tests and flags, and forms.json, against the React Native SDK. The Swift and Kotlin SDKs run the same files.
 
 type Step = [string, ...unknown[]];
 interface Case {
@@ -33,22 +35,26 @@ async function run(c: Case): Promise<{ events: Payload[]; asked: string[] }> {
   const asked: string[] = [];
   let live: { visits: boolean; tests: unknown[] } = { visits: false, tests: [] };
   const drafts = new Map<string, unknown>();
+  let liveForms: unknown[] = [];
   const answer = (status: number, body: string) => new Response(body, { status });
   const fetchFn = (async (url: string, init?: RequestInit) => {
     if (!init?.method) {
       asked.push(url);
       if (network === "offline") throw new Error("offline");
       if (network === "html") return answer(200, "<html>Sign in</html>");
+      if (url === "https://openrev.test/api/forms?website=site1234&app=1") return answer(200, JSON.stringify({ forms: liveForms }));
       const secret = /^https:\/\/openrev\.test\/api\/tests\/site1234(?:\?preview=(\w+))?$/.exec(url)![1];
       const draft = drafts.get(secret);
       return answer(200, JSON.stringify({ v: 1, domain: "example.com", ...live, tests: [...live.tests, ...(draft ? [draft] : [])] }));
     }
     const event = JSON.parse(String(init?.body)) as Payload;
+    expect(url).toBe(`https://openrev.test/api/${["shown", "answer"].includes(event.type) ? "forms" : "events"}`);
     if (network === "offline") throw new Error("offline");
     if (network === "html") return answer(200, "<html>Sign in</html>");
-    if (poison && event.name === poison) return answer(poisonStatus, "<html>Error</html>");
+    if (poison && (event.name ?? event.type) === poison) return answer(poisonStatus, "<html>Error</html>");
     if (/^\d+$/.test(network)) return answer(Number(network), '{"ok":false}');
-    if (!received.has(event.id)) received.set(event.id, event);
+    const key = event.type === "shown" ? String(received.size) : event.id; // OpenRev doesn't know those again
+    if (!received.has(key)) received.set(key, event);
     if (network === "lost") throw new Error("connection lost");
     return answer(202, '{"ok":true}');
   }) as typeof fetch;
@@ -80,6 +86,14 @@ async function run(c: Case): Promise<{ events: Payload[]; asked: string[] }> {
     else if (step === "link") await app().handleURL(a);
     else if (step === "installReferrer") await app().setInstallReferrer(a);
     else if (step === "tests") live = { visits: b === "visits", tests: a.map((t: any) => (t?.endsIn ? { ...t, until: Date.now() + t.endsIn } : t)) };
+    else if (step === "forms") liveForms = a;
+    else if (step === "showForm") {
+      const shown = await app().showForm(a);
+      expect(shown.reason ?? "shown", `showForm ${a}`).toBe(b);
+      if (shown.form) expect(shown.form).toEqual(liveForms.find((f: any) => f.id === a));
+    } else if (step === "dropForm") await app().showForm(a, () => false);
+    else if (step === "answer" && times === "fast") expect((await Promise.all([app().sendAnswers(a, b), vi.advanceTimersByTimeAsync(1000)]))[0], `answer ${a}`).toBe(true);
+    else if (step === "answer") expect(await app().sendAnswers(a, b, { completed: times !== "halfway" }), `answer ${a}`).toBe(times !== "refused");
     else if (step === "draft") drafts.set(a, b);
     else if (step === "testsReady") await Promise.all([app().testsReady(), vi.advanceTimersByTimeAsync(1000)]);
     else if (step === "on") expect(app().on(a), `on ${a}`).toBe(b);
@@ -118,7 +132,7 @@ describe("shared SDK cases (React Native)", () => {
     vi.useRealTimers();
   });
 
-  for (const c of [...cases, ...tests.cases] as unknown as Case[]) {
+  for (const c of [...cases, ...tests.cases, ...forms.cases] as unknown as Case[]) {
     const reason = c.skip?.["react-native"];
     it.skipIf(!!reason)(reason ? `${c.name} (${reason})` : c.name, async () => {
       const { events, asked } = await run(c);
@@ -127,7 +141,7 @@ describe("shared SDK cases (React Native)", () => {
       for (const e of events) expect(e.id).toMatch(UUID);
       if (c.expectCounts) {
         const counts: Record<string, number> = {};
-        for (const e of events) counts[e.name!] = (counts[e.name!] ?? 0) + 1;
+        for (const e of events) counts[e.name ?? e.type] = (counts[e.name ?? e.type] ?? 0) + 1;
         expect(counts).toEqual(c.expectCounts);
         return;
       }
@@ -145,6 +159,15 @@ describe("shared SDK cases (React Native)", () => {
       });
     });
   }
+
+  it("offers the options of a question, and makes an answer of what was picked", () => {
+    const question = (fields: object) => ({ id: "q1", type: "one", title: "", hint: "", optional: false, options: [], other: false, shuffle: false, low: "", high: "", ...fields }) as Parameters<typeof optionsOf>[0];
+    for (const c of forms.answers) expect(answerOf(question(c.question), c.picked, c.text), JSON.stringify(c)).toEqual(c.answer);
+    for (const c of forms.options) expect(optionsOf(question(c.question), "Other"), JSON.stringify(c)).toEqual(c.options);
+    const letters = [..."abcdef"].map((id) => ({ id, label: id }));
+    const mixed = optionsOf(question({ options: letters, shuffle: true, other: true }), "Other", ((n = 0) => () => [0.9, 0.1, 0.5, 0.3, 0.8, 0.2][n++])());
+    expect(mixed.map((o: any) => o.id).join("")).toBe("bfdceaother");
+  });
 
   it("calculates versions as the server does", () => {
     for (const { key, unit, hash, place } of tests.places) {

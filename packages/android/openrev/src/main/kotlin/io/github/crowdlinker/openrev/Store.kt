@@ -65,6 +65,7 @@ internal class Store(folder: () -> File) {
     private val folder by lazy(LazyThreadSafetyMode.NONE, folder)
     private val state get() = File(folder, "state.json")
     private val tests get() = File(folder, "tests.json")
+    private val forms get() = File(folder, "forms.json")
     private val events get() = File(folder, "events")
 
     fun prepare() {
@@ -89,6 +90,15 @@ internal class Store(folder: () -> File) {
     fun loadTests(): String? = quietly { if (tests.exists()) tests.readText() else null }
 
     fun saveTests(answer: String) = write(tests, answer)
+
+    /** Which forms were answered. */
+    fun loadForms(): String? = quietly { if (forms.exists()) forms.readText() else null }
+
+    fun saveForms(answered: String) = write(forms, answered)
+
+    fun removeForms() {
+        quietly { forms.delete() }
+    }
 
     fun loadEvents(): List<Pair<String, JSONObject>> {
         val names = quietly { events.list() } ?: return emptyList()
