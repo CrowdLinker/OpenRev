@@ -33,8 +33,9 @@ use them:
   change that, disconnect the assistant and connect it again ([more](../guides/assistants.md#let-an-assistant-run-ab-tests)).
 - **Errors on pages:** an assistant without the box for names and emails still sees which pages have errors, but no longer
   the errors' texts. A text can have a name in it.
-- **The phone app** can read tests and flags. To stop a test or turn a flag on or off from a phone, connect it again and tick the
-  box for that ([what it may do](../api/README.md#tests-and-flags)). Keys and phones from before can only read.
+- **The phone app:** there's a new box next to its QR code, for the next version of the app. With it, the phone may stop tests
+  and turn flags on or off ([more](../api/README.md#tests-and-flags)). It's off. To allow it on a phone that's connected
+  already, tick the box and connect the phone again. Until then it can only look at them, and so can every other key.
 - **`payments` includes renewals,** as before. For new sales only, there's now `new_payments` and `new_revenue`.
 - **Busy websites on Cloudflare:** reports through the API and for assistants now take turns. When one can't begin within
   20 seconds, the answer is `503` with `Retry-After`. A script of yours should then wait that long and ask again.
@@ -52,6 +53,7 @@ use them:
   ([more](../features/team-and-sharing.md#what-a-link-never-says)). Members see everything as before.
 - **Links with Revenue but without the Dashboard** only answer for what the Revenue tab shows: channel, referrer, campaign,
   country and landing page. To share pages, goals or devices too, add the Dashboard.
+- **Tests** have a box of their own. It's off, also on links you already have.
 
 ### Upgrading to 0.5.0: numbers that change
 
