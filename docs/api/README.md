@@ -544,7 +544,7 @@ there are none, the device with the most page views. `data` has `page_views`, `d
 The picture of a page, compressed with gzip.
 
 Parts and pictures are made in visitors' browsers, and anyone can send a made-up one. Never show one as a page. The apps use the
-same player as the dashboard, which takes out everything that could run.
+[same player](player.md) as the dashboard, which takes out everything that could run.
 
 ## Crawlers
 
