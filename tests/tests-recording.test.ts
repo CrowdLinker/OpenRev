@@ -44,7 +44,8 @@ describe.each([
     await db.run("INSERT INTO sites (id, domain, name, timezone, currency, settings, created_at) VALUES ('one', 'one.com', 'One', 'UTC', 'USD', '{}', 0)");
     invalidateSite("one");
     start = Date.now();
-    id = await add({ name: "Pricing", goal: "signup", pages: ["/pricing"] });
+    // With the same time: a millisecond later, it would end later than the tests expect.
+    id = await add({ name: "Pricing", goal: "signup", pages: ["/pricing"] }, start);
   });
   afterAll(async () => db?.close?.());
 

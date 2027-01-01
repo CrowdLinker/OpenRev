@@ -359,6 +359,48 @@ describe("attacks on connecting an assistant", () => {
     }
   });
 
+  it("links in names and campaign tags only keep the name of their website, in every tool", async () => {
+    const meta = { ip: "203.0.113.9", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", geo: null };
+    const site = (await getSite(rt.db, "shop"))!;
+    const link = (what: string) => `https://links.example/${what}`;
+    const tags = new URLSearchParams([...["source", "medium", "campaign", "term", "content"].map((t) => [`utm_${t}`, link(t)]), ["ref", "links.example/ref"]]);
+    const here = { websiteId: "shop", href: `https://shop.example/pricing?${tags}`, referrer: link("referrer"), visitorId: "visitor-link", sessionId: "session-link" };
+    for (const e of [{ type: "pageview" }, { type: "goal", name: "signup", props: { plan: link("prop") } }, { type: "outbound", url: link("clicked") }]) await ingestEvent(rt, { ...here, ...e } as never, meta);
+    await identifyVisitor(rt, site, { visitorId: "visitor-link", userId: link("user"), name: `Jo ${link("name")}`, image: link("image.png"), props: { plan: link("plan") } } as never);
+    await recordPayment(rt, site, { provider: "api", transactionId: "t-link", type: "new", amount: 100, currency: "USD", visitorId: "visitor-link", name: link("buyer"), description: link("description"), timestamp: Date.now() } as never);
+    const form = await createForm(rt.db, "shop", { name: "F", config: { questions: [{ id: "more", type: "long", title: "More?" }] } });
+    await updateForm(rt.db, "shop", form.id, { status: "live" });
+    await recordAnswer(rt, { ...here, href: `https://shop.example/go/${link("path")}?${tags}`, formId: form.id, version: 1, ms: 4000, completed: true, answers: [{ q: "more", text: link("answer") }] } as never, meta as never, "link");
+    const { key } = await createApiKey(rt.db, { userId: user.id, siteId: "shop", name: "k" });
+    const all = { period: "30d", visitor_id: "visitor-link", form_id: form.id };
+
+    const { tools } = (await rpc(key, "tools/list")).json.result;
+    const seen: string[] = [];
+    for (const t of tools as { name: string; inputSchema: { properties: Record<string, { enum?: string[] }> } }[]) {
+      if (/^(add|delete|create|start|stop|update|archive)_/.test(t.name)) continue;
+      const groups: Record<string, string>[] = t.name === "get_breakdown" ? ["source", "referrer", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "ref", "goal"].map((dimension) => ({ dimension })) : (t.inputSchema.properties.group_by?.enum ?? [""]).map((group_by) => (group_by ? { group_by } : {}) as Record<string, string>);
+      for (const more of groups) {
+        const text = JSON.stringify(await tool(key, t.name, { ...all, ...more }));
+        expect(text, `${t.name} ${JSON.stringify(more)}`).not.toContain("links.example/");
+        if (text.includes("[link to links.example]")) seen.push(t.name);
+      }
+    }
+    // They were there.
+    expect([...new Set(seen)].sort()).toEqual(expect.arrayContaining(["get_breakdown", "get_form_answers", "get_ltv", "get_profit", "get_realtime", "get_retention", "get_visitor", "list_payments", "list_visitors"]));
+    const { visitor, sessions } = await tool(key, "get_visitor", all);
+    expect(visitor).toMatchObject({ name: "Jo [link to links.example]", props: { plan: "[link to links.example]" } });
+    expect(sessions[0]).toMatchObject({ source: "links.example", utm_campaign: "[link to links.example]", ref: "[link to links.example]", entry_page: "/pricing" });
+    // A plain name stays as it is, so an assistant can filter by it.
+    const { rows } = await tool(key, "get_breakdown", { ...all, dimension: "source" });
+    expect(rows[0].value).toBe("links.example");
+    expect((await tool(key, "get_overview", { ...all, filters: [{ dim: "source", op: "is", values: [rows[0].value] }] })).current.visitors).toBe(1);
+    await rt.db.run("UPDATE form_responses SET path = '/a/b.html/c'");
+    expect((await tool(key, "get_form_answers", all)).answers[0].path).toBe("/a/b.html/c");
+    // A report of addresses has them.
+    expect((await tool(key, "get_breakdown", { ...all, dimension: "outbound" })).rows[0].value).toBe(link("clicked"));
+    expect((await tool(key, "get_breakdown", { ...all, dimension: "page" })).rows[0].value).toBe("/pricing");
+  });
+
   it("outbound links: without what follows ? and #, whoever sent them", async () => {
     const meta = { ip: "203.0.113.9", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", geo: null };
     const send = (url: unknown) => ingestEvent(rt, { type: "outbound", websiteId: "shop", href: "https://shop.example/", visitorId: "visitor-out", sessionId: "session-out", url } as never, meta);
