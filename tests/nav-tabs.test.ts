@@ -155,6 +155,34 @@ describe.skipIf(!CHROME && !process.env.CI)("the tabs of a website", { timeout: 
     await page.context().close();
   });
 
+  it("has the open tab in sight on a phone", async () => {
+    /** Where the open tab is: within the row, and not under Settings. */
+    const place = (page: Page) =>
+      page.evaluate(() => {
+        const [nav, tab, end] = ["nav", 'nav [data-row] > [aria-current="page"]', "nav [data-pinned]"].map((q) => document.querySelector(q)!.getBoundingClientRect());
+        return { seen: tab.left >= nav.left && tab.right <= end.left, row: document.querySelector("nav")!.scrollLeft, page: [scrollX, scrollY], focus: document.activeElement?.tagName };
+      });
+    for (const [path, scrolls] of [["", false], ["/realtime", false], ["/tests", true], ["/health", true]] as const) {
+      const page = await open(`/sites/s1${path}`, 390);
+      const got = await place(page);
+      expect(got, path).toEqual({ seen: true, row: scrolls ? expect.any(Number) : 0, page: [0, 0], focus: "BODY" });
+      expect(got.row > 0, path).toBe(scrolls);
+      await page.context().close();
+    }
+    const page = await open("/sites/s1/health", 390);
+    // Someone scrolls back and opens one that's in sight: the row stays where it is.
+    await page.locator("nav").evaluate((e) => (e.scrollLeft = 0));
+    await page.getByRole("link", { name: "Realtime", exact: true }).click();
+    await page.waitForURL("**/sites/s1/realtime");
+    expect(await place(page)).toMatchObject({ seen: true, row: 0 });
+    await page.context().close();
+    // Also when the window was wide before.
+    const wide = await open("/sites/s1/health");
+    await wide.setViewportSize({ width: 390, height: 800 });
+    await expect.poll(async () => (await place(wide)).seen).toBe(true);
+    await wide.context().close();
+  });
+
   it("works with the keyboard", async () => {
     const page = await open("/sites/s1");
     const focused = () => page.evaluate(() => document.activeElement?.textContent);

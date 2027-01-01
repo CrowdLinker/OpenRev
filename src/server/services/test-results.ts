@@ -122,7 +122,7 @@ export interface TestReport {
   converting?: true;
   /** Why the numbers can't be trusted, as soon as it's known. */
   problem: "split" | "wrong" | null;
-  /** Visits where the versions came too late to show one, and whether that's many. */
+  /** Visits where the versions came too late to show one. Whether that's many, only without cookies: then the versions count visits too, not visitors. */
   late: number;
   late_many: boolean;
   /** The second page, when OpenRev can't open it: then nobody notices that it's gone, but for visitors. */
@@ -144,6 +144,7 @@ export async function testReport(db: Database, site: Site, test: Test, revenue: 
   const seen = a.visitors + b.visitors;
   const problem = problemOf(numbers);
   const final_at = running ? null : test.ended_at! + FINAL_DAYS * DAY;
+  const counts = site.settings.cookieless ? "visits" : "visitors";
   const report: TestReport = {
     state,
     verdict: null,
@@ -153,11 +154,11 @@ export async function testReport(db: Database, site: Site, test: Test, revenue: 
     early: !!final_at && now < final_at && state !== "harm" && state !== "waiting",
     decides_at: test.end_reason !== null && test.end_reason !== "time" ? null : test.ends_at! + TEST_GRACE,
     final_at,
-    counts: site.settings.cookieless ? "visits" : "visitors",
+    counts,
     versions: [{ name: "original", visitors: a.visitors }, { name: "new", visitors: b.visitors }],
     problem,
     late: test.late,
-    late_many: test.late / (test.late + seen || 1) > LATE,
+    late_many: counts === "visits" && test.late / (test.late + seen || 1) > LATE,
     ...((running || test.status === "kept") && stored.page_unseen ? { unwatched: secondPageOf(test.config)! } : {}),
   };
   const say = (answer: string, advice: string) => ({ ...report, answer, advice });
