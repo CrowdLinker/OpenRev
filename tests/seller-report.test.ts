@@ -8,7 +8,7 @@ import { mergeMonths, mergeSmall, MIN_CUSTOMERS, namesSomeone, type SellerReport
 import { createUser } from "../src/server/services/auth";
 import { encryptConfig } from "../src/server/services/integrations";
 import { linkSubscription, recordPayment } from "../src/server/services/payments";
-import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime, withoutTimes } from "./helpers";
+import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime, withoutIds } from "./helpers";
 import { getSite, invalidateSite } from "../src/server/services/sites";
 import { makeRoom } from "../src/server/services/raw-rows";
 import { fillSite, fullRuntime, rollUpAll } from "./rollup-data";
@@ -175,7 +175,7 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     await s.pay({ id: "tx-secret", day: "2026-02-15", who: "whale", amount: 777_700, session: "sx", visitor: "v-sx" });
     await s.pay({ id: "rx", day: "2026-03-15", who: "whale", amount: -1234, type: "refund", session: "sx" });
     const { text, data } = await s.make();
-    for (const secret of ["@", "cus_", "whale", "Name ", "v-s", "row-", "tx-secret", "sub1", "7777", "1234"]) expect(withoutTimes(text), secret).not.toContain(secret);
+    for (const secret of ["@", "cus_", "whale", "Name ", "v-s", "row-", "tx-secret", "sub1", "7777", "1234"]) expect(withoutIds(text), secret).not.toContain(secret);
     for (const r of [...data.channels!, ...data.sources!, ...data.campaigns!]) expect(r.customers).toBeGreaterThanOrEqual(MIN_CUSTOMERS);
     // The one customer's channel took a second one with it, or the total would give them away.
     expect(data.channels!.filter((c) => c.small)).toHaveLength(1);
@@ -218,7 +218,7 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     const { data, text } = await s.make();
     expect(data.left_out_providers).toEqual([{ name: "Payments API · USD", reason: "few" }]);
     expect(data.small_providers).toBeNull();
-    expect(withoutTimes(text)).not.toContain("7777");
+    expect(withoutIds(text)).not.toContain("7777");
     const { made_at: _a, left_out_providers: _b, ...rest } = data;
     const { made_at: _c, left_out_providers: _d, ...before } = plain;
     expect(rest).toEqual(before);
@@ -446,7 +446,7 @@ describe.each(DATABASES)("seller's report (%s)", (_name, make) => {
     for (const m of data.months) expect(m.revenue % data.months_rounded_to).toBe(0);
     for (const m of data.providers[0].months) expect(m.amount % data.providers[0].rounded_to).toBe(0);
     expect([data.total.revenue, data.providers[0].total]).toEqual([50_246, 50_246]);
-    expect(withoutTimes(text)).not.toContain("19123");
+    expect(withoutIds(text)).not.toContain("19123");
   });
 
   it("keeps rounding when refunds are higher than the money paid", async () => {

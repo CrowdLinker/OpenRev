@@ -59,5 +59,8 @@ export async function testRuntime(db?: Database): Promise<Runtime> {
   };
 }
 
-/** A text without its times (1798807490070): their digits can be any, also those of an amount that mustn't be in the text. */
-export const withoutTimes = (text: string) => text.replace(/\b1\d{12}\b/g, "time");
+/**
+ * A text without its times (1798807490070) and random ids (c36adf46-3851-4900-8fb3-aaae543f70e2): their digits can be any,
+ * also those of an amount that mustn't be in the text.
+ */
+export const withoutIds = (text: string) => text.replace(/\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, "id").replace(/\b1\d{12}\b/g, "time");
