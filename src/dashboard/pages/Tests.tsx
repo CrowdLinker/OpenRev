@@ -5,7 +5,8 @@ import { Tick } from "../components/TestPermission";
 import { Badge, Button, Card, Empty, ErrorBox, Loading, Modal } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { useSite } from "../lib/context";
-import { day, decides, pagesText, share, type SharedTest, type TestItem } from "../lib/tests";
+import { day, decides, pagesText, type SharedTest, type TestItem } from "../lib/tests";
+import { whoHas } from "../../shared/test-words";
 import type { TestStatus } from "../../shared/test-rules";
 
 type Listed = SharedTest & Partial<Pick<TestItem, "app">> & { outcome: string | null };
@@ -83,7 +84,7 @@ export function TestsPage() {
 
 function Row({ test, tz }: { test: Listed; tz?: string }) {
   const { config, kind, status } = test;
-  const what = kind === "flag" ? `${share(config.share)} of visitors` : [...(config.pages ? [pagesText({ ...config, pages: config.pages })] : []), decides(config)].join(" · ");
+  const what = kind === "flag" ? whoHas(config) : [...(config.pages ? [pagesText({ ...config, pages: config.pages })] : []), decides(config)].join(" · ");
   const when = kind === "flag" ? null : status === "live" ? `Until ${day(test.ends_at!, tz)}` : status === "draft" ? `${config.weeks} weeks` : `Ended ${day(test.ended_at!, tz)}`;
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-4">

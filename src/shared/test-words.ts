@@ -7,8 +7,14 @@ export interface Question {
   button: string;
 }
 
-/** Before a flag is turned on. `share`: in hundredths of a percent. */
-export const askToTurnOn = (share: number): Question => ({ title: "Turn the flag on", text: `${share / 100}% of your visitors get it within about 90 seconds.`, button: "Turn on" });
+/** Who has a flag: "25% of visitors and 3 people". `share`: in hundredths of a percent. */
+export function whoHas({ share, people = [] }: { share: number; people?: string[] }, visitors = "visitors"): string {
+  const listed = people.length ? `${people.length} ${people.length === 1 ? "person" : "people"}` : "";
+  return listed && !share ? listed : `${share / 100}% of ${visitors}${listed && ` and ${listed}`}`;
+}
+
+/** Before a flag is turned on. */
+export const askToTurnOn = (flag: { share: number; people?: string[] }): Question => ({ title: "Turn the flag on", text: `Within about 90 seconds it's on for ${whoHas(flag, "your visitors")}.`, button: "Turn on" });
 
 /** Before a flag is turned off, a test is stopped, or a version that everyone gets is taken back. */
 export function askToStop(kind: "test" | "flag", status: string): Question {

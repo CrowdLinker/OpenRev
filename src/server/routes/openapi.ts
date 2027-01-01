@@ -489,7 +489,7 @@ export function openApiSpec(base: string) {
         },
         patch: {
           summary: "Turn a flag on or off, or change its share",
-          description: "Only for a phone that was connected with “May stop tests and turn flags on or off”, of an owner or admin. Tests can't be changed here.",
+          description: "Only for a phone that was connected with “May stop and start tests, and turn flags on or off”, of an owner or admin. Tests can't be changed here.",
           parameters: [{ name: "key", in: "path", required: true, schema: { type: "string" }, description: "The test's key or id" }, websiteId],
           requestBody: {
             required: true,
@@ -508,10 +508,13 @@ export function openApiSpec(base: string) {
       "/tests/{key}/stop": {
         post: {
           summary: "Stop a running test, or stop showing its new version to everyone",
-          description: "A test that's stopped has no result and can't go on. When it's over already, the answer is the same. Only for a phone that was connected with “May stop tests and turn flags on or off”, of an owner or admin.",
+          description: "A test that's stopped has no result and can't go on. When it's over already, the answer is the same. Only for a phone that was connected with “May stop and start tests, and turn flags on or off”, of an owner or admin.",
           parameters: [{ name: "key", in: "path", required: true, schema: { type: "string" }, description: "The test's key or id" }, websiteId],
           responses: { ...ok("The test as it is now"), 403: { description: "This key may only read" }, 404: { description: "There's none with this key" }, 409: { description: "It hasn't started, or it's a flag" } },
         },
+      },
+      "/flags/people": {
+        get: { summary: "The user ids that have a feature flag whatever its share, for each flag that's on. For your server: keep them out of the browser", description: "Only with an API key of the website.", parameters: [websiteId], responses: { ...ok("User ids by the flag's key"), 403: { description: "An account token, such as a phone's" } } },
       },
       "/tests/{key}/seen": {
         post: {

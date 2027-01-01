@@ -39,9 +39,9 @@ export async function eraseRoute(c: Context<AppEnv>, { site, canSeeRevenue }: { 
     if (!canSeeRevenue) {
       let last = counts;
       for (let i = 0; erased && last?.morePayments && i < 5; i++) last = await erasePerson(c.get("rt"), site, who, options);
-      const { visitors, visits, events, recordings } = counts ?? { visitors: 0, visits: 0, events: 0, recordings: 0 };
+      const { visitors, visits, events, recordings, flags } = counts ?? { visitors: 0, visits: 0, events: 0, recordings: 0, flags: 0 };
       const more = !!last && (erased ? last.more : last.moreVisitors);
-      return { erased, visitors, visits, events, recordings, many: true, more };
+      return { erased, visitors, visits, events, recordings, flags, many: true, more };
     }
     if (!counts) fail(404, "There's nothing about this person");
     const { userIds, others, morePayments: _, moreVisitors: __, ...rest } = counts;
