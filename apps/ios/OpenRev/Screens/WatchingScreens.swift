@@ -257,36 +257,49 @@ struct HeatmapsScreen: View {
     @Environment(\.site) private var site
     @Environment(\.formats) private var formats
     @Environment(ReportSettings.self) private var settings
+    @Environment(Watch.self) private var watch
     @State private var reading = Reading<HeatmapPages>()
 
     var body: some View {
         ReportPage(reading: reading, title: "Heatmaps", explanation: String(localized: "Where people click on a page, and how far down they get.")) {
-            Card {
-                CardContent(reading: reading, height: 300) { all in
-                    if all.pages.isEmpty {
-                        if all.isOn {
-                            EmptyReport(title: "Nothing measured in this period", symbol: AppSection.heatmaps.symbol, text: String(localized: "A page shows up here when people have looked at it."))
-                        } else {
-                            EmptyReport(title: "Heatmaps are off", symbol: AppSection.heatmaps.symbol, text: String(localized: "An owner or admin can turn them on in OpenRev under Settings → Session replay."))
-                        }
-                    } else {
-                        if !all.isOn { Hint(String(localized: "Heatmaps are off now, so nothing new is measured. An owner or admin can turn them on in OpenRev under Settings → Session replay.")) }
-                        Lined(items: all.pages) { page in
-                            LinkRow(route: .heatmap(path: page.path)) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(verbatim: page.path).font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                                    Text(page.isFew ? "\(formats.count(page.views)) page views. Too few to rely on." : "\(formats.count(page.views)) page views").font(.footnote).foregroundStyle(.secondary)
-                                }
-                            }
-                            .accessibilityIdentifier("heatmap")
-                        }
-                    }
-                }
+            if let refusal {
+                ProblemView(problem: refusal)
+            } else {
+                Card { pages }
             }
         }
         .reading(reading, .heatmapPages(site.scope(settings.period)))
         .hiddenInSwitcher()
         .accessibilityIdentifier("heatmaps")
+    }
+
+    /// The server lists the pages for every key, and shows a heatmap only to devices that may watch recordings too.
+    private var refusal: LoadProblem? {
+        guard let problem = watch.recordings.problem, case .notAllowed = problem else { return nil }
+        return problem
+    }
+
+    private var pages: some View {
+        CardContent(reading: reading, height: 300) { all in
+            if all.pages.isEmpty {
+                if all.isOn {
+                    EmptyReport(title: "Nothing measured in this period", symbol: AppSection.heatmaps.symbol, text: String(localized: "A page shows up here when people have looked at it."))
+                } else {
+                    EmptyReport(title: "Heatmaps are off", symbol: AppSection.heatmaps.symbol, text: String(localized: "An owner or admin can turn them on in OpenRev under Settings → Session replay."))
+                }
+            } else {
+                if !all.isOn { Hint(String(localized: "Heatmaps are off now, so nothing new is measured. An owner or admin can turn them on in OpenRev under Settings → Session replay.")) }
+                Lined(items: all.pages) { page in
+                    LinkRow(route: .heatmap(path: page.path)) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: page.path).font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                            Text(page.isFew ? "\(formats.count(page.views)) page views. Too few to rely on." : "\(formats.count(page.views)) page views").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("heatmap")
+                }
+            }
+        }
     }
 }
 

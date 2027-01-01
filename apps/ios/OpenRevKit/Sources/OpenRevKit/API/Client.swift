@@ -59,6 +59,9 @@ public struct Client: Sendable {
             switch problem {
             // The key is dead for every website it opened.
             case .signedOut: await cache?.removeAll(of: String(cacheID.prefix { $0 != "/" }))
+            // Without words it's an address that the server doesn't have. Something in front of it could say that too, so
+            // what was saved stays.
+            case .notFound(message: ""): break
             case .notAllowed, .notFound: await cache?.remove(key(endpoint))
             default: break
             }
@@ -106,6 +109,10 @@ public struct Client: Sendable {
         let error: Detail?
     }
 
+    /// How every OpenRev answers an address that it doesn't have, such as one that only newer ones have.
+    /// A proxy could say the same, so this only hides places that nothing was ever read from: it deletes nothing.
+    private static func isUnknownPlace(_ data: Data) -> Bool { (try? JSONDecoder().decode([String: String].self, from: data)) == ["error": "Not found"] }
+
     private func send(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil, accept: String = "application/json") async throws -> Data {
         var request = URLRequest(url: address.appending(path, query: query))
         request.httpMethod = method
@@ -130,6 +137,7 @@ public struct Client: Sendable {
             // Without OpenRev's own words, something in front of it answered: a proxy, a firewall, a container that restarts.
             // That says nothing about the key or what it may see.
             case 401, 403, 404:
+                if response.statusCode == 404, method == "GET", Self.isUnknownPlace(data) { throw LoadProblem.notFound(message: "") }
                 guard let message else { throw LoadProblem.unreachable }
                 throw response.statusCode == 401 ? .signedOut : response.statusCode == 403 ? LoadProblem.notAllowed(message: message) : .notFound(message: message)
             case 429, 503:
