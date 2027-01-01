@@ -114,9 +114,7 @@ class ScreensTest : DeviceTest() {
 
     /** The demo's recording in the real web view: with two fingers, on its side, and after a while in the background. */
     @Test fun watchesARecording() {
-        open()
-        tap("demo")
-        wait("headline")
+        openDemo()
         goTo("recordings")
         wait("recording")
         shot("recordings")
@@ -212,9 +210,7 @@ class ScreensTest : DeviceTest() {
         val openings = 200
         // By the measured rates, luck alone makes one run in 100 red.
         val allowed = if (version >= 149) 0 else if (version >= 133) 5 else 14
-        open()
-        tap("demo")
-        wait("headline")
+        openDemo()
         goTo("heatmaps")
         wait("heatmap-link").click()
         wait("player")
@@ -231,9 +227,7 @@ class ScreensTest : DeviceTest() {
     /** The same for recordings, which the same player shows. */
     @Test fun readsEveryRecording() {
         if (Build.VERSION.SDK_INT < 30) return
-        open()
-        tap("demo")
-        wait("headline")
+        openDemo()
         goTo("recordings")
         var silent = 0
         var opened = 0
@@ -256,9 +250,7 @@ class ScreensTest : DeviceTest() {
         if (Build.VERSION.SDK_INT < 36 || isTablet) return
         try {
             shell("wm size 1080x2139")
-            open()
-            tap("demo")
-            wait("headline")
+            openDemo()
             goTo("recordings")
             // The visitor who got stuck.
             wait("recording")
@@ -325,9 +317,7 @@ class ScreensTest : DeviceTest() {
     }
 
     @Test fun turnsAFlagOff() {
-        open()
-        tap("demo")
-        wait("headline")
+        openDemo()
         goTo("tests")
         wait(By.text("Feature flags")).click()
         wait("test-new-editor").click()

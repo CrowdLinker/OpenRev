@@ -88,6 +88,18 @@ abstract class DeviceTest {
         assertTrue("The app opens", device.wait(Until.hasObject(By.pkg(APP).depth(0)), 30_000))
     }
 
+    /** An emulator that has just started can lose the first tap. */
+    protected fun openDemo() {
+        open()
+        for (attempt in 1..3) {
+            tap("demo")
+            if (until(15) { device.wait(Until.findObject(tag("headline")), 5_000) } != null) return
+            if (!has(tag("demo"))) break
+            say("The demo's button is still there, tap $attempt of 3")
+        }
+        wait("headline")
+    }
+
     protected fun shot(name: String) {
         device.waitForIdle(3_000)
         device.takeScreenshot(File(folder, "$name.png"))
