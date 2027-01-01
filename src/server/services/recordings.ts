@@ -5,10 +5,10 @@ import { funnelVisitors, sessionFilterSql, type FunnelStep, type StatsQuery } fr
 
 /** Finding recordings: the list with its filters, and what the player shows next to one. */
 
-export const SHOWS = ["all", "paid", "left", "checkout", "goal", "trouble"] as const;
+export const SHOWS = ["all", "paid", "left", "checkout", "goal", "errors", "trouble"] as const;
 
 export interface RecordingFilter {
-  /** "left": reached a checkout and didn't pay. "trouble": errors, rage clicks or dead clicks. */
+  /** "left": reached a checkout and didn't pay. "errors": errors only. "trouble": errors, rage clicks or dead clicks. */
   show: (typeof SHOWS)[number];
   /** Visits that reached this goal, or viewed this page. */
   goal?: string;
@@ -34,6 +34,7 @@ const SHOW_SQL: Record<RecordingFilter["show"], string> = {
   left: " AND r.checkout = 1 AND r.paid = 0",
   checkout: " AND r.checkout = 1",
   goal: " AND r.goals > 0",
+  errors: " AND r.errors > 0",
   trouble: " AND (r.errors > 0 OR r.rage > 0 OR r.dead > 0)",
 };
 

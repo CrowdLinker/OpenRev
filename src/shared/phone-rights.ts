@@ -8,6 +8,10 @@ export const PHONE_RIGHTS = {
     label: "May stop tests and turn flags on or off",
     help: "On websites where you're an owner or admin. Without it, the phone can only look at them.",
   },
+  recordings: {
+    label: "May watch recordings and see heatmaps",
+    help: "On websites where you may do that in the dashboard. Whoever has the phone in their hand sees how your visitors use your pages, and what was on them: a name in a page's text too, unless you hide it.",
+  },
 } as const satisfies Record<string, { label: string; help: string }>;
 
 export type PhoneRight = keyof typeof PHONE_RIGHTS;

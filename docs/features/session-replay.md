@@ -18,6 +18,9 @@ there. You can play up to 8 times as fast, and quiet moments are skipped unless 
 
 - **Owners and admins can watch.** Viewers can if you allow it in the settings. Sales are shown only to those who may see
   revenue. API keys never give access to recordings, and neither do share links (except on a [demo instance](team-and-sharing.md#demo-instances), which has made-up data only).
+- **On your phone** you can watch in the OpenRev app if you tick **May watch recordings and see heatmaps** when you connect it under
+  **Account → Phone app**. The app doesn't add names or email addresses of visitors. But a recording or a heatmap's picture shows the page as it was, so a name in
+  its text is there too, unless you [hide it](#what-is-hidden). If you lose the phone, delete its token there.
 - A recorded page is drawn in a closed frame: nothing in it runs, its links and forms do nothing, and scripts, frames
   and unknown parts are taken out before.
 - **Pictures, styles and fonts come from the recorded website**, as it is now. If it changed since, the recording can look
