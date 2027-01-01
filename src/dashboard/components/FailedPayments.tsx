@@ -13,12 +13,15 @@ type Group = "channel" | "source" | "utm_campaign";
 interface Numbers {
   bill_people: number;
   bill_paid_later: number;
+  bill_people_14d: number;
+  bill_paid_14d: number;
   open_people: number;
   open_amount: number;
   first_people: number;
   first_paid_later: number;
   sales: number;
   refunds: number;
+  refund_count: number;
   refunded_share: number | null;
 }
 interface Row extends Numbers {
@@ -40,6 +43,8 @@ interface Report {
 const COLUMN: Record<Group, string> = { channel: "Channel", source: "Source", utm_campaign: "Campaign" };
 const people = (n: number) => `${num(n, false)} ${n === 1 ? "person" : "people"}`;
 const refunded = (n: Numbers) => (n.refunded_share === null ? (n.refunds ? "All" : "–") : pct(n.refunded_share, n.refunded_share < 0.1 ? 1 : 0));
+
+const refundCount = (n: number) => `${num(n, false)} ${n === 1 ? "refund" : "refunds"}`;
 
 const mostly = (n: number, reason: string) => `${n > 1 ? "mostly " : ""}${failedReason(reason).toLowerCase()}`;
 
@@ -118,6 +123,14 @@ export function FailedPayments() {
                   )}
                 </p>
               )}
+              {t.bill_people_14d > 0 && (
+                <p>
+                  <b className="font-medium">{pct(t.bill_paid_14d / t.bill_people_14d, 0)}</b> paid within 14 days{" "}
+                  <span className="text-zinc-500">
+                    ({num(t.bill_paid_14d, false)} of {people(t.bill_people_14d)} whose bill failed at least 14 days ago). Use this to compare periods: everyone had the same time to pay.
+                  </span>
+                </p>
+              )}
               {t.first_people > 0 && (
                 <p>
                   A first purchase failed for <b className="font-medium">{people(t.first_people)}</b>. {t.first_paid_later ? `${num(t.first_paid_later, false)} bought later.` : "Nobody has bought later yet."}
@@ -142,6 +155,7 @@ export function FailedPayments() {
                     <div key={label}>
                       <dt>{label}</dt>
                       <dd className="text-sm text-zinc-900 dark:text-zinc-100">{value}</dd>
+                      {label === "Refunded" && row.refund_count > 0 && <dd>{refundCount(row.refund_count)}</dd>}
                     </div>
                   ))}
                 </dl>
@@ -188,7 +202,12 @@ export function FailedPayments() {
                     </td>
                     <td className="py-2 text-right tabular">
                       {refunded(row)}
-                      {row.refunds > 0 && <div className="text-xs text-zinc-500">{money(row.refunds, cur)}</div>}
+                      {row.refunds > 0 && (
+                        <div className="text-xs text-zinc-500">
+                          {money(row.refunds, cur)}
+                          <div className="whitespace-nowrap">{refundCount(row.refund_count)}</div>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))}

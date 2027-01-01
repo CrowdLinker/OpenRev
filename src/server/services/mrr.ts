@@ -238,7 +238,7 @@ export async function loadSubscriptions(db: Database, q: StatsQuery, now = Date.
   let subs = await subscriptionsOf(db, q.site.id, leaveOut ? rows.filter((r) => !leaveOut.has(`${r.provider} ${r.currency}`)) : rows, before, now);
 
   if (q.filters.length) {
-    const f = sessionFilterSql(q.filters);
+    const f = sessionFilterSql(db, q.filters);
     const visits = subscribersVisits(q);
     const found = await db.all<{ id: string }>(`SELECT s.id FROM sessions s WHERE ${visits.sql}${f.sql}`, [...visits.params, ...f.params]);
     const keep = new Set(found.map((r) => r.id));
