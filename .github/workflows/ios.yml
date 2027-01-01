@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 defaults:
   run:
@@ -39,8 +40,39 @@ jobs:
           node apps/ios/scripts/test-server.mjs --run "swift test --skip-build --package-path apps/ios/OpenRevKit --filter ServerTests" 2>&1 | tee tests.log
           ! grep -E "skipped" tests.log
 
+  changes:
+    name: Does the app have to run again?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.look.outputs.app }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The simulators take an hour. The store's texts, pictures and videos aren't in the app, so they don't need them.
+      - name: Compare with the last green run of this branch
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          app=true
+          if [ -n "$BRANCH" ]; then
+            green=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ios.yml/runs" -f branch="$BRANCH" -f event=pull_request -f status=success -f per_page=1 --jq '.workflow_runs[0].head_sha // ""') || green=""
+            if [ -n "$green" ] && changed=$(git diff --name-only "$green" "$HEAD" -- apps/ios .github/workflows/ios.yml ':!apps/ios/AppStore' ':!apps/ios/*.md' \
+              ':!apps/ios/scripts/store-*' ':!apps/ios/UITests/PreviewUITests.swift'); then
+              echo "Since $green:"; echo "${changed:-nothing of the app}"
+              if [ -z "$changed" ]; then app=false; fi
+            fi
+          fi
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+
   app:
     name: ${{ matrix.name }}
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: macos-26
     timeout-minutes: 120
     concurrency:
