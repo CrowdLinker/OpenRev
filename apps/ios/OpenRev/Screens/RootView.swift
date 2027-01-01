@@ -162,15 +162,22 @@ private enum SidebarItem: Hashable {
     case server(ServerSection.ID)
 }
 
+// The list takes a row's identity for what it chooses, so that has to be the same as its tag.
+private extension AppSection { var item: SidebarItem { .section(self) } }
+private extension ServerSection { var item: SidebarItem { .server(id) } }
+
 struct PadLayout: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
     @Environment(Watch.self) private var watch
     @Environment(\.site) private var site
 
+    /// The tag comes last: around it, a badge hides it from the list, and the row can't be chosen.
     private func row(_ section: AppSection) -> some View {
-        Label { Text(section.title) } icon: { Image(systemName: section.symbol) }.tag(SidebarItem.section(section))
+        Label { Text(section.title) } icon: { Image(systemName: section.symbol) }
+            .badge(watch.badge(section))
             .accessibilityIdentifier("section-\(section.rawValue)")
+            .tag(section.item)
     }
 
     private var chosen: Binding<SidebarItem?> {
@@ -188,19 +195,21 @@ struct PadLayout: View {
     var body: some View {
         NavigationSplitView {
             List(selection: chosen) {
-                Section { ForEach(sections(app, site).filter { $0 != .more }) { row($0) } }
+                Section { ForEach(sections(app, site).filter { $0 != .more }, id: \.item) { row($0) } }
                 if !watch.serverSections.isEmpty {
                     Section {
-                        ForEach(watch.serverSections) { section in
-                            Label { Text(verbatim: section.title) } icon: { Image(systemName: section.symbol) }.badge(section.badge).tag(SidebarItem.server(section.id))
+                        ForEach(watch.serverSections, id: \.item) { section in
+                            Label { Text(verbatim: section.title) } icon: { Image(systemName: section.symbol) }
+                                .badge(section.badge)
                                 .accessibilityIdentifier("section-server-\(section.id)")
+                                .tag(section.item)
                         }
                     } header: {
                         Text(AppSection.server.title)
                     }
                 }
                 ForEach(PlaceGroup.allCases) { group in
-                    Section { ForEach(watch.places(in: group)) { row($0).badge(watch.badge($0)) } } header: { Text(group.title) }
+                    Section { ForEach(watch.places(in: group), id: \.item) { row($0) } } header: { Text(group.title) }
                 }
                 Section("Websites") {
                     ForEach(app.sites) { item in

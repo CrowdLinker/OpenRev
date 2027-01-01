@@ -368,8 +368,10 @@ final class ReportsUITests: AppTestCase {
             wait(element("website-demo-fable"))
             Thread.sleep(forTimeInterval: 3)
             shot("websites")
+            wait(element("website-demo-fable")).tap()
+        } else {
+            tapInSidebar("website-demo-fable")
         }
-        wait(element("website-demo-fable")).tap()
         wait(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '€'")).firstMatch, 70)
         shot("shop")
     }

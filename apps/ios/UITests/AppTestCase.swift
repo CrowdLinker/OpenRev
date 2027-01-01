@@ -60,15 +60,11 @@ class AppTestCase: XCTestCase {
 
     func go(to section: String) {
         if isPad, !app.tabBars.firstMatch.exists {
-            let name = "section-\(section)", sidebar = app.collectionViews.containing(.any, identifier: "section-today").firstMatch
+            let sidebar = app.collectionViews.containing(.any, identifier: "section-today").firstMatch
             // In portrait and narrow windows the sidebar hides.
             if !sidebar.waitForExistence(timeout: 5) { app.navigationBars.buttons["ToggleSidebar"].firstMatch.tap() }
             wait(sidebar)
-            // The last ones are below the edge of a small window. The label's parts can't be tapped, its row can.
-            let row = sidebar.cells.containing(.any, identifier: name).firstMatch
-            for _ in 0..<5 where !(row.exists && sidebar.frame.insetBy(dx: 0, dy: 20).contains(CGPoint(x: row.frame.midX, y: row.frame.midY))) { sidebar.swipeUp(velocity: .slow) }
-            wait(row)
-            settled(row).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            tapInSidebar("section-\(section)")
         } else if !["today", "reports", "revenue", "visitors", "more"].contains(section) {
             // Behind "More", which may still show one of its screens: a second tap leaves that.
             wait(app.tabBars.buttons["More"]).tap()
@@ -78,6 +74,19 @@ class AppTestCase: XCTestCase {
         } else {
             wait(app.tabBars.buttons[section.capitalized]).tap()
         }
+    }
+
+    /// The iPad's list beside the screens. Its last rows are below the edge. A label's parts can't be tapped, its row can.
+    func tapInSidebar(_ identifier: String) {
+        let sidebar = app.collectionViews.containing(.any, identifier: "section-today").firstMatch
+        let row = app.collectionViews.cells.containing(.any, identifier: identifier).firstMatch
+        // Once it scrolled, the first row can be gone, and with it what the list is found by.
+        let visible = wait(sidebar).frame.insetBy(dx: 0, dy: 20)
+        let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: visible.midX, dy: visible.midY + 150))
+        let to = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: visible.midX, dy: visible.midY - 150))
+        for _ in 0..<6 where !(row.exists && visible.contains(CGPoint(x: row.frame.midX, y: row.frame.midY))) { from.press(forDuration: 0.05, thenDragTo: to) }
+        wait(row)
+        settled(row).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
     /// Scrolls until it can be touched: down, and back up when a swipe or a report that just arrived took it past the top.

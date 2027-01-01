@@ -42,7 +42,7 @@ const pictures = [
     title: "What your ads<br>really earn",
   },
   {
-    shot: "store-6-recording-14",
+    shot: "store-6-recording-24",
     name: "recording",
     title: "Watch where<br>visitors get stuck",
   },

@@ -4,7 +4,8 @@ import XCTest
 final class StoreUITests: AppTestCase {
     private func start(_ look: String) throws {
         app.launchEnvironment = [:]
-        try open(environment: ["DEMO": "1", "LOOK": look, "DEMO_GOOD_DAY": "1"])
+        // The iPad has room to spare: larger text fills it, and can be read in the store's small pictures.
+        try open(arguments: isPad ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXL"] : [], environment: ["DEMO": "1", "LOOK": look, "DEMO_GOOD_DAY": "1"])
         wait(element("headline"), 70)
         wait(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '$'")).firstMatch, 70)
         Thread.sleep(forTimeInterval: 5)
