@@ -288,6 +288,7 @@ val ConnectionProblem.text: String
         is ConnectionProblem.BehindSignIn -> "$host asks for a sign-in before OpenRev. Let /api through without it, then try again."
         is ConnectionProblem.TooOld -> "This OpenRev is version $version. The app needs $needed or later."
         is ConnectionProblem.Unreachable -> "Couldn't reach $host. Check the address, and that this device can open it."
+        is ConnectionProblem.NeedsHttps -> "$host needs https. The app doesn't use plain http, because anyone on the same network could read your numbers and your key."
         ConnectionProblem.Offline -> "You're offline."
         is ConnectionProblem.BadCertificate -> "The certificate of $host isn't valid, so the connection isn't safe."
         ConnectionProblem.NotAToken -> "That isn't a token. Account tokens start with ort_ and website keys with or_."

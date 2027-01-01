@@ -26,7 +26,7 @@ cd apps/android
 ./gradlew :app:assemblePreview   # the release, signed with this computer's debug key
 ```
 
-To reach an OpenRev on your computer from an emulator, enter `10.0.2.2:3000`; from a phone on the same network, the computer's address. Plain http works for local addresses only.
+To reach an OpenRev on your computer, run `adb reverse tcp:3000 tcp:3000` and enter `localhost:3000`. The app needs https for every other address.
 
 ## How it's made
 
@@ -89,7 +89,8 @@ On a phone or an emulator, `device/` uses the app like a person does. It starts 
 
 ```bash
 ./gradlew :app:installPreview :device:installPreview
-adb shell am instrument -w -e server 10.0.2.2:4100 -e ownerToken … -e viewerToken … -e formerToken … -e ownerCookie … \
+adb reverse tcp:4100 tcp:4100
+adb shell am instrument -w -e server 127.0.0.1:4100 -e ownerToken … -e viewerToken … -e formerToken … -e ownerCookie … \
   com.crowdlinker.openrev.device/androidx.test.runner.AndroidJUnitRunner
 ```
 
