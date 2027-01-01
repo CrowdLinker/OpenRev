@@ -520,11 +520,13 @@ With `path`, `data` is about that page on one device:
 
 ## Recordings and pictures on a phone
 
-These are for OpenRev's phone apps. They only work with the token of a phone that was [connected](#signing-in-from-an-app)
+These are for OpenRev's phone apps. They only work with the token of a phone that was [connected](#signing-an-app-in-with-a-code)
 while the box **May watch recordings and see heatmaps** was ticked. Its user must also be allowed to watch in the dashboard:
 owners and admins, and viewers if the website's settings let them. Every other key gets `403`, also one you made by hand.
 
-Nothing here has the name or email address of a visitor. One in a page's address reads `[email]`, as on share links. Answers say `Cache-Control: no-store`: please keep nothing.
+The answers don't say a visitor's name or email address. One in a page's address reads `[email]`, as on share links. But recordings and
+pictures show the page as it was, so a name in its text is there too, unless you [hide it](../features/session-replay.md#what-is-hidden).
+Answers say `Cache-Control: no-store`: please keep nothing.
 
 ### `GET /recordings`
 
@@ -554,7 +556,7 @@ A part of the recording, from 1 to `parts`, compressed with gzip and at most 1.5
 ### `GET /heatmaps/page`
 
 One page's heatmap with all its places. Params: `path`, `device`, and the range as above. Without `device` it's about phones, or if
-there are none, the device with the most page views. `data` has `page_views`, `devices`, `places` (up to 500 of each `kind`:
+nobody looked at the page on one, the device with the most page views. `data` has `page_views` (`all`, and `buyers`), `devices`, `places` (up to 500 of each `kind`:
 `click`, `rage`, `dead`), `depth`, and `picture` with its `id`, or `null` until a visitor's browser has made one.
 
 ### `GET /heatmaps/pictures/{id}`

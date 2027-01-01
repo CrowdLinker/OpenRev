@@ -241,6 +241,8 @@ describe.each(DB)("recordings and heatmaps on a phone (%s)", (_name, makeDb) => 
     expect(await page("path=/nobody")).toMatchObject({ device: "mobile", page_views: { all: 0 }, picture: null });
     await configure({ heatmaps: false });
     expect(await page("path=/")).toMatchObject({ on: false, message: expect.stringContaining("off"), page_views: { all: 61 } });
+    // The address it was asked for comes back as everywhere here.
+    expect((await page("path=/unsubscribe/anna%40example.org")).path).toBe("/unsubscribe/[email]");
     for (const wrong of ["", "path=", "path=/&device=watch"]) expect([wrong, (await call(phone.ann, `/heatmaps/page?${wrong}`)).status]).toEqual([wrong, 400]);
   });
 });

@@ -10,7 +10,7 @@ export const PHONE_RIGHTS = {
   },
   recordings: {
     label: "May watch recordings and see heatmaps",
-    help: "On websites where you may do that in the dashboard. Whoever has the phone in their hand sees how your visitors use your pages.",
+    help: "On websites where you may do that in the dashboard. Whoever has the phone in their hand sees how your visitors use your pages, and what was on them: a name in a page's text too, unless you hide it.",
   },
 } as const satisfies Record<string, { label: string; help: string }>;
 
