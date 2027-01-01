@@ -2,6 +2,7 @@ import { secondPageOf } from "../../shared/test-rules";
 import type { Runtime } from "../context";
 import { queriesLeft, UNFINISHED } from "../db/query-budget";
 import type { Database, SqlValue } from "../db/types";
+import { cut, say } from "../lib/plain";
 import { decide, isHarm, LATE, moneyDifference, problemOf, rates, shareDifference, verdictText, type Difference, type Numbers, type Side, type Verdict } from "../lib/test-result";
 import { isStopReason, STOP_REASONS } from "../lib/test-limits";
 import { getSite, type Site } from "./sites";
@@ -236,7 +237,7 @@ async function settle(rt: Runtime, site: Site, test: Test, what: NonNullable<Ret
     await write({ ...stored, looked_at: now, harm: { ...totals, at: now } }, { status: "ended", ended_at: now, end_reason: "harm" });
     await publishTests(db, site.id, now);
     const { answer, advice } = await testReport(db, site, (await getTest(db, site.id, test.id, now))!, true, now);
-    await tellOwners(rt, site, { title: `${answer}: the test “${test.name}”`, lines: [advice], path: `/tests/${test.id}` });
+    await tellOwners(rt, site, { title: say`${answer}: the test “${test.name}”`, lines: [say`${cut(advice, 1000)}`], path: `/tests/${test.id}` });
     return true;
   }
   if (what === "decide") {

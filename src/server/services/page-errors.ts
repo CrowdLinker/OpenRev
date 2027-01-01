@@ -17,7 +17,9 @@ import type { Site } from "./sites";
  * Anyone can send errors, so everything here is hostile: only for a visit that exists, cleaned again, and so many a day
  * for the whole website. What's beyond a limit is counted as left out.
  *
- * error_days has the texts and counts, and names no visitor. error_visits says which visits had an error, for a week.
+ * error_days has the texts and counts, and names no visitor. error_visits says which visits had an error and on which
+ * page, for a week. A page's address can be about one person (/u/jane), so it's only kept there, and its column in
+ * error_days stays empty.
  * Whoever adds a place that keeps either has to add it to: erasing (erase.ts), a visitor who consents (ingest.ts), a
  * reset, deleting a website and turning this off (routes/sites.ts), and the job below.
  */
@@ -85,6 +87,7 @@ export async function readError(input: unknown, page: URL): Promise<PageError | 
 
 /** The day's row that has no error: how many page loads were counted, how many errors were different, and what was left out. */
 const TOTAL = "site_id = ? AND day = ? AND error = '' AND page = '' AND browser = ''";
+/** One error's row in one browser. */
 const ROW = "site_id = ? AND day = ? AND error = ? AND page = ? AND browser = ?";
 /** Makes that row, and holds it until all is stored: others who send an error then wait. */
 const begin = (siteId: string, sessionId: string, day: string, left: number): Statement => ({
@@ -110,21 +113,23 @@ export async function recordErrors(
   if (at.optedOut) return no("opted_out");
   const { sessionId } = body;
   if (!isValidClientId(sessionId) || !Array.isArray(body.errors)) return no("invalid_errors");
-  const read = await Promise.all(body.errors.slice(0, MAX_PER_REQUEST).map((e) => readError(e, at.url)));
-  const errors = [...new Map(read.filter((e) => e !== null).map((e) => [e.id, e])).values()];
-  let left = body.errors.length - Math.min(body.errors.length, MAX_PER_REQUEST) + (typeof body.left === "number" && body.left > 0 ? Math.floor(body.left) : 0);
-  left = Math.min(left, 100);
-  if (!errors.length && !left) return no("no_errors");
+  const sent = body.errors.slice(0, MAX_PER_REQUEST);
+  const left = Math.min(body.errors.length - sent.length + (typeof body.left === "number" && body.left > 0 ? Math.floor(body.left) : 0), 100);
+  if (!sent.length && !left) return no("no_errors");
 
+  // Cleaning the texts is the most work, so it comes last: only for a visit that exists and may still send some.
   const session = await rt.db.first<{ visitor_id: string; browser: string | null }>("SELECT visitor_id, browser FROM sessions WHERE id = ? AND site_id = ? AND last_seen_at > ?", [sessionId, site.id, now - VISIT_MS]);
   if (!session) return no("no_visit");
   const day = formatLocalDate(site.timezone, now);
   const visit = `${site.id} ${sessionId}`;
   if (requests.limited(visit, MAX_REQUESTS)) {
-    await rt.db.batch([begin(site.id, sessionId, day, left + errors.length)]);
+    await rt.db.batch([begin(site.id, sessionId, day, left + sent.length)]);
     return no("too_many");
   }
   requests.record(visit);
+  const read = await Promise.all(sent.map((e) => readError(e, at.url)));
+  const errors = [...new Map(read.filter((e) => e !== null).map((e) => [e.id, e])).values()];
+  if (!errors.length && !left) return no("no_errors");
 
   const { page } = at;
   const browser = session.browser ?? "";
@@ -135,7 +140,7 @@ export async function recordErrors(
     { sql: "UPDATE sessions SET last_seen_at = last_seen_at WHERE id = ? AND site_id = ?", params: [sessionId, site.id] },
     begin(site.id, sessionId, day, left),
     ...errors.flatMap((e): Statement[] => {
-      const row = [site.id, day, e.id, page, browser];
+      const row = [site.id, day, e.id, "", browser];
       return [
         {
           // Everything is checked again here: the visit can be deleted since it was read. An error that's known today is
@@ -144,7 +149,7 @@ export async function recordErrors(
                 SELECT s.site_id, ?, ?, ?, ?, ?, ?, ?, CAST(? AS INTEGER), 1, 0, 0, 0 FROM sessions s WHERE s.id = ? AND s.site_id = ? AND ${room}
                    AND (EXISTS (SELECT 1 FROM error_days k WHERE k.site_id = ? AND k.day = ? AND k.error = ?) OR (SELECT t.different FROM error_days t WHERE ${TOTAL}) < ${MAX_DIFFERENT})
                 ON CONFLICT (site_id, day, error, page, browser) DO UPDATE SET loads = error_days.loads + 1, message = excluded.message, file = excluded.file, line = excluded.line`,
-          params: [day, e.id, page, browser, e.kind, e.message, e.file, e.line, sessionId, site.id, ...total, ...total, e.id, ...total],
+          params: [day, e.id, "", browser, e.kind, e.message, e.file, e.line, sessionId, site.id, ...total, ...total, e.id, ...total],
         },
         {
           sql: `INSERT INTO error_visits (site_id, error, session_id, page, visitor_id, ts)
@@ -188,10 +193,33 @@ const forgetTexts = (siteId?: string): Statement => ({
   params: siteId ? [siteId] : [],
 });
 
-/** Deletes which errors these visitors had, and the texts that only they had. After their visits: an error that's being stored holds on to its visit. */
+/** Before 0.6, error_days had a row per page. They become one, without it. */
+const withoutPages = (siteId?: string): Statement[] => {
+  const old = `page <> ''${siteId ? " AND site_id = ?" : ""}`;
+  const params = siteId ? [siteId] : [];
+  return [
+    {
+      sql: `INSERT INTO error_days (site_id, day, error, page, browser, kind, message, file, line, loads, left_out, different, shared)
+            SELECT site_id, day, error, '', browser, MAX(kind), MAX(message), MAX(file), MAX(line), SUM(loads), 0, 0, MAX(shared) FROM error_days WHERE ${old} GROUP BY site_id, day, error, browser
+            ON CONFLICT (site_id, day, error, page, browser) DO UPDATE SET loads = error_days.loads + excluded.loads, shared = CASE WHEN excluded.shared = 1 THEN 1 ELSE error_days.shared END`,
+      params,
+    },
+    { sql: `DELETE FROM error_days WHERE ${old}`, params },
+  ];
+};
+
+/** Deletes which errors these visitors had, and the texts and pages that only they had. After their visits: an error that's being stored holds on to its visit. */
 export function eraseErrors(siteId: string, visitors: string[]): Statement[] {
   const theirs = `visitor_id IN (${marks(visitors)})`;
   return [
+    ...withoutPages(siteId),
+    {
+      // Site Health keeps an error's pages too. The next check writes its details anew, without this one.
+      sql: `UPDATE health_problems SET detail = '{}' WHERE site_id = ? AND kind = 'script_error' AND EXISTS (SELECT 1 FROM error_visits v WHERE v.site_id = ? AND v.error = health_problems.target AND v.${theirs}
+              AND REPLACE(health_problems.detail, '"page":"' || v.page || '"', '') <> health_problems.detail
+              AND NOT EXISTS (SELECT 1 FROM error_visits o WHERE o.site_id = v.site_id AND o.error = v.error AND o.page = v.page AND o.visitor_id NOT IN (${marks(visitors)})))`,
+      params: [siteId, siteId, ...visitors, ...visitors],
+    },
     {
       sql: `DELETE FROM error_days WHERE site_id = ? AND error IN (SELECT v.error FROM error_visits v WHERE v.site_id = ? AND v.${theirs})
               AND NOT EXISTS (SELECT 1 FROM error_visits o WHERE o.site_id = error_days.site_id AND o.error = error_days.error AND o.visitor_id NOT IN (${marks(visitors)}))`,
@@ -222,6 +250,7 @@ export async function deleteOldErrors(rt: Runtime, now = Date.now()): Promise<ty
   // The day a cutoff is in goes a day later, in every timezone.
   const dayOf = (t: number) => new Date(t - DAY).toISOString().slice(0, 10);
   await db.batch([
+    ...withoutPages(),
     // Also what a server that didn't know yet still stored, after a website was deleted or turned this off.
     ...["error_visits", "error_days"].map((table) => ({ sql: `DELETE FROM ${table} WHERE site_id NOT IN (SELECT id FROM sites WHERE settings LIKE '%"errors":true%')` })),
     // Stops at the second visitor: a common error has thousands of visits.
