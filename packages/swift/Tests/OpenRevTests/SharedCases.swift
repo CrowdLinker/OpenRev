@@ -162,9 +162,9 @@ final class SharedCases: XCTestCase {
                 if shown.value == .answered { word = "answered" } else if shown.value == .unavailable { word = "unavailable" }
                 XCTAssertEqual(word, step[2].text, "\(name): showForm \(value.text!)")
             case "answer":
-                let taken = Box(false)
+                let taken = Box<Bool?>(nil)
                 app.client.answer(value.text!, answers(step[2]), completed: step.count < 4 || step[3].text != "halfway") { taken.value = $0 }
-                app.settle()
+                if step.count > 3, step[3].text == "fast" { app.wait(1000) } else { app.settle() }
                 XCTAssertEqual(taken.value, step.count < 4 || step[3].text != "refused", "\(name): answer \(value.text!)")
             case "on": XCTAssertEqual(.bool(app.client.isOn(value.text!)), step[2], "\(name): on \(value.text!)")
             case "version": XCTAssertEqual(app.client.version(value.text!), step[2].text, "\(name): version \(value.text!)")

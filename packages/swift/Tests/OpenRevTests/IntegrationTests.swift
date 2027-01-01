@@ -89,6 +89,7 @@ final class IntegrationTests: XCTestCase {
         guard case .show(let form) = await find(client) else { return XCTFail("no form") }
         client.countForm(form)
         XCTAssertEqual(form.questions.map(\.type), [.one, .stars])
+        // At once: OpenRev would refuse it, so the SDK waits.
         let answers: [OpenRev.FormAnswer] = [.choices(form.questions[0].id, ["other"], other: "A bus"), .score(form.questions[1].id, 4)]
         let taken = await withCheckedContinuation { done in client.answer(form.id, answers, completed: true) { done.resume(returning: $0) } }
         XCTAssertTrue(taken)

@@ -156,6 +156,11 @@ internal class AnsweredForms(saved: String? = null) {
         return forms.toString()
     }
 
+    fun remove(id: String): String {
+        forms.remove(id)
+        return forms.toString()
+    }
+
     /** Whether OpenRev would refuse another answer. What was left halfway can be finished in the same visit. */
     fun isOver(form: Form, visit: String): Boolean {
         val last = forms.optJSONObject(form.id) ?: return false

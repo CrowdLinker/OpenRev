@@ -4,6 +4,8 @@
 export const OTHER = "other";
 /** What form.js can draw. A kind that came later needs a newer SDK. */
 const KINDS = ["one", "many", "stars", "score", "short", "long"];
+/** OpenRev takes nothing faster, as programs fill in forms at once. One tap can be faster too, so that answer waits. */
+const MIN_MS = 700;
 const OFTEN = "visit"; // one answer in every visit, instead of one per person
 
 /**
@@ -49,15 +51,24 @@ export function createForms({ ask, visit, send, ready, load, save, now }) {
     /** Whether the answers are on their way. Without any, or for a form that wasn't shown, they aren't. */
     async answer(id, answers, completed = true) {
       await loaded;
+      const early = MIN_MS - Math.max(0, now() - (open.get(id)?.at ?? 0));
+      const kept = Array.isArray(answers) ? answers.map((a) => ({ ...a, ...(Array.isArray(a?.choices) && { choices: [...a.choices] }) })) : []; // the app may change its own
+      if (early > 0 && kept.length) await new Promise((done) => setTimeout(done, early));
       const shown = open.get(id);
       const at = visit();
-      const kept = Array.isArray(answers) ? answers.map((a) => ({ ...a, ...(Array.isArray(a?.choices) && { choices: [...a.choices] }) })) : []; // the app may change its own
       if (!shown || !at || !kept.length || over(shown.form)) return false;
       answered = { ...answered, [id]: { visit: at, done: !!completed } };
-      send({ type: "answer", formId: id, version: shown.form.version, ms: now() - shown.at, completed: !!completed, answers: kept });
+      send({ type: "answer", formId: id, version: shown.form.version, ms: Math.max(MIN_MS, now() - shown.at), completed: !!completed, answers: kept });
       // Kept by now, in this order: the app may be closed right after.
       await save(answered);
       return true;
+    },
+    /** OpenRev didn't take it and never will, so it doesn't count: they can be asked again. */
+    refused(id) {
+      if (!answered[id]) return;
+      const { [id]: _, ...rest } = answered;
+      answered = rest;
+      save(answered);
     },
     /** Opted out. */
     async forget() {

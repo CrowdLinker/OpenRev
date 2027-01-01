@@ -580,13 +580,21 @@ final class Client: @unchecked Sendable {
             skipped.insert(key)
             return pump()
         case .response(let status, let body, _) where status < 500 && status != 429 && status != 408 && Self.isObject(body):
-            if let reason = Self.refusal(body) { log?("ignored by the server: \(reason)") }
+            let event = events.first { $0.key == key }?.payload
             remove(key)
+            if let reason = Self.refusal(body) {
+                log?("ignored by the server: \(reason)")
+                if reason != "answered" { notTaken(event) }
+            }
             failures = 0
             for other in skipped where countedRound.insert(other).inserted {
                 failedRounds[other, default: 0] += 1
                 // Three rounds in which the server took other events, but not this one.
-                if failedRounds[other]! >= 3 { remove(other) }
+                if failedRounds[other]! >= 3 {
+                    let event = events.first { $0.key == other }?.payload
+                    remove(other)
+                    notTaken(event)
+                }
             }
             return pump()
         case .response(let status, _, let retryAfter):
@@ -710,17 +718,35 @@ final class Client: @unchecked Sendable {
         }
     }
 
+    /// OpenRev takes nothing faster, as programs fill in forms at once. One tap can be faster too, so that answer waits.
+    private static let minAnswer = 700.0
+
     func answer(_ id: String, _ answers: [OpenRev.FormAnswer], completed: Bool, _ done: @escaping @Sendable (Bool) -> Void) {
         let time = clock.now()
         queue.async { [self] in
-            guard load(), state?.optedOut == false, !answers.isEmpty, let (form, since) = openForms[id],
-                !answeredForms.isOver(form, visit: session(at: time)),
-                recordForm("answer", form, ["ms": .int(Int(time - since)), "completed": .bool(completed), "answers": .array(answers.map(\.json))], time)
-            else { return done(false) }
-            answeredForms.forms[id] = .init(visit: session(at: time), done: completed)
-            store.saveForms(answeredForms)
-            done(true)
+            let early = Self.minAnswer - max(0, time - (openForms[id]?.1 ?? 0))
+            guard early > 0, !answers.isEmpty else { return take(id, answers, completed: completed, time, done) }
+            clock.after(early, queue) { [self] in take(id, answers, completed: completed, clock.now(), done) }
         }
+    }
+
+    private func take(_ id: String, _ answers: [OpenRev.FormAnswer], completed: Bool, _ time: Double, _ done: @Sendable (Bool) -> Void) {
+        guard load(), state?.optedOut == false, !answers.isEmpty, let (form, since) = openForms[id],
+            !answeredForms.isOver(form, visit: session(at: time)),
+            recordForm("answer", form, ["ms": .int(Int(max(Self.minAnswer, time - since))), "completed": .bool(completed), "answers": .array(answers.map(\.json))], time)
+        else { return done(false) }
+        answeredForms.forms[id] = .init(visit: session(at: time), done: completed)
+        store.saveForms(answeredForms)
+        done(true)
+    }
+
+    /// An answer that OpenRev never takes doesn't count, so they can be asked again. Unless a later one is on its way.
+    private func notTaken(_ payload: [String: JSON]?) {
+        guard let payload, payload["type"] == .string("answer"), case .string(let id) = payload["formId"],
+            !events.contains(where: { $0.payload["type"] == .string("answer") && $0.payload["formId"] == payload["formId"] })
+        else { return }
+        answeredForms.forms[id] = nil
+        store.saveForms(answeredForms)
     }
 
     @discardableResult

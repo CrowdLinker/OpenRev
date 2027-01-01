@@ -99,6 +99,7 @@ internal class SharedCasesTest(@Suppress("unused") private val name: String, pri
             "answer" -> {
                 var taken: Boolean? = null
                 client.answer(value as String, step.getJSONArray(2).items().map { answerOf(it as JSONObject) }, step.optString(3) != "halfway") { taken = it }
+                if (step.optString(3) == "fast") app.loop.advance(1000)
                 assertEquals("answer $value", step.optString(3) != "refused", taken)
             }
             "version" -> assertEquals("version $value", step.getString(2), client.version(value as String))

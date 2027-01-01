@@ -576,6 +576,7 @@ internal class Client(
                 val body = jsonOf(answer.body)!!
                 if (!body.optBoolean("ok", true)) {
                     log?.invoke("ignored by the server: ${body.optString("reason")}")
+                    if (body.optString("reason") != "answered") notTaken(event)
                 } else if (answer.status < 300) {
                     event.payload.optJSONObject("install")?.let(::installAccepted)
                 }
@@ -586,7 +587,12 @@ internal class Client(
                     val rounds = (failedRounds[other] ?: 0) + 1
                     failedRounds[other] = rounds
                     // Three rounds in which the server took other events, but not this one.
-                    if (rounds >= 3) events.find { it.key == other }?.let(::remove)
+                    if (rounds >= 3) {
+                        events.find { it.key == other }?.let {
+                            remove(it)
+                            notTaken(it)
+                        }
+                    }
                 }
                 return pump()
             }
@@ -701,13 +707,26 @@ internal class Client(
         val time = loop.now()
         val list = JSONArray(answers.map { it.json })
         loop.post {
-            val (form, since) = openForms[id] ?: return@post done(false)
-            if (!load() || state?.optedOut != false || list.length() == 0 || answeredForms.isOver(form, session(time))) return@post done(false)
-            val data = JSONObject().put("ms", time - since).put("completed", completed).put("answers", list)
-            if (!recordForm("answer", form, data, time)) return@post done(false)
-            store.saveForms(answeredForms.add(id, session(time), completed))
-            done(true)
+            val early = MIN_ANSWER - maxOf(0, time - (openForms[id]?.second ?: 0))
+            if (early <= 0 || list.length() == 0) return@post take(id, list, completed, time, done)
+            loop.postDelayed(early) { take(id, list, completed, loop.now(), done) }
         }
+    }
+
+    private fun take(id: String, answers: JSONArray, completed: Boolean, time: Long, done: (Boolean) -> Unit) {
+        val (form, since) = openForms[id] ?: return done(false)
+        if (!load() || state?.optedOut != false || answers.length() == 0 || answeredForms.isOver(form, session(time))) return done(false)
+        val data = JSONObject().put("ms", maxOf(MIN_ANSWER, time - since)).put("completed", completed).put("answers", answers)
+        if (!recordForm("answer", form, data, time)) return done(false)
+        store.saveForms(answeredForms.add(id, session(time), completed))
+        done(true)
+    }
+
+    /** An answer that OpenRev never takes doesn't count, so they can be asked again. Unless a later one is on its way. */
+    private fun notTaken(event: Event) {
+        val id = event.payload.optString("formId")
+        if (event.type != "answer" || events.any { it !== event && it.type == "answer" && it.payload.optString("formId") == id }) return
+        store.saveForms(answeredForms.remove(id))
     }
 
     private fun recordForm(type: String, form: Form, data: JSONObject, time: Long): Boolean {
@@ -739,6 +758,9 @@ internal class Client(
         /** Events kept while they're being sent: only a runaway loop gets here. */
         const val MAX_PENDING = 1000
         const val MAX_RETRY_AFTER = 600_000L
+
+        /** OpenRev takes nothing faster, as programs fill in forms at once. One tap can be faster too, so that answer waits. */
+        const val MIN_ANSWER = 700L
         val RETRY_DELAYS = longArrayOf(10_000, 20_000, 40_000, 60_000, 120_000, 300_000)
 
         private val ID = Regex("[A-Za-z0-9_-]{8,64}")

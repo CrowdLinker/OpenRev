@@ -390,8 +390,11 @@ export function createClient(options) {
       // A Wi-Fi sign-in page answers 200 too, but with HTML.
       const fromOpenRev = !!body && typeof body === "object";
       if (status < 500 && status !== 429 && status !== 408 && fromOpenRev) {
-        if (body.ok === false) log("ignored by the server:", body.reason);
-        else if (event.type === "install" && status < 300) installAccepted(event.install);
+        if (body.ok === false) {
+          log("ignored by the server:", body.reason);
+          if (body.reason !== "answered") notTaken(event);
+        }
+        if (body.ok !== false && event.type === "install" && status < 300) installAccepted(event.install);
         return "done";
       }
       log(`the server answered ${status}, will retry`);
@@ -402,6 +405,11 @@ export function createClient(options) {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** An answer that's gone for good, unless a later one of that form is still on its way. */
+  function notTaken(event) {
+    if (event.type === "answer" && !queue.some((e) => e !== event && e.type === "answer" && e.formId === event.formId)) forms.refused(event.formId);
   }
 
   /** Sends what's in the queue, and tries again later what's left. */
@@ -462,7 +470,10 @@ export function createClient(options) {
       for (const event of failed) {
         failures.set(event.id, (failures.get(event.id) ?? 0) + 1);
         // Three rounds in which the server took other events, but not this one.
-        if (failures.get(event.id) >= 3) queue.splice(queue.indexOf(event), 1);
+        if (failures.get(event.id) >= 3) {
+          queue.splice(queue.indexOf(event), 1);
+          notTaken(event);
+        }
       }
     }
     saveQueue();

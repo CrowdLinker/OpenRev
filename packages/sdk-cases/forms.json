@@ -73,6 +73,38 @@
       "expect": ["v1 s1 pageview /Thanks", "v1 s1 shown /Thanks", ["v1 s1 goal /Thanks", {"name": "a"}]]
     },
     {
+      "name": "an answer faster than OpenRev takes waits for the rest of the time",
+      "steps": [
+        ["forms", [{"id": "heard", "version": 3, "questions": [{"id": "q1", "type": "one", "title": "How did you hear about us?", "hint": "", "optional": false, "options": [{"id": "a", "label": "Podcast"}, {"id": "b", "label": "A friend"}], "other": true, "shuffle": false, "low": "", "high": "", "source": true}, {"id": "q2", "type": "long", "title": "What would you change?", "hint": "", "optional": true, "options": [], "other": false, "shuffle": false, "low": "", "high": "", "source": false}], "when": {"on": "app"}, "repeat": "until", "words": {"next": "Next", "send": "Send", "skip": "Skip", "other": "Other", "close": "Close", "thanks": "Thank you!"}, "look": {"theme": "auto", "color": "#4f46e5", "credit": false}, "paint": {"light": ["#4f46e5", "#4f46e5", "#ffffff"], "dark": ["#8f89ef", "#5951e7", "#ffffff"]}}]],
+        ["screen", "Thanks"],
+        ["showForm", "heard", "shown"],
+        ["wait", 200],
+        ["answer", "heard", [{"q": "q1", "choices": ["a"]}], "fast"],
+        ["showForm", "heard", "answered"]
+      ],
+      "expect": ["v1 s1 pageview /Thanks", "v1 s1 shown /Thanks", ["v1 s1 answer /Thanks", {"ms": 700}]]
+    },
+    {
+      "name": "an answer that OpenRev refuses doesn't count: they can be asked again",
+      "steps": [
+        ["forms", [{"id": "heard", "version": 3, "questions": [{"id": "q1", "type": "one", "title": "How did you hear about us?", "hint": "", "optional": false, "options": [{"id": "a", "label": "Podcast"}, {"id": "b", "label": "A friend"}], "other": true, "shuffle": false, "low": "", "high": "", "source": true}, {"id": "q2", "type": "long", "title": "What would you change?", "hint": "", "optional": true, "options": [], "other": false, "shuffle": false, "low": "", "high": "", "source": false}], "when": {"on": "app"}, "repeat": "until", "words": {"next": "Next", "send": "Send", "skip": "Skip", "other": "Other", "close": "Close", "thanks": "Thank you!"}, "look": {"theme": "auto", "color": "#4f46e5", "credit": false}, "paint": {"light": ["#4f46e5", "#4f46e5", "#ffffff"], "dark": ["#8f89ef", "#5951e7", "#ffffff"]}}]],
+        ["screen", "Thanks"],
+        ["showForm", "heard", "shown"],
+        ["wait", 4000],
+        ["network", "400"],
+        ["answer", "heard", [{"q": "q1", "choices": ["a"]}]],
+        ["wait", 0],
+        ["network", "ok"],
+        ["restart"],
+        ["showForm", "heard", "shown"],
+        ["wait", 5000],
+        ["answer", "heard", [{"q": "q1", "choices": ["b"]}]],
+        ["wait", 0],
+        ["showForm", "heard", "answered"]
+      ],
+      "expect": ["v1 s1 pageview /Thanks", "v1 s1 shown /Thanks", "v1 s1 pageview /", "v1 s1 shown /", ["v1 s1 answer /", {"answers": [{"q": "q1", "choices": ["b"]}]}]]
+    },
+    {
       "name": "who has answered isn't asked again, also after a restart",
       "steps": [
         ["forms", [{"id": "heard", "version": 3, "questions": [{"id": "q1", "type": "one", "title": "How did you hear about us?", "hint": "", "optional": false, "options": [{"id": "a", "label": "Podcast"}, {"id": "b", "label": "A friend"}], "other": true, "shuffle": false, "low": "", "high": "", "source": true}, {"id": "q2", "type": "long", "title": "What would you change?", "hint": "", "optional": true, "options": [], "other": false, "shuffle": false, "low": "", "high": "", "source": false}], "when": {"on": "app"}, "repeat": "until", "words": {"next": "Next", "send": "Send", "skip": "Skip", "other": "Other", "close": "Close", "thanks": "Thank you!"}, "look": {"theme": "auto", "color": "#4f46e5", "credit": false}, "paint": {"light": ["#4f46e5", "#4f46e5", "#ffffff"], "dark": ["#8f89ef", "#5951e7", "#ffffff"]}}]],

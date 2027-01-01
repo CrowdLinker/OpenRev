@@ -166,8 +166,7 @@ describe.each([
     expect(await rows("form_responses")).toEqual([]);
     expect(await rows("form_days")).toEqual([]);
     expect((await send(fromApp({ type: "shown" }), { "User-Agent": "okhttp/4.12" })).json).toEqual({ ok: true });
-    // One tap can answer a form, and the app wouldn't ask again: it isn't refused for being fast.
-    expect((await send(fromApp({ ms: 100 }), { "User-Agent": "okhttp/4.12" })).json).toEqual({ ok: true });
+    expect((await send(fromApp(), { "User-Agent": "okhttp/4.12" })).json).toEqual({ ok: true });
     expect(await reason(fromApp())).toBe("answered");
     expect(await rows("form_responses")).toMatchObject([{ form_id: forApp, visitor_id: "visitor-1", path: "/Thanks?" }]);
   });
