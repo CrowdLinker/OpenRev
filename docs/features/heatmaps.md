@@ -44,7 +44,7 @@ conclude much from it.
 
 - The same people as above can read them: the key of a viewer only works if you let viewers see heatmaps. Numbers of
   visitors who bought need the right to see revenue.
-- They never get a picture of a page, a recording or a single page view.
+- They never get a picture of a page, a recording or a single page view. Only [a phone that may](../api/README.md#recordings-and-pictures-on-a-phone) gets pictures and recordings.
 - A place is named by where it is in the page, such as `#plans>div:nth-of-type(2)>a:nth-of-type(1)@1.0/4.2`: the first link in the
   second `div` in the element with the id `plans`. The part after `@` says where on it: column 1, row 0 of 4 columns and
   2 rows, counted from 0.

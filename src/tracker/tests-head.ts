@@ -59,7 +59,8 @@ interface Running extends Changing {
   /**
    * The id the tracker counts this visitor or visit by. The tracker runs after this file, so on a first page the id is made
    * here, where and how the tracker would, and it goes on with it. Null when the browser keeps none, or when it isn't
-   * certain that cookies are allowed: without the tracker's tag nobody can tell.
+   * certain that cookies are allowed: without the tracker's tag, or when its file has another name, nobody can tell. It
+   * could be the consent build.
    */
   function unit(visits: boolean): string | null {
     const el = Document.prototype.querySelector.call(d, "script[data-website-id]");
@@ -90,7 +91,7 @@ interface Running extends Changing {
     const known = cookie(name) || cookie("datafast_visitor_id");
     if (isUnit(known)) return known;
     const from = given("vid");
-    if (from || !tag) return from;
+    if (from || !/^[^?#]+\/script(\.hash)?(\.consent)?\.js($|[?#])/.test(src)) return from;
     const id = newId();
     const set = `${name}=${id}; max-age=31536000; path=/; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
     const root = domain.replace(/^www\./, "");

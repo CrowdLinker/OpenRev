@@ -1,3 +1,4 @@
+import type { PhoneRight } from "../shared/phone-rights";
 import type { TestLimits } from "./lib/test-limits";
 import type { Context } from "hono";
 import type { Database } from "./db/types";
@@ -15,7 +16,7 @@ import type { ArchiveStore } from "./services/archive";
 import type { ReplayStorage } from "./services/replay";
 import type { Role, Site } from "./services/sites";
 
-export const VERSION = "0.5.0";
+export const VERSION = "0.6.0";
 
 export interface AppConfig extends BasePathConfig {
   /** Secret used to encrypt provider credentials. Falls back to a generated value stored in the database. */
@@ -193,6 +194,8 @@ export interface ApiKeyAuth {
   id: string;
   userId: string;
   siteId: string | null;
+  /** What a phone may do beyond reading reports: whoever connected it ticked the boxes for that. */
+  rights?: PhoneRight[];
   /** Set when the caller is an assistant someone connected by signing in, not an API key: what they allowed it. */
   connection?: {
     scopes: string[];

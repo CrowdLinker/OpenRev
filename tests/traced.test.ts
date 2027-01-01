@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
@@ -5,9 +6,10 @@ import type { Database } from "../src/server/db/types";
 import { isValidClientId } from "../src/server/lib/ids";
 import { PROVIDERS } from "../src/server/providers";
 import { MATCH_REASONS } from "../src/server/services/match";
+import { createApiKey } from "../src/server/services/auth";
 import { getSite, type Site } from "../src/server/services/sites";
 import { tracedRevenue } from "../src/server/services/traced";
-import { CHECKOUTS, checkoutCode, FRAMEWORKS, frameworksFor } from "../src/shared/checkout";
+import { CHECKOUTS, checkoutCode, checkoutGuide, DOCS, FRAMEWORKS, frameworksFor } from "../src/shared/checkout";
 import { traceReason } from "../src/shared/trace-reasons";
 import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
 import { pgliteDb } from "./pglite";
@@ -95,6 +97,33 @@ describe.each(DATABASES)("revenue traced (%s)", (_name, makeDb) => {
     expect(await report()).toMatchObject({ rate: 0, reasons: [{ reason: "visit_deleted", revenue: 1000 }] });
   });
 
+  it("gives the API the dashboard's words for each reason and provider", async () => {
+    await sale(3000, { reason: "no_visitor_id" });
+    await sale(2000, { reason: "no_visitor_id", provider: "shopify" });
+    await sale(1000, { visit: "gone" });
+    await sale(500, { reason: "earlier_sale_untraced", type: "renewal" });
+    const user = `owner-${site.id}`;
+    await rt.db.run("INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 1)", [user, `${user}@example.com`]);
+    await rt.db.run("INSERT INTO site_members (site_id, user_id, role, created_at) VALUES (?, ?, 'owner', 1)", [site.id, user]);
+    const { key } = await createApiKey(rt.db, { userId: user, siteId: site.id, name: "app" });
+    const res = await createApp(() => rt).request("http://openrev.test/api/v1/analytics/traced?from=2026-06-01&to=2026-06-30", { headers: { Authorization: `Bearer ${key}` } });
+    const { data } = (await res.json()) as { data: { reasons: Record<string, unknown>[] } };
+    expect(data.reasons).toEqual([
+      { reason: "no_visitor_id", provider: "stripe", revenue: 3000, payments: 1, label: "Checkout didn't say who bought", why: expect.stringMatching(/^Stripe sent the sale/), fix: "Pass the visitor's id when you create the checkout.", guide: checkoutGuide("stripe") },
+      // No checkout code of one's own there, so another way to fix it.
+      { reason: "no_visitor_id", provider: "shopify", revenue: 2000, payments: 1, label: "Checkout didn't say who bought", why: expect.stringMatching(/^Shopify sent the sale/), fix: CHECKOUTS.shopify.plain, guide: checkoutGuide("shopify") },
+      { reason: "visit_deleted", provider: "stripe", revenue: 1000, payments: 1, label: "Visit deleted", why: expect.any(String), fix: expect.stringContaining("RETENTION_DAYS"), guide: `${DOCS}/self-hosting/configuration.md` },
+      { reason: "earlier_sale_untraced", provider: "stripe", revenue: 500, payments: 1, label: "First sale has no source", why: expect.any(String), fix: expect.any(String), guide: null },
+    ]);
+    // An assistant reads the same.
+    const mcp = await createApp(() => rt).request("http://openrev.test/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_revenue_traced", arguments: { from: "2026-06-01", to: "2026-06-30" } } }),
+    });
+    expect(JSON.parse(((await mcp.json()) as any).result.content[0].text).reasons).toEqual(data.reasons);
+  });
+
   it("is for members only, not on share links", async () => {
     await rt.db.run("UPDATE sites SET share_token = ? WHERE id = ?", [`sharetoken${n}`, site.id]);
     const res = await createApp(() => rt).request(`http://openrev.test/api/share/sharetoken${n}/stats/traced`);
@@ -108,6 +137,18 @@ describe("what the dashboard says", () => {
     for (const reason of MATCH_REASONS) {
       if (reason !== "unknown") expect(traceReason(reason, "stripe").label, reason).not.toBe(unknown);
     }
+  });
+  it("links only to pages and headings that exist", () => {
+    for (const reason of MATCH_REASONS)
+      for (const { id } of PROVIDERS) {
+        const href = traceReason(reason, id).link?.href;
+        if (!href) continue;
+        expect(href.startsWith(`${DOCS}/`), href).toBe(true);
+        const [file, heading] = href.slice(DOCS.length + 1).split("#");
+        const text = readFileSync(`docs/${file}`, "utf8");
+        const headings = [...text.matchAll(/^#+ (.+)$/gm)].map((m) => m[1].toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, "").replace(/ /g, "-"));
+        if (heading) expect(headings, href).toContain(heading);
+      }
   });
   it("knows how to pass the id with every provider, in every framework", () => {
     for (const { id, importHistory } of PROVIDERS) {

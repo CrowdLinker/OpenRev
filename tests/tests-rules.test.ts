@@ -1,10 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { matchesPage } from "../src/shared/forms";
-import { cleanTest, cleanTestKey, cleanTestName, DEFAULT_TEST, keyFrom, patternsMeet, sharedPage, TestError, versionsOf } from "../src/shared/test-rules";
+import { cleanTest, cleanTestKey, cleanTestName, DEFAULT_TEST, keyFrom, patternsMeet, previewLink, sharedPage, TestError, versionsOf } from "../src/shared/test-rules";
 import { type LiveTest, pickVersion, readPreview } from "../src/shared/tests";
 import { sanitizeGoalName } from "../src/server/lib/validate";
 
 const clean = (kind: "test" | "flag", input: Record<string, unknown>) => cleanTest(kind, input, DEFAULT_TEST, sanitizeGoalName);
+
+describe("the link to a version", () => {
+  const link = (page: string[], changes: unknown, secret: string | null = null) => previewLink("shop.example", { key: "a", config: { pages: page, changes: changes as never } }, "new", secret);
+  it("comes after a # for the browser, and after a ? for the website's server, before any #", () => {
+    expect(link(["/pricing"], { page: "/b" }, "s")).toBe("https://shop.example/pricing#openrev_test=a:new:s");
+    expect(link(["/pricing"], null)).toBe("https://shop.example/pricing?openrev_test=a:new");
+    expect(link(["/blog/*"], null)).toBe("https://shop.example/blog/?openrev_test=a:new");
+    expect(link([], null)).toBe("https://shop.example/?openrev_test=a:new");
+    expect(link(["*"], null)).toBe("https://shop.example/?openrev_test=a:new");
+    expect(link(["/app#/pricing"], { parts: [] })).toBe("https://shop.example/app#/pricing&openrev_test=a:new");
+    expect(link(["/app#/pricing"], null)).toBe("https://shop.example/app?openrev_test=a:new#/pricing");
+  });
+});
 
 describe("a test's checks", () => {
   it("make a key from the name", () => {
@@ -19,6 +32,8 @@ describe("a test's checks", () => {
       [{ improvement: 0 }, /improvement/],
       [{ pages: ["pricing"] }, /start with a slash/],
       [{ pages: "/pricing" }, /list of pages/],
+      [{ pages: ["/pricing?plan=pro"] }, /Leave out the \?/],
+      [{ not: ["/checkout?step=*"] }, /Leave out the \?/],
       [{ goal: "???" }, /goal's name, or null/],
       [{ goal: 5 }, /goal's name, or null/],
       [{ about: 5 }, /must be text/],
@@ -62,6 +77,10 @@ describe("two tests on one page", () => {
   it("don't count where one of them is left out", () => {
     expect(sharedPage({}, {})).toBe("*");
     expect(sharedPage({ pages: ["/pricing"] }, {})).toBe("/pricing");
+    // On a website with its pages after a #, a test on / runs on all of them.
+    expect(sharedPage({ pages: ["/"] }, { pages: ["/#/pricing"] })).toBe("/#/pricing");
+    expect(sharedPage({ pages: ["/"], not: ["/#/pricing"] }, { pages: ["/#/pricing"] })).toBeNull();
+    expect(sharedPage({ pages: ["/#/a"] }, { pages: ["/#/b"] })).toBeNull();
     expect(sharedPage({ pages: ["/shop/*"] }, { pages: ["/shop/cart", "/x"] })).toBe("/shop/cart");
     expect(sharedPage({ pages: ["/shop/*"], not: ["/shop/cart"] }, { pages: ["/shop/cart"] })).toBeNull();
     expect(sharedPage({ pages: ["/pricing"] }, { not: ["/pri*"] })).toBeNull();

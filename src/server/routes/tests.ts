@@ -1,8 +1,10 @@
 import { Hono, type Context } from "hono";
+import { getCookie } from "hono/cookie";
 import { VERSION, type AppEnv } from "../context";
 import { TEST_LIMITS, TEST_WEEKS, TestError } from "../../shared/test-rules";
 import type { LiveTests } from "../../shared/tests";
 import { revokeTests, testingAssistants } from "../services/assistants";
+import { SESSION_COOKIE } from "../services/auth";
 import { changeSettings, getSite, getSiteCached } from "../services/sites";
 import { createTest, deleteTest, getTest, keepTest, listTests, liveTests, startTest, stopProgramTests, stopTest, TestChanged, updateTest, type Test } from "../services/tests";
 import { editKey, editOnPage, linePages, mayEdit } from "../services/test-edit";
@@ -95,7 +97,7 @@ export function liveTestRoutes() {
   return app;
 }
 
-/** Tests and flags, under /api/sites/:siteId/tests. Members see them, owners and admins change them. Never on share links. */
+/** Tests and flags, under /api/sites/:siteId/tests. Members see them, owners and admins change them. Share links have their own view (services/test-share.ts). */
 export function testRoutes() {
   const app = new Hono<AppEnv>();
 
@@ -154,7 +156,7 @@ export function testRoutes() {
   app.post("/:testId/edit", async (c) => {
     const { rt, user, db, id, test } = await editor(c);
     const draft = await checked(getTest(db, id, test).then((found) => found && mayEdit(found)));
-    return c.json({ key: await editKey(rt, id, draft.id, user.id) });
+    return c.json({ key: await editKey(rt, id, draft.id, user.id, getCookie(c, SESSION_COOKIE) ?? "") });
   });
 
   app.post("/:testId/start", async (c) => {

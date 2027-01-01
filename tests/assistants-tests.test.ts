@@ -44,6 +44,7 @@ describe("the limits of a permission", () => {
       [{ ...LIMITS, live: 1000 }, "at the same time"],
       [{ ...LIMITS, weeks: 1 }, "longest test"],
       [{ ...LIMITS, weeks: 2.5 }, "longest test"],
+      [{ ...LIMITS, not: ["/checkout?step=1"] }, "Leave out the ?"],
     ] as const) {
       expect(() => cleanLimits(wrong), JSON.stringify(wrong)).toThrow(why);
     }
@@ -71,6 +72,15 @@ describe("the limits of a permission", () => {
     [["/blog/*"], ["/Blog/*"], null],
   ] as [string[], string[], string | null][])("a test on %j without %j: %s", (pages, not, code) => {
     expect(outsideLimits({ pages, not, weeks: 2, changes: null }, LIMITS)?.code ?? null).toBe(code);
+  });
+
+  it("know that a page with its address after a # is also the page before it", () => {
+    const limits = cleanLimits({ ...LIMITS, pages: ["*"], not: ["/#/checkout*", "/admin"] });
+    const code = (pages: string[], not: string[] = []) => outsideLimits({ pages, not, weeks: 2, changes: null }, limits)?.code ?? null;
+    for (const page of ["/", "/#/checkout", "/#/Checkout/pay", "/admin#/users", "*"]) expect(code([page]), page).toBe("page_not_allowed");
+    for (const page of ["/#/pricing", "/pricing", "/app#/checkout"]) expect(code([page]), page).toBeNull();
+    // Left out of the test, so it never runs there.
+    expect(code(["/"], ["/#/checkout*"])).toBeNull();
   });
 
   it("know a page in every spelling", () => {
@@ -220,7 +230,8 @@ describe.each([
     const token = await connect();
     const made = await make(token, { about: "Shorter" });
     expect(made.test).toMatchObject({ key: "landing", status: "draft", pages: ["/landing"], weeks: 2, about: "Shorter", decides: "purchases", assistant: "Chat", made_by_you: true });
-    expect(made.preview_link).toMatch(/^https:\/\/shop\.example\/landing#openrev_test=landing:new:\w+/);
+    // The website's own code shows it, so its server has to get this.
+    expect(made.preview_link).toMatch(/^https:\/\/shop\.example\/landing\?openrev_test=landing:new:\w+/);
     expect(sent).toEqual([]);
     // A lost answer: asking again gives the same test. With other content, the key is taken.
     expect((await make(token, { about: "Shorter" })).test.id).toBe(made.test.id);
@@ -278,6 +289,12 @@ describe.each([
     // A person starts it. Then it's theirs: the assistant's name goes, and it can't stop it.
     expect((await tests(`/${made.test.id}/start`, { method: "POST" })).json.test).toMatchObject({ status: "live", app: null });
     expect(await tool(token, "stop_test", { test: made.test.id, why: "asked" })).toBe("not_yours");
+  });
+
+  it("gets a link to its new version that works where the version is shown", async () => {
+    const token = await connect();
+    expect((await make(token, { changes: PARTS })).preview_link).toMatch(/\/landing#openrev_test=landing:new:\w+$/);
+    expect((await make(token, { name: "In code" })).preview_link).toMatch(/\/landing\?openrev_test=in-code:new:\w+$/);
   });
 
   it("starts only what it made itself", async () => {

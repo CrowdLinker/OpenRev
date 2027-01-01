@@ -44,7 +44,8 @@ describe.each([
     await db.run("INSERT INTO sites (id, domain, name, timezone, currency, settings, created_at) VALUES ('one', 'one.com', 'One', 'UTC', 'USD', '{}', 0)");
     invalidateSite("one");
     start = Date.now();
-    id = await add({ name: "Pricing", goal: "signup", pages: ["/pricing"] });
+    // With the same time: a millisecond later, it would end later than the tests expect.
+    id = await add({ name: "Pricing", goal: "signup", pages: ["/pricing"] }, start);
   });
   afterAll(async () => db?.close?.());
 
@@ -107,6 +108,35 @@ describe.each([
     expect((await rows()).map((r) => r.unit)).toEqual(["session-jane", "session-nobody"]);
     await event("jane", { type: "goal", name: "signup" }, {}, start + 10);
     expect((await rows())[0].goal_at).toBe(10);
+  });
+
+  it("counts who saw a test in an app, on whatever screen", async () => {
+    await changeSettings(db, "one", (s) => ({ ...s, appIds: ["com.one.app"] }));
+    invalidateSite("one");
+    const app = { href: "app://com.one.app/Paywall", app: { os: "ios", osVersion: "18.1", device: "phone", version: "1.0" } } as Partial<IncomingEvent>;
+    // What an app's requests say they are, and a browser's never do.
+    const phone = { userAgent: "okhttp/4.12.0" };
+    const version = versionOf("pricing", "visitor-jane");
+    // Nothing of their visit has arrived yet.
+    await saw("jane", { pricing: version }, app, phone);
+    expect(await rows()).toEqual([]);
+    await event("jane", app, phone);
+    expect(await saw("jane", { pricing: version }, app, phone)).toMatchObject({ ok: true });
+    await event("jane", { ...app, type: "goal", name: "signup" }, phone, start + 10);
+    expect(await rows()).toEqual([{ unit: "visitor-jane", version: version === "new" ? 1 : 0, first_at: 0, goal_at: 10 }]);
+    expect(await wrong()).toBe(0);
+    // The same person on the website is still one visitor.
+    await event("jane", { sessionId: "session-web" }, {}, start + 20);
+    await saw("jane", { pricing: version }, { sessionId: "session-web" }, {}, start + 20);
+    expect(await rows()).toHaveLength(1);
+    expect(await saw("jane", { pricing: version }, { ...app, href: "app://com.other.app/Paywall" }, phone)).toEqual({ ok: false, reason: "app_not_allowed" });
+    expect(await saw("jane", { pricing: version }, app, { ...phone, optedOut: true })).toEqual({ ok: false, reason: "opted_out" });
+    // What OpenRev changes on a web page isn't in the app.
+    await changeSettings(db, "one", (s) => ({ ...s, tests: { live: s.tests!.live.map((t) => ({ ...t, changes: { page: "/pricing-b" } })) } }));
+    invalidateSite("one");
+    await event("bob", app, phone);
+    expect(await saw("bob", { pricing: "new" }, app, phone)).toEqual({ ok: false, reason: "no_test" });
+    expect(await saw("bob", { pricing: "new" })).toMatchObject({ ok: true });
   });
 
   it("keeps the first version of someone who was counted by a visit before, and their goal", async () => {

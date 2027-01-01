@@ -1,0 +1,52 @@
+{
+  "status": "success",
+  "data": {
+    "recording": {
+      "id": "demo-recording-3",
+      "started_at": -18000000,
+      "ended_at": -17924000,
+      "entry_page": "/pricing",
+      "parts": 2,
+      "bytes": 11163,
+      "pages": 2,
+      "clicks": 11,
+      "errors": 1,
+      "rage_clicks": 1,
+      "dead_clicks": 0,
+      "goals": 1,
+      "checkout": true,
+      "paid": false,
+      "visitor_id": "demo-visitor-3",
+      "source": "X",
+      "channel": "Organic Social",
+      "country": "GB",
+      "city": "London",
+      "device": "mobile",
+      "browser": "Safari",
+      "os": "iOS"
+    },
+    "events": [
+      {
+        "ts": -18000000,
+        "type": "pageview",
+        "name": null,
+        "path": "/pricing"
+      },
+      {
+        "ts": -17970000,
+        "type": "pageview",
+        "name": null,
+        "path": "/signup"
+      },
+      {
+        "ts": -17940000,
+        "type": "goal",
+        "name": "signup",
+        "path": "/signup"
+      }
+    ],
+    "payments": [],
+    "others": []
+  },
+  "currency": "USD"
+}

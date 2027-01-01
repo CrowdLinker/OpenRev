@@ -56,7 +56,26 @@ minutes, and a new one replaces it. Any app or script can use it:
 
 - `POST /pair` with `{ "code": "…", "device": "Jane's iPhone" }` needs no key. It returns a new account token in
   `data.token`, listed under **Account tokens** with the device's name, or `400` when the code can't be used.
+  `data.rights` lists what the person who showed the code allowed beyond reading reports: `tests` for
+  [stopping tests and turning flags on or off](#tests-and-flags).
 - `DELETE /pair` deletes the account token that makes the call, to sign the app out.
+
+### Whose token it is
+
+`GET /account` says whose account token makes the call. It has no name and no email. Website keys get `403`.
+
+```json
+{ "status": "success", "data": { "id": "5f0c…", "external_id": null, "rights": [] } }
+```
+
+- `id`: the person's id in this OpenRev. It stays the same for all their tokens.
+- `external_id`: the id your [sign-in proxy](../self-hosting/proxy-sign-in.md) gave for them (`sub`), or `null` if they never
+  came through one.
+- `rights`: what the token may do beyond what every account token of this person may. `tests` is for
+  [stopping tests and turning flags on or off](#tests-and-flags). Only phones have any, if someone allowed it when they
+  connected the phone. New ones can come, so ignore those you don't know.
+
+For their role on each website, use [`GET /websites`](#websites).
 
 ## Keys without revenue
 
@@ -284,7 +303,7 @@ Each row has a `value` and these numbers, amounts in minor units. `total` has th
 
 - `rate`: from 0 to 1, or `null` without revenue. It's `traced_revenue` divided by `revenue`. `payments` is how many sales that covers.
 - `first_payments` and `renewals`: the same four fields for each.
-- `reasons`: what isn't traced, per `reason` ([the values](../revenue/README.md#why-a-payment-has-no-source)) and `provider`, with `revenue` and `payments`.
+- `reasons`: what isn't traced, per `reason` ([the values](../revenue/README.md#why-a-payment-has-no-source)) and `provider`, with `revenue` and `payments`. Each also has the dashboard's words: `label` (short), `why` (what happened) and `fix` (what to do about the next sales). `guide` is the full address of the page that says more, or `null` when there's none. Show these in your app, so that it has words for new reasons too.
 - `left_out`: the sales the rate leaves out, each with `revenue` and `payments`: `before_openrev`, `outside_website`, `set_by_hand` and `not_checked`.
 
 Refunds don't count, and filters don't apply. Public share links don't have this report.
@@ -455,6 +474,7 @@ The website's forms, newest first: `id`, `name`, `status` (`draft`, `live` or `p
 
 What visitors answered, per question and option, with `people`, `share` (0 to 1), `customers`, `revenue` in minor units and
 `bought_after`. Everyone counts once, with their latest answer. `early` means too few people to compare the answers.
+`can_read_answers` says whether your key may read the [single answers](#get-formsformidanswers). If it's `false`, they're a `403`.
 Params: `period`, or `from` and `to`. Without them it covers all of the time.
 
 ### `GET /forms/{formId}/answers`
@@ -496,7 +516,56 @@ With `path`, `data` is about that page on one device:
 - `data.on` says whether heatmaps are on. While they're off, `data.message` says so, and the numbers are from before.
 - Paths and places come from visitors' browsers. Escape them before you show them.
 - Keys whose user is a viewer get `403`, unless the website's settings let viewers see heatmaps. Pictures and recordings are never open to
-  keys.
+  keys, except on [a phone that may](#recordings-and-pictures-on-a-phone).
+
+## Recordings and pictures on a phone
+
+These are for OpenRev's phone apps. They only work with the token of a phone that was [connected](#signing-an-app-in-with-a-code)
+while the box **May watch recordings and see heatmaps** was ticked. Its user must also be allowed to watch in the dashboard:
+owners and admins, and viewers if the website's settings let them. Every other key gets `403`, also one you made by hand.
+
+The answers don't say a visitor's name or email address. One in a page's address reads `[email]`, as on share links. But recordings and
+pictures show the page as it was, so a name in its text is there too, unless you [hide it](../features/session-replay.md#what-is-hidden).
+The list of pages from `/heatmaps` shows their addresses as they are, also an email address in one, as you need the exact `path` to ask for a page.
+Answers say `Cache-Control: no-store`: please keep nothing.
+
+### `GET /recordings`
+
+The newest first. Params, all optional:
+
+| Param | |
+|---|---|
+| `show` | `all` (default), `paid`, `left` (reached a checkout and didn't pay), `checkout`, `goal`, `errors`, or `trouble` (errors, rage clicks or clicks without effect) |
+| `page` | Visits that saw this page, such as `/pricing` |
+| `device` | `mobile`, `tablet` or `desktop` |
+| `visitor`, `payment` | One visitor's recordings, or those before a payment, whenever they were |
+| `period`, or `from` and `to` | As in reports |
+| `limit`, `offset` | 30 per answer, at most 100. `more` says whether there are more |
+
+Each has its `id`, `started_at`, `ended_at`, `entry_page`, `parts`, `bytes`, `pages`, `clicks`, `errors`, `rage_clicks`,
+`dead_clicks`, `goals`, `checkout`, `visitor_id`, and where the visit came from and on what (`source`, `channel`, `country`, `city`,
+`device`, `browser`, `os`). `paid` and `revenue` are only there for people who can see revenue. Next to `data`, `on` says whether the website records now.
+
+### `GET /recordings/{id}`
+
+`data.recording` as above, and the visit's `events`, its `payments`, and `others`: the same visitor's other recordings.
+
+### `GET /recordings/{id}/parts/{part}`
+
+A part of the recording, from 1 to `parts`, compressed with gzip and at most 1.5 MB.
+
+### `GET /heatmaps/page`
+
+One page's heatmap with all its places. Params: `path`, `device`, and the range as above. Without `device` it's about phones, or if
+nobody looked at the page on one, the device with the most page views. `data` has `page_views` (`all`, and `buyers`), `devices`, `places` (up to 500 of each `kind`:
+`click`, `rage`, `dead`), `depth`, and `picture` with its `id`, or `null` until a visitor's browser has made one.
+
+### `GET /heatmaps/pictures/{id}`
+
+The picture of a page, compressed with gzip.
+
+Parts and pictures are made in visitors' browsers, and anyone can send a made-up one. Never show one as a page. The apps use the
+[same player](player.md) as the dashboard, which takes out everything that could run.
 
 ## Crawlers
 
@@ -530,6 +599,57 @@ The properties sent with a goal, such as the plan of each `trial_started`. `data
 `values`: `value`, `completions` and `visitors`, up to 100 values with the most visitors first. It reads the latest
 20,000 completions in the range. A goal without properties, or without completions, gives an empty list.
 
+## Tests and flags
+
+[A/B tests and feature flags](../features/tests.md) of the website. Times are in epoch ms.
+
+### `GET /tests`
+
+All of them, the newest first, drafts too. `can_change` next to `data` says whether this key may use the two calls below.
+
+- `id`, `key`, `kind` (`test` or `flag`), `name`, `about`, `started_at`, `ended_at` and `updated_at`.
+- `status`: `draft`, `live`, `ended` or `kept` (everyone gets the new version until you've built it in). A flag is `live`
+  when it's on, and `draft` when it's off.
+- `versions`: each `name` with its `share_percent`. While a flag is off, that's the share it would have.
+- Tests also have `pages` (empty: every page), `not`, `goal` (`null`: purchases decide), `weeks`, `ends_at` and `kept_at`.
+- `outcome` says in a few words what came of a test, and `outcome_code` says the same for your code: `new`, `original`,
+  `none`, `too_few`, `untrusted`, `waiting` (decided a day after the end), `stopped`, `harm` or `page_gone`. Both are `null`
+  while it runs.
+
+### `GET /tests/{key}`
+
+One of them, by its key or `id`, as `test`. `report` is what its page in the dashboard says, and `null` for flags and drafts:
+
+- `answer` and `advice` say what came of it, and `warnings` what to know about the numbers. Show them as they are.
+- `state` is `running`, `waiting`, `decided`, `stopped`, `harm` or `gone`. `verdict` is only there once it's `decided`.
+- While it runs, `versions` only have their `visitors`, and `conversions` is of both together: a version that leads early
+  often isn't better in the end. Later each version has its `conversions`, `rate`, `money` and `money_per_visitor`.
+- `difference` is the change in the share who converted (`0.25` is 25% more) with the range it's likely in, `low` to `high`.
+  `money_difference` is the same for money, as an amount per visitor instead of a share. It's `null` with too few buyers.
+- `counts` is `visits` on a website without cookies.
+- `early` means that refunds can still change it, until `final_at`.
+
+`ask` has the questions to ask before someone changes it, with a `title`, a `text` and the words for the `button`: `stop`
+for a test, `on` or `off` for a flag. It's only there when the key may do that.
+
+Keys that can't see revenue get no amounts. Of a test on purchases they get only its visitors, and it's marked `hidden`.
+
+### `POST /tests/{key}/stop`, `PATCH /tests/{key}`
+
+For a phone in a hurry. Only a token that was made [with a code](#signing-an-app-in-with-a-code) can do this, and only if
+**May stop tests and turn flags on or off** was on when the code was shown. Its user has to be an owner or admin of the
+website. Every other key gets `403`. Making, starting and editing tests stays in the dashboard.
+
+If your server adds pages of its own to the phone app, the same right covers what someone answers there, such as starting a test.
+
+- `POST /tests/{key}/stop` ends a running test, without a result, or stops showing the new version to everyone. It can't go
+  on afterwards. When it's over already, the answer is the same, so you can send it again.
+- `PATCH /tests/{key}` turns a flag on or off: `{ "on": false }`. `{ "share_percent": 25 }` changes who has it, from 0 to 100.
+  Both can come together. With the `updated_at` you read, it answers `409` if someone changed the flag since.
+
+Both answer with the test or flag as it is now, and with `409` and the reason when it can't be done. A change reaches your
+website within about 90 seconds.
+
 ## Who saw a test
 
 `POST /tests/{key}/seen`: your server tells that a visitor saw a running A/B test. They count once, from the first time.
@@ -544,7 +664,8 @@ send it again later with the `timestamp` of when you showed it, up to 30 minutes
 means that no test with this key is running.
 
 If the page can say it, that's easier: put `data-openrev-test="pricing-headline:new"` on the part that differs, and leave
-it out for visitors who don't count. The script then tells OpenRev.
+it out for visitors who don't count. The script then tells OpenRev. [A small file](../tracking/tests-in-code.md) picks the
+version and writes that mark for you.
 
 ## Notes
 

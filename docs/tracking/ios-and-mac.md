@@ -89,6 +89,11 @@ OpenRev.track("subscribed", ["plan": "pro", "seats": 3])
 
 Up to 10 properties, as on the website: see [goals](goals.md).
 
+## A/B tests and feature flags
+
+`OpenRev.version(of: "paywall-headline")` and `OpenRev.isOn("new-search")` say what to show: see
+[A/B tests and feature flags in your app](tests-in-apps.md). They need version 0.6.0 of the package and of OpenRev.
+
 ## Users
 
 ```swift
@@ -219,7 +224,8 @@ your proceeds instead if you want revenue without Apple's commission.
 The SDK makes a random visitor id and keeps it, the session and unsent events in the app's Application Support folder.
 They're left out of backups. iOS deletes them with the app; macOS leaves them. It sends the screen, the app version, the system and its version,
 the kind of device with its model, and the language. After an install, it also sends that the app
-was installed, whether the person had it before, and with `appleAds` Apple's code. The dates it works this out from stay on the phone. It doesn't read the advertising id, contacts or location, and
+was installed, whether the person had it before, and with `appleAds` Apple's code. The dates it works this out from stay on the phone. When someone sees an [A/B test](tests-in-apps.md), it sends the test's
+key and their version, which is Product Interaction in the table below. It doesn't read the advertising id, contacts or location, and
 doesn't track people across other companies' apps, so it needs no App Tracking Transparency prompt.
 
 ```swift

@@ -1,0 +1,23 @@
+{
+  "status": "success",
+  "data": {
+    "on": true,
+    "pages": [
+      {
+        "path": "/",
+        "page_views": 3550,
+        "few": false
+      },
+      {
+        "path": "/pricing",
+        "page_views": 2340,
+        "few": false
+      },
+      {
+        "path": "/features",
+        "page_views": 410,
+        "few": false
+      }
+    ]
+  }
+}

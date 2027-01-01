@@ -559,6 +559,9 @@ describe.each(DATABASES)("proxy sign-in (%s)", (name, makeDb) => {
     const token = (await as(MEMBER)("/api/account/tokens", { body: { name: "cli" } })).json.key as string;
     const auth = { Authorization: `Bearer ${token}` };
 
+    // Whoever stands in front knows its own people by this id.
+    const memberId = (await as(MEMBER)("/api/auth/me")).json.user.id;
+    expect((await call("/api/v1/account", { headers: auth })).json.data).toEqual({ id: memberId, external_id: MEMBER.sub, rights: [] });
     const websites = await call("/api/v1/websites", { headers: auth });
     expect(websites.json.data.map((w: Json) => [w.id, w.role])).toEqual([[site.id, "viewer"]]);
     const overview = await call(`/api/v1/analytics/overview?websiteId=${site.id}&period=today`, { headers: auth });
@@ -587,7 +590,7 @@ describe.each(DATABASES)("proxy sign-in (%s)", (name, makeDb) => {
     const removed = await sync({ sub: MEMBER.sub, role: "removed" });
     expect(removed.json).toMatchObject({ ok: true, changed: true, user: { role: "removed", is_admin: 0 } });
     for (const k of [key, siteKey]) {
-      expect((await call("/api/v1/websites", { headers: { Authorization: `Bearer ${k}` } })).status).toBe(401);
+      for (const path of ["websites", "account"]) expect((await call(`/api/v1/${path}`, { headers: { Authorization: `Bearer ${k}` } })).status).toBe(401);
       expect((await call("/mcp", { body: { jsonrpc: "2.0", id: 1, method: "tools/list" }, headers: { Authorization: `Bearer ${k}` } })).status).toBe(401);
     }
     expect(await rt.db.first("SELECT id FROM api_keys WHERE user_id = ?", [memberId])).toBeNull();

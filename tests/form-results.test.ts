@@ -45,8 +45,15 @@ it("text from visitors has no links and, if need be, no emails for an assistant"
 });
 
 it("text can't become a formula in a spreadsheet", () => {
-  for (const bad of ["=1+1", "+1", "-1", "@SUM(A1)", "\t=1", "\r=1"]) expect(csvValue(bad)).toMatch(/^"?'/);
+  for (const bad of ["=1+1", "+1", "-1", "@SUM(A1)", "\t=1", "\r=1", "＝1+1", "＋1", "－1", "＠SUM(A1)"]) expect(csvValue(bad)).toMatch(/^"?'/);
   expect([csvValue(-5), csvValue(null), csvValue('a "b", c'), csvValue("a\nb")]).toEqual(["-5", "", '"a ""b"", c"', '"a\nb"']);
+  // A spreadsheet that splits at semicolons begins a cell after each, and a row after each line break.
+  for (const [text, safe] of [
+    ["a;=1+1", "a;'=1+1"], ["a;＝1+1;b", "a;'＝1+1;b"], ['a;"=1+1"', "a;'\"=1+1\""], ["a\n=1+1", "a\n'=1+1"], ["a;@SUM(A1)", "a;'@SUM(A1)"], ["a;-SUM(A1)", "a;'-SUM(A1)"], ["a;+cmd|' /C x'!A0", "a;'+cmd|' /C x'!A0"],
+    ["a;-Sheet2!A1", "a;'-Sheet2!A1"],
+  ]) expect(csvValue(text)).toBe(`"${safe.replace(/"/g, '""')}"`);
+  // What people write stays as it is, only in quotes.
+  for (const text of ["Hi ;-)", "sad ;-( today", "milk;-5 degrees", "I like:\n- the price\n- the charts (all)", "a; b", "me;@jane", "two\n+1 from me!"]) expect(csvValue(text)).toBe(`"${text}"`);
 });
 
 describe.each([
@@ -344,14 +351,19 @@ describe.each([
         expect(seen[5]).toMatchObject({ hidden: true, note: expect.stringMatching(/Only buyers see this form.*can't see revenue/) });
         expect([(await v1(who, `/${sale}/answers`)).status, await tool(who, "get_form_answers", { form_id: sale })]).toEqual([403, expect.stringMatching(/^Error: You can't see revenue/)]);
       }
+      // Each says beforehand whether the single answers are open to it.
+      const open = async (who: string, form = id) => (await v1(who, `/${form}/results`)).json.data.can_read_answers;
+      expect([await open("owner"), await open("owner", sale), await open("admin"), await open("admin", sale)]).toEqual([true, true, true, false]);
       expect((await v1("admin", `/${id}/answers`)).json.data).toHaveLength(1);
       for (const who of ["viewer", "paid"]) {
+        expect(await open(who)).toBe(false);
         expect((await v1(who, `/${id}/answers`)).status).toBe(403);
         expect(await tool(who, "get_form_answers", { form_id: id })).toMatch(/^Error: Only owners and admins/);
       }
       await db.run("UPDATE sites SET settings = '{\"forms\":{\"viewers\":true}}' WHERE id = 'site'");
       invalidateSite("site");
       expect((await v1("viewer", `/${id}/answers`)).json.data).toHaveLength(1);
+      expect([await open("viewer"), await open("viewer", sale)]).toEqual([true, false]);
       expect((await tool("viewer", "get_form_answers", { form_id: id })).answers).toHaveLength(1);
     });
 
@@ -427,7 +439,7 @@ describe.each([
     expect((await request("admin", `${id}/export`)).text.split("\n")).toEqual([
       "answered_at,finished,page,source,channel,visitor_id,How did you hear about us?,What do you like?,Would you recommend us?,Anything else?",
       "2026-01-03T00:00:00.000Z,yes,/pricing,google,Organic search,visitor-bob,Podcast,,,",
-      "2026-01-02T00:00:00.000Z,yes,/pricing,google,Organic search,visitor-ann,Other: =HYPERLINK(1),Price; Speed,7,'=1+1",
+      '2026-01-02T00:00:00.000Z,yes,/pricing,google,Organic search,visitor-ann,Other: =HYPERLINK(1),"Price; Speed",7,\'=1+1',
     ]);
     // As JSON, each answer says what was asked: two questions can have the same title.
     const json = JSON.parse((await request("admin", `${id}/export?format=json`)).text);

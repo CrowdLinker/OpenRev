@@ -1,4 +1,4 @@
-import { needsOf } from "../../shared/test-changes";
+import { hasCode, needsOf } from "../../shared/test-changes";
 import type { LiveTests } from "../../shared/tests";
 import {
   cleanTest,
@@ -268,6 +268,7 @@ function notReady(test: Test, others: Test[], retentionDays: number | undefined,
   }
   if (others.filter(isOn).length >= TEST_LIMITS.live) return no(`At most ${TEST_LIMITS.live} tests and flags can be on at the same time. Stop one first`, "too_many_live");
   if (test.kind === "flag") return null;
+  if (hasCode(test.config.changes)) return no("It has a text or an address that some websites would read as code. Change it on the page, then start");
   if (test.config.changes && test.config.checked === null) return no("Look at the new version on your page first, on a phone and a computer", "not_checked");
   const longest = retentionDays && retentionDays > 0 ? Math.floor(retentionDays / 7) : TEST_WEEKS.max;
   if (test.config.weeks > longest) {
@@ -462,7 +463,9 @@ export async function liveTests(db: Database, site: Site | null, now: number, se
   const live = (site.settings.tests?.live ?? []).filter((test) => !test.until || test.until > now);
   const row = secret ? await db.first<Row>("SELECT * FROM tests WHERE site_id = ? AND preview = ? AND status = 'draft'", [site.id, secret]) : null;
   if (row) live.push(stored(parseTest(row, now)));
-  return { v: 1, domain: site.domain, visits: !!site.settings.cookieless, tests: live.map(({ id: _id, goal: _goal, ...test }) => test) };
+  // One that was saved under an older rule: everyone gets the original, and nobody counts.
+  const safe = live.filter((test) => !hasCode(test.changes));
+  return { v: 1, domain: site.domain, visits: !!site.settings.cookieless, tests: safe.map(({ id: _id, goal: _goal, ...test }) => test) };
 }
 
 // ---- deleting ------------------------------------------------------------------------------

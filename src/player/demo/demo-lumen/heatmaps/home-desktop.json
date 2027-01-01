@@ -1,0 +1,332 @@
+{
+  "status": "success",
+  "data": {
+    "on": true,
+    "path": "/",
+    "device": "desktop",
+    "devices": {
+      "desktop": 2310,
+      "mobile": 1240,
+      "tablet": 0
+    },
+    "picture": {
+      "id": "demo-picture-2",
+      "taken_at": -7200000
+    },
+    "places": [
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(1)>div:nth-of-type(1)>nav:nth-of-type(1)>a:nth-of-type(2)@0.0/1.1",
+        "all": 664,
+        "buyers": 71
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(1)>div:nth-of-type(1)>a:nth-of-type(1)@1.0/3.1",
+        "all": 145,
+        "buyers": 14
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(1)>div:nth-of-type(1)>a:nth-of-type(3)@1.0/3.1",
+        "all": 126,
+        "buyers": 17
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(8)>div:nth-of-type(1)>button:nth-of-type(1)@0.0/1.1",
+        "all": 110,
+        "buyers": 10
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(1)>div:nth-of-type(1)>button:nth-of-type(1)@2.0/4.1",
+        "all": 60,
+        "buyers": 9
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(1)>div:nth-of-type(1)>a:nth-of-type(1)@2.0/3.1",
+        "all": 54,
+        "buyers": 8
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(1)>div:nth-of-type(1)>button:nth-of-type(1)@1.0/4.1",
+        "all": 50,
+        "buyers": 1
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(1)>div:nth-of-type(1)>a:nth-of-type(1)@0.0/3.1",
+        "all": 48,
+        "buyers": 7
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(1)>div:nth-of-type(1)>a:nth-of-type(3)@2.0/3.1",
+        "all": 23,
+        "buyers": 1
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(7)>div:nth-of-type(1)>div:nth-of-type(1)>a:nth-of-type(1)@1.0/3.1",
+        "all": 20,
+        "buyers": 1
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@4.3/8.8",
+        "all": 19,
+        "buyers": 0
+      },
+      {
+        "kind": "dead",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@4.3/8.8",
+        "all": 19,
+        "buyers": 0
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(1)>div:nth-of-type(1)>a:nth-of-type(3)@0.0/3.1",
+        "all": 18,
+        "buyers": 2
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@4.4/8.8",
+        "all": 16,
+        "buyers": 1
+      },
+      {
+        "kind": "dead",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@4.4/8.8",
+        "all": 16,
+        "buyers": 1
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@5.4/8.8",
+        "all": 16,
+        "buyers": 1
+      },
+      {
+        "kind": "dead",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@5.4/8.8",
+        "all": 16,
+        "buyers": 1
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@2.3/8.8",
+        "all": 16,
+        "buyers": 1
+      },
+      {
+        "kind": "dead",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@2.3/8.8",
+        "all": 16,
+        "buyers": 1
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@5.3/8.8",
+        "all": 15,
+        "buyers": 1
+      },
+      {
+        "kind": "dead",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@5.3/8.8",
+        "all": 15,
+        "buyers": 1
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@3.3/8.8",
+        "all": 14,
+        "buyers": 1
+      },
+      {
+        "kind": "dead",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@3.3/8.8",
+        "all": 14,
+        "buyers": 1
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@3.4/8.8",
+        "all": 13,
+        "buyers": 0
+      },
+      {
+        "kind": "dead",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@3.4/8.8",
+        "all": 13,
+        "buyers": 0
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@2.4/8.8",
+        "all": 12,
+        "buyers": 2
+      },
+      {
+        "kind": "dead",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@2.4/8.8",
+        "all": 12,
+        "buyers": 2
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@3.2/8.8",
+        "all": 11,
+        "buyers": 0
+      },
+      {
+        "kind": "dead",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@3.2/8.8",
+        "all": 11,
+        "buyers": 0
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@3.5/8.8",
+        "all": 9,
+        "buyers": 0
+      },
+      {
+        "kind": "dead",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@3.5/8.8",
+        "all": 9,
+        "buyers": 0
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@5.5/8.8",
+        "all": 8,
+        "buyers": 0
+      },
+      {
+        "kind": "dead",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@5.5/8.8",
+        "all": 8,
+        "buyers": 0
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@2.5/8.8",
+        "all": 7,
+        "buyers": 0
+      },
+      {
+        "kind": "dead",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@2.5/8.8",
+        "all": 7,
+        "buyers": 0
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(7)>div:nth-of-type(1)>div:nth-of-type(1)>a:nth-of-type(1)@0.0/3.1",
+        "all": 7,
+        "buyers": 0
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@5.2/8.8",
+        "all": 7,
+        "buyers": 0
+      },
+      {
+        "kind": "dead",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@5.2/8.8",
+        "all": 7,
+        "buyers": 0
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(7)>div:nth-of-type(1)>div:nth-of-type(1)>a:nth-of-type(1)@2.0/3.1",
+        "all": 7,
+        "buyers": 3
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@4.2/8.8",
+        "all": 6,
+        "buyers": 0
+      },
+      {
+        "kind": "dead",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@4.2/8.8",
+        "all": 6,
+        "buyers": 0
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@4.5/8.8",
+        "all": 6,
+        "buyers": 0
+      },
+      {
+        "kind": "dead",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@4.5/8.8",
+        "all": 6,
+        "buyers": 0
+      },
+      {
+        "kind": "click",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@2.2/8.8",
+        "all": 6,
+        "buyers": 0
+      },
+      {
+        "kind": "dead",
+        "target": "body>div:nth-of-type(3)>div:nth-of-type(1)>div:nth-of-type(2)@2.2/8.8",
+        "all": 6,
+        "buyers": 0
+      }
+    ],
+    "depth": [
+      {
+        "kind": "depth",
+        "target": "4",
+        "all": 700,
+        "buyers": 41
+      },
+      {
+        "kind": "depth",
+        "target": "5",
+        "all": 489,
+        "buyers": 22
+      },
+      {
+        "kind": "depth",
+        "target": "6",
+        "all": 470,
+        "buyers": 32
+      },
+      {
+        "kind": "depth",
+        "target": "7",
+        "all": 441,
+        "buyers": 32
+      },
+      {
+        "kind": "depth",
+        "target": "8",
+        "all": 176,
+        "buyers": 7
+      },
+      {
+        "kind": "depth",
+        "target": "10",
+        "all": 34,
+        "buyers": 4
+      }
+    ],
+    "page_views": {
+      "all": 2310,
+      "buyers": 138
+    },
+    "few": false
+  }
+}
