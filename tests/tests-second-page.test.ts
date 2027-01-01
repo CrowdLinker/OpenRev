@@ -271,12 +271,14 @@ describe.each([
     expect(sent).toEqual([]);
     await visit("z", 200, T - MIN, "/other");
     for (const [i, who] of ["a", "b", "c", "d"].entries()) await visit(who, 500, T + i);
-    expect(sent.map((m) => m.subject)).toEqual([expect.stringContaining("Please look at /pricing-b")]);
+    // With a space nobody sees, so that it's no link (lib/plain.ts).
+    expect(sent.map((m) => m.subject.replaceAll("\u200b", ""))).toEqual([expect.stringContaining("Please look at /pricing-b")]);
     expect(sent[0].html).toContain("the test goes on");
     // A stranger can go on like this for days: one email a day, and the test runs.
-    for (let at = T + 7 * MIN; at < T + 23 * HOUR; at += 7 * MIN) {
-      if (at % HOUR < 7 * MIN) await visit("z", 200, at - 1000, "/other");
-      for (const who of ["e", "f", "g", "h"]) await visit(`${who}${at}`, 500, at);
+    for (let at = T + 7 * MIN; at < T + 23 * HOUR; at += at < T + 2 * HOUR ? 7 * MIN : HOUR) {
+      for (const who of ["e", "f", "g"]) await visit(`${who}${at}`, 500, at);
+      await visit("z", 200, at + 1, "/other");
+      await visit(`h${at}`, 500, at + 2);
     }
     expect([(await test(T + 23 * HOUR)).status, sent.length]).toEqual(["live", 1]);
     // It gets an answer in between, and then none again. That doesn't bring another email.
@@ -370,6 +372,30 @@ describe.each([
     opened = [];
     await settleTests(rt, START + HOUR);
     expect(opened).toEqual(["https://one.com/pricing-b"]);
+  });
+
+  it("stays at the host where visitors are when OpenRev is turned away there", async () => {
+    for (const who of ["a", "b", "c"]) await visit(who, 200, START - DAY, "/pricing", "shop.one.com");
+    vi.setSystemTime(START);
+    // The website's own domain answers for any address, so it says nothing about the shop.
+    let shop = { status: 403, headers: {} as Record<string, string> };
+    rt.openPage = async (url) => (opened.push(url.href), { status: 200, headers: {}, ...(url.hostname === "one.com" ? {} : shop), body: "<p>Hello</p>", truncated: false, certificateEnds: null });
+    await draft();
+    for (const answer of [shop, { status: 429, headers: {} }, { status: 503, headers: {} }, { status: 403, headers: { "cf-mitigated": "challenge" } }]) {
+      shop = answer;
+      expect(await lookBefore(rt, await site(), await test())).toMatchObject({ problem: undefined, state: { page_unseen: true }, first: { path: "/pricing", host: "shop.one.com" } });
+    }
+    for (const status of [404, 410]) {
+      shop = { status, headers: {} };
+      expect(await lookBefore(rt, await site(), await test())).toMatchObject({ state: { page_unseen: false }, first: { path: "/pricing" } });
+    }
+    shop = { status: 403, headers: {} };
+    const { json } = await call(`/${id}/start`);
+    expect([json.test.status, json.test.config.first]).toEqual(["live", { path: "/pricing", host: "shop.one.com" }]);
+    opened = [];
+    await settleTests(rt, START + HOUR);
+    expect(opened.every((url) => url.startsWith("https://shop.one.com/"))).toBe(true);
+    expect((await call(`/${id}`, "GET")).json.report.unwatched).toBe("/pricing-b");
   });
 
   it("only listens to visitors at the host where they're sent", async () => {

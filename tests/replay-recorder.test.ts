@@ -34,6 +34,8 @@ async function newVisitor(browser: Browser) {
     answer: null as (() => unknown) | null,
     partAnswer: (() => [202, { ok: true }]) as () => [number, unknown],
     starts: [] as Record<string, unknown>[],
+    /** Whether the server's last answer said to record. */
+    told: false,
     sent: [] as Sent[],
   };
   const server = createServer((req, res) => {
@@ -45,7 +47,9 @@ async function newVisitor(browser: Browser) {
       const json = (status: number, value: unknown) => res.writeHead(status, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }).end(JSON.stringify(value));
       if (url.pathname === "/api/replay") {
         v.starts.push(JSON.parse(body.toString()));
-        return json(200, v.answer ? v.answer() : { ok: true, id: "rec-00000001", maskText: "personal", mask: [], block: [], unmask: [], excludedPaths: [], ...v.rules });
+        const answer = v.answer ? v.answer() : { ok: true, id: "rec-00000001", maskText: "personal", mask: [], block: [], unmask: [], excludedPaths: [], ...v.rules };
+        v.told = (answer as { ok?: boolean }).ok === true;
+        return json(200, answer);
       }
       if (url.pathname.startsWith("/api/replay/")) {
         const [status, value] = v.partAnswer();
@@ -66,11 +70,18 @@ async function newVisitor(browser: Browser) {
     server.close();
   };
 
-  /** Opens a page with a stand-in for the tracker, as the recorder sees it. */
-  const open = async (body: string, opts: { path?: string; head?: string; init?: string } = {}) => {
+  /** Waits until a recording has begun: rrweb puts its own insertRule there once it has copied the page and watches it. */
+  const begun = () =>
+    vi.waitFor(async () => expect(await v.page.evaluate(() => CSSStyleSheet.prototype.insertRule !== (window as unknown as { insertRule: unknown }).insertRule), "a recording began").toBe(true), { timeout: 10_000 });
+  /**
+   * Opens a page with a stand-in for the tracker, as the recorder sees it. Then it waits until the recording has begun: the
+   * recorder first waits for the browser to be idle, which takes a while on a busy machine. `begins: false` when it won't.
+   */
+  const open = async (body: string, opts: { path?: string; head?: string; init?: string; begins?: boolean } = {}) => {
     v.html = `<!doctype html><html><head><title>Shop</title>${opts.head ?? ""}</head><body>${body}</body></html>`;
     v.page = await (await browser.newContext()).newPage();
-    await v.page.addInitScript(`window.openrev = { api: "${base}/api/events", pages: [[location.href, 1, "session-1", "visible"]] };
+    await v.page.addInitScript(`window.insertRule = CSSStyleSheet.prototype.insertRule;
+      window.openrev = { api: "${base}/api/events", pages: [[location.href, 1, "session-1", "visible"]] };
       window.tell = (type, value) => { if (type === "consent" && !value) openrev.dropped = openrev.pages.length; if (type === "consent") openrev.denied = !value; dispatchEvent(new CustomEvent("openrev", { detail: { type, value } })); };
       window.go = (path) => { history.pushState(null, "", path); openrev.pages.push([location.href, 1, openrev.pages.at(-1)[2], "visible"]); setTimeout(() => tell("pageview", location.href)); };
       ${opts.init ?? ""}`);
@@ -84,7 +95,8 @@ async function newVisitor(browser: Browser) {
       return new Promise((resolve) => ((script.onload = resolve), document.head.append(script)));
     });
     if (!opts.init) await vi.waitFor(() => expect(v.starts.length).toBeGreaterThan(before));
-    await v.page.waitForTimeout(150);
+    if (!opts.init && v.told && opts.begins !== false) await begun();
+    else await v.page.waitForTimeout(150);
   };
   /** Hides the page, which sends what's waiting. */
   const leave = async (wait = 250) => {
@@ -99,7 +111,7 @@ async function newVisitor(browser: Browser) {
   const events = () => v.sent.flatMap((s) => JSON.parse(s.text).events as { type: number; data: Record<string, never> }[]);
   const custom = (tag: string) => events().filter((e) => e.type === 5 && (e.data.tag as unknown) === tag);
 
-  return Object.assign(v, { base, end, open, leave, events, custom });
+  return Object.assign(v, { base, end, open, begun, leave, events, custom });
 }
 
 const test = it.extend<{ v: Awaited<ReturnType<typeof newVisitor>> }>({
@@ -372,7 +384,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder", { timeout: 60_000 },
   test.concurrent.for(["div:::x", '[data-x="a', ".a:is(.b", ":is(.b", ":not([x", ".a/*", ":is(.private:::x)", ".a,", ""])("records nothing with a broken mask: %s", async (broken, { v }) => {
     for (const list of ["mask", "block"]) {
       v.rules = { [list]: [broken, ".private"] };
-      await v.open("<p class=private>Hello</p>");
+      await v.open("<p class=private>Hello</p>", { begins: false });
       expect([broken, list, await v.leave()]).toEqual([broken, list, ""]);
       await v.page.context().close();
     }
@@ -543,11 +555,11 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder", { timeout: 60_000 },
     await v.page.keyboard.type("Hannah");
     await v.page.evaluate("document.getElementById('i').value = ''; document.getElementById('p').textContent = 'Thanks, Hannah'; tell('goal', 'signup')");
     await vi.waitFor(() => expect(v.starts).toHaveLength(2), 4000);
+    await v.begun();
     // And another one, for the next visit.
-    await v.page.waitForTimeout(300);
     await v.page.evaluate("openrev.pages.push([location.href, 1, 'session-2', 'visible']); tell('pageview')");
     await vi.waitFor(() => expect(v.starts).toHaveLength(3));
-    await v.page.waitForTimeout(300);
+    await v.begun();
     const text = await v.leave();
     expect(text).toContain("Thanks, ••");
     expect(leaks(text, /Hannah/)).toEqual([]);
@@ -727,6 +739,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the recorder", { timeout: 60_000 },
     await v.open("<p>Hello</p>");
     await v.page.evaluate("tell('goal', 'signup')");
     await vi.waitFor(() => expect(v.starts).toHaveLength(2), 4000);
+    await v.begun();
     expect(await v.leave()).toContain("Hello");
   });
 

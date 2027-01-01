@@ -2,6 +2,7 @@ import { secondPageOf } from "../../shared/test-rules";
 import type { Runtime } from "../context";
 import { queriesLeft, UNFINISHED } from "../db/query-budget";
 import type { Database, SqlValue } from "../db/types";
+import { cut, say } from "../lib/plain";
 import { decide, isHarm, LATE, moneyDifference, problemOf, rates, shareDifference, verdictText, type Difference, type Numbers, type Side, type Verdict } from "../lib/test-result";
 import { isStopReason, STOP_REASONS } from "../lib/test-limits";
 import { getSite, type Site } from "./sites";
@@ -248,17 +249,19 @@ async function settle(rt: Runtime, site: Site, test: Test, what: NonNullable<Ret
   const numbers = numbersOf(test, totals);
   if (what === "look") {
     const harm = isHarm(numbers);
-    // Many visitors that someone made up look like harm as well. They only have to be sent as visitors of one version.
-    const unsure = harm && problemOf(numbers) === "split";
+    // Visitors that someone made up look like harm as well, when they're sent as visitors of the new version: it has too
+    // many then. Too few of them means that it's really broken, and fails before it's counted. Purchases can't be made up,
+    // but goals can, for the original too.
+    const unsure = harm && problemOf(numbers) === "split" && (test.config.goal !== null || numbers.new.visitors > numbers.original.visitors);
     if (!harm || unsure) {
       const warn = unsure && !stored.warned;
       await write({ ...stored, looked_at: now, ...(warn ? { warned: now } : {}) });
       if (warn)
         await tellOwners(rt, site, {
-          title: `Please look at the test “${test.name}”`,
+          title: say`Please look at the test “${test.name}”`,
           lines: [
-            "The new version seems to do much worse. But one version was counted for far more visitors than the other, and chance doesn't explain that. So OpenRev can't tell whether it's true, and the test goes on.",
-            "Open the page in the new version. If something is broken, stop the test: then everyone gets the original again. This test won't have a result you can trust.",
+            say`The new version seems to do much worse. But one version was counted for far more visitors than the other, and chance doesn't explain that. So OpenRev can't tell whether it's true, and the test goes on.`,
+            say`Open the page in the new version. If something is broken, stop the test: then everyone gets the original again. This test won't have a result you can trust.`,
           ],
           path: `/tests/${test.id}`,
         });
@@ -267,7 +270,7 @@ async function settle(rt: Runtime, site: Site, test: Test, what: NonNullable<Ret
     await write({ ...stored, looked_at: now, harm: { ...totals, at: now } }, { status: "ended", ended_at: now, end_reason: "harm" });
     await publishTests(db, site.id, now);
     const { answer, advice } = await testReport(db, site, (await getTest(db, site.id, test.id, now))!, true, now);
-    await tellOwners(rt, site, { title: `${answer}: the test “${test.name}”`, lines: [advice], path: `/tests/${test.id}` });
+    await tellOwners(rt, site, { title: say`${answer}: the test “${test.name}”`, lines: [say`${cut(advice, 1000)}`], path: `/tests/${test.id}` });
     return true;
   }
   if (what === "decide") {

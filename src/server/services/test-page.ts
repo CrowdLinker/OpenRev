@@ -2,7 +2,7 @@ import type { Runtime } from "../context";
 import { samePath, secondPageOf, type FirstPage } from "../../shared/test-rules";
 import { isOnPage } from "../../shared/tests";
 import { checker, isChallenge, isOwnHost } from "./health-check";
-import { oneLine, unlinked } from "../lib/plain";
+import { cut, oneLine, say } from "../lib/plain";
 import { hostExcluded, normalizeDomain, siteHosts, type Site } from "./sites";
 import { tellOwners } from "./test-emails";
 import { changeTest, getTest, stopTest, TestChanged, type Test } from "./tests";
@@ -37,6 +37,8 @@ export type PageLook = "there" | "unsure" | Gone;
 interface Gone {
   gone: string;
   alone: boolean;
+  /** There's no such page here. Otherwise something answered, such as a firewall that turns OpenRev away. */
+  missing?: boolean;
 }
 
 const HTTP: Record<number, string> = { 404: "it doesn't exist (404)", 410: "it was removed (410)" };
@@ -52,11 +54,11 @@ export async function lookAtPage(rt: Pick<Runtime, "openPage" | "platform" | "co
   for (let hops = 0; hops < 4; hops++) {
     seen.add(at.href);
     const res = await http.get(at);
-    if ("failed" in res) return res.failed === "unreachable" || res.failed === "certificate" ? { gone: "it can't be opened", alone: false } : "unsure";
+    if ("failed" in res) return res.failed === "unreachable" || res.failed === "certificate" ? { gone: "it can't be opened", alone: false, missing: true } : "unsure";
     const { status, headers } = res.response;
     if (isChallenge(res.response) || status === 429) return "unsure";
     if (status < 300) return "there";
-    if (status >= 400) return { gone: HTTP[status] ?? (status >= 500 ? `it answers with an error (${status})` : `it answers ${status}`), alone: status in HTTP };
+    if (status >= 400) return { gone: HTTP[status] ?? (status >= 500 ? `it answers with an error (${status})` : `it answers ${status}`), alone: status in HTTP, missing: status in HTTP };
     let next: URL;
     try {
       next = new URL(headers.location ?? "", at);
@@ -107,10 +109,14 @@ export async function lookBefore(rt: Runtime, site: Site, test: Test, now = Date
   const path = secondPageOf(test.config)!;
   let first = await firstPage(rt, site, test, now);
   let look = await lookAtBoth(rt, site, path, first.path, { host: first.host, deadline: Date.now() + RUN_MS });
-  // Not even the first page opens there. Someone may have made up those visits, and this host would be watched from now on.
-  if (look === "unsure" && first.host && (await lookAtBoth(rt, site, path, first.path, { deadline: Date.now() + RUN_MS })) === "there") {
-    first = { path: first.path };
-    look = "there";
+  if (look === "unsure" && first.host) {
+    // Not even the first page is there. Someone may have made up those visits, and this host would be watched from now on.
+    // When OpenRev is only turned away, it stays: the website's own domain can answer for any address.
+    const there = await lookAtPage(rt, site, first.path, { host: first.host, deadline: Date.now() + RUN_MS });
+    if (typeof there === "object" && there.missing && (await lookAtBoth(rt, site, path, first.path, { deadline: Date.now() + RUN_MS })) === "there") {
+      first = { path: first.path };
+      look = "there";
+    }
   }
   const problem = typeof look === "object" ? `Visitors with the new version would be sent to ${first.host ?? ""}${path}, but ${look.gone}. Fix that first` : undefined;
   return { problem, state: { page_unseen: look !== "there", page_gone: undefined, page_errors: undefined }, first };
@@ -160,10 +166,10 @@ export async function lookAtSecondPage(rt: Runtime, site: Site, test: Test, told
     if (told?.elsewhere && !toldLately(mine, now)) {
       await save(rt, site, mine, { page_unseen: true, page_gone: undefined, page_errors: now }, now);
       await tellOwners(rt, site, {
-        title: `Please look at ${path}`,
+        title: say`Please look at ${path}`,
         lines: [
-          `Several visitors got an error on ${path}, the new version in the test “${test.name}”. OpenRev can't open the page itself, for example because of a firewall.`,
-          `So it can't tell whether that's true, and ${test.status === "kept" ? "goes on sending everyone there" : "the test goes on"}. Open the page. If it doesn't work, stop ${test.status === "kept" ? "that" : "the test"} in OpenRev: then everyone gets the original again.`,
+          say`Several visitors got an error on ${path}, the new version in the test “${test.name}”. OpenRev can't open the page itself, for example because of a firewall.`,
+          say`So it can't tell whether that's true, and ${test.status === "kept" ? "goes on sending everyone there" : "the test goes on"}. Open the page. If it doesn't work, stop ${test.status === "kept" ? "that" : "the test"} in OpenRev: then everyone gets the original again.`,
         ],
         path: `/tests/${test.id}`,
       });
@@ -178,10 +184,10 @@ export async function lookAtSecondPage(rt: Runtime, site: Site, test: Test, told
   const noted = await save(rt, site, mine, { gone: look.gone }, now);
   await stopTest(rt.db, site.id, noted.id, now, "page_gone");
   await tellOwners(rt, site, {
-    title: `The second page is gone: the test “${test.name}”`,
+    title: say`The second page is gone: the test “${test.name}”`,
     lines: [
-      `The new version is the page ${path}, but ${unlinked(look.gone)}. So OpenRev stopped ${test.status === "kept" ? "sending everyone there" : "the test"}, and everyone gets the original again.`,
-      ...(test.status === "kept" ? [] : ["The test has no result. To go on, bring the page back and make a new test."]),
+      say`The new version is the page ${path}, but ${cut(look.gone, 200)}. So OpenRev stopped ${test.status === "kept" ? "sending everyone there" : "the test"}, and everyone gets the original again.`,
+      ...(test.status === "kept" ? [] : [say`The test has no result. To go on, bring the page back and make a new test.`]),
     ],
     path: `/tests/${test.id}`,
   });
