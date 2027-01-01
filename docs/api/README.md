@@ -640,6 +640,8 @@ For a phone in a hurry. Only a token that was made [with a code](#signing-an-app
 **May stop tests and turn flags on or off** was on when the code was shown. Its user has to be an owner or admin of the
 website. Every other key gets `403`. Making, starting and editing tests stays in the dashboard.
 
+If your server adds pages of its own to the phone app, the same right covers what someone answers there, such as starting a test.
+
 - `POST /tests/{key}/stop` ends a running test, without a result, or stops showing the new version to everyone. It can't go
   on afterwards. When it's over already, the answer is the same, so you can send it again.
 - `PATCH /tests/{key}` turns a flag on or off: `{ "on": false }`. `{ "share_percent": 25 }` changes who has it, from 0 to 100.
