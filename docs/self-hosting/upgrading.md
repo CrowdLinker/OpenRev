@@ -33,6 +33,8 @@ use them:
   change that, disconnect the assistant and connect it again ([more](../guides/assistants.md#let-an-assistant-run-ab-tests)).
 - **Errors on pages:** an assistant without the box for names and emails still sees which pages have errors, but no longer
   the errors' texts. A text can have a name in it.
+- **The phone app** can read tests and flags. To stop a test or turn a flag on or off from a phone, connect it again and tick the
+  box for that ([what it may do](../api/README.md#tests-and-flags)). Keys and phones from before can only read.
 - **`payments` includes renewals,** as before. For new sales only, there's now `new_payments` and `new_revenue`.
 - **Busy websites on Cloudflare:** reports through the API and for assistants now take turns. When one can't begin within
   20 seconds, the answer is `503` with `Retry-After`. A script of yours should then wait that long and ask again.
@@ -42,6 +44,14 @@ use them:
 - **Names in messages** (a source, a page, a person) are plain text on every channel, and never links. Invisible spaces
   keep apps from making a link of them, and whoever copies a name copies those too.
 - **Your own webhook:** this also goes for `title` and `text`. Use `data` in your program: it has exactly what was sent.
+
+### Upgrading to 0.6.0: what share links show
+
+- **Email addresses** in page addresses, campaign tags, exit links and goals read `[email]` on share links, and goal properties
+  named like a person's details (email, name, phone and so on) aren't on them
+  ([more](../features/team-and-sharing.md#what-a-link-never-says)). Members see everything as before.
+- **Links with Revenue but without the Dashboard** only answer for what the Revenue tab shows: channel, referrer, campaign,
+  country and landing page. To share pages, goals or devices too, add the Dashboard.
 
 ### Upgrading to 0.5.0: numbers that change
 
@@ -242,7 +252,7 @@ On Cloudflare, one request can only do so much, so big files come in parts. The 
 
 A bigger file without parts is refused with an error that says so. You never get half a file that looks complete.
 
-In a CSV file, text cells that start with `=`, `+`, `-` or `@` are prefixed with an apostrophe (`'`) so spreadsheet apps don't run them as formulas. JSON has them as they are. With [`RAW_MAX_GB`](busy-websites.md), an export only has the visits that are left, and the page says from which day; the archive has the rest.
+In a CSV file, text cells that start with `=`, `+`, `-` or `@` are prefixed with an apostrophe (`'`) so spreadsheet apps don't run them as formulas. So is what looks like a formula after a semicolon or line break inside a text, as some of them split there. JSON has them as they are. With [`RAW_MAX_GB`](busy-websites.md), an export only has the visits that are left, and the page says from which day; the archive has the rest.
 
 ## Moving between databases
 

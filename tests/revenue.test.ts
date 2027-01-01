@@ -184,7 +184,8 @@ describe.each(DATABASES)("revenue visibility (%s)", (_name, makeDb) => {
     const base = `/api/share/${token}/stats`;
     for (const [path, init] of statsEndpoints(funnelId)) {
       const r = await share(base + path, init);
-      expect(r.status, path).toBe(200);
+      // Trying out a funnel is for members.
+      expect(r.status, path).toBe(path.startsWith("/funnels/preview") ? 403 : 200);
       expectNoRevenue(path, r.json);
     }
     for (const path of REVENUE_REPORTS) {

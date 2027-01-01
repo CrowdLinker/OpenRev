@@ -91,7 +91,8 @@ function endpoints(funnelId: string): [string, ShareSection[], { body?: unknown 
     ["/mrr/breakdown?period=today", ["mrr"]],
     ["/retention?period=today", ["mrr"]],
     [`/funnels/${funnelId}?period=today`, ["funnels", "dashboard"]],
-    ["/funnels/preview?period=today", ["funnels"], { body: { steps: [{ type: "page", value: "/pricing" }] } }],
+    // Only for members: who builds a funnel can ask about any page.
+    ["/funnels/preview?period=today", [], { body: { steps: [{ type: "page", value: "/pricing" }] } }],
     ["/social?period=today", ["social"]],
     ["/crawlers?period=today", ["crawlers"]],
     ["/crawlers/pages?period=today", ["crawlers"]],
@@ -143,7 +144,7 @@ describe.each([
   it("shows every tab by default", async () => {
     const meta = (await share()(stats("/meta"))).json;
     expect(meta.sections).toEqual(PUBLIC_TABS);
-    for (const [path, , init] of endpoints(funnelId)) expect((await share()(stats(path), init)).status, path).toBe(200);
+    for (const [path, tabs, init] of endpoints(funnelId)) expect((await share()(stats(path), init)).status, path).toBe(tabs.length ? 200 : 403);
   });
 
   it("answers only for the tabs the link shows, one tab at a time", async () => {

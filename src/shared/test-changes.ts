@@ -1,7 +1,8 @@
 /**
  * What a test changes on a page: texts, pictures, parts that are hidden or shown, or a second page. It's checked here
  * when a test is saved, and again in the visitor's browser (tracker/tests-head.ts). There's no code, HTML or free
- * selector in it, so a stolen login can't run anything on a website.
+ * selector in it, and nothing that the website itself could read as code (`codeIn`). So a stolen login can't run anything
+ * on a website, unless that one picked signs for its code that `codeIn` doesn't know. The docs say so.
  */
 
 export interface PartChange {
@@ -34,6 +35,14 @@ export const isPlace = (v: unknown): v is string => typeof v === "string" && v.l
 
 export const squash = (text: string): string => text.replace(/\s+/g, " ").trim();
 
+/**
+ * What a website could read as code in a text, or null. Vue, AngularJS and others take the page's own HTML as a template
+ * and run what's between {{ and }}, or between other signs that the website picked. Some need only one brace, so none is
+ * allowed: the page could have the other one. And scripts that animate headlines put a text back as HTML, where a < at
+ * the end would go with the text of the next part.
+ */
+export const codeIn = (text: string): string | null => (/[{}]|\[[[%]|]]|\(\(|%%|<(?:[a-z/!?%[]|$)|&(?:#|lt|[a-z]+;)/i.exec(text) || [null])[0];
+
 /** A path on the same website. A browser reads "//" and "/\" as the start of another one. */
 export const isOwnPath = (v: unknown): v is string => typeof v === "string" && v.length <= MAX_ADDRESS && /^\/(?![/\\])[^\s\\?#]*$/.test(v);
 
@@ -41,7 +50,7 @@ export const isOwnPath = (v: unknown): v is string => typeof v === "string" && v
 export function pictureAddress(to: string, was: string, page: string): string | null {
   try {
     const [next, before, here] = [new URL(to, page), new URL(was, page), new URL(page)];
-    if (next.username || next.password) return null;
+    if (next.username || next.password || codeIn(next.href)) return null;
     if (next.origin === here.origin) return next.href;
     return next.protocol === "https:" && (next.host === here.host || next.host === before.host) ? next.href : null;
   } catch {
@@ -66,6 +75,16 @@ function words(v: unknown, max: number, what: string): string {
   if (clean.length > max) throw new ChangeError(`${what} can have at most ${max} characters`);
   return clean;
 }
+
+/** A new text or address, which the website may not read as code. */
+function plain(text: string, what: string): string {
+  const code = codeIn(text);
+  if (code) throw new ChangeError(`${what} can't have ${code} in it: some websites would read that as code`);
+  return text;
+}
+
+/** Whether a website could read one of them as code. They were refused when they were saved, but that rule may be newer. */
+export const hasCode = (changes: unknown): boolean => isObject(changes) && Array.isArray(changes.parts) && changes.parts.some((part: PartChange) => codeIn(part.to ?? "") !== null);
 
 function address(v: unknown, what: string): string {
   const url = words(v, MAX_ADDRESS, what);
@@ -93,9 +112,9 @@ export function cleanChanges(input: unknown): Changes {
     if (!Array.isArray(at) || !at.length || at.length > MAX_PLACES || !at.every(isPlace)) throw new ChangeError(`${what} has a place that can't be changed`);
     if ((is === "hide" || is === "show") && at.some((place) => !place.includes(">") && place === "body")) throw new ChangeError(`${what} can't be the whole page`);
     const places = [...new Set(at as string[])];
-    if (is === "picture") return { is, at: places, was: address(part.was, `${what}: the old address`), to: address(part.to, `${what}: the new address`) };
+    if (is === "picture") return { is, at: places, was: address(part.was, `${what}: the old address`), to: plain(address(part.to, `${what}: the new address`), `${what}: the new address`) };
     if (is !== "text") return { is, at: places, was: words(part.was, START, `${what}: the start of its text`) };
-    const [was, to] = [words(part.was, MAX_TEXT, `${what}: the old text`), words(part.to, MAX_TEXT, `${what}: the new text`)];
+    const [was, to] = [words(part.was, MAX_TEXT, `${what}: the old text`), plain(words(part.to, MAX_TEXT, `${what}: the new text`), `${what}: the new text`)];
     // Without a text there's nothing to find again.
     if (!was || !to) throw new ChangeError(`${what} needs a text. To take a text away, hide it`);
     if (n !== undefined && !(Number.isInteger(n) && Number(n) >= 0 && Number(n) < 100)) throw new ChangeError(`${what} has a wrong number`);
