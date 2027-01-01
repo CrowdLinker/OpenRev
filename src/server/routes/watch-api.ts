@@ -1,9 +1,9 @@
 import type { Context, Hono } from "hono";
 import { rightMissing } from "../../shared/phone-rights";
 import type { AppEnv } from "../context";
-import { withoutPeople } from "../lib/link-privacy";
+import { HIDDEN_EMAIL, withoutPeople } from "../lib/link-privacy";
 import { readPicture, type Device } from "../services/heat-pictures";
-import { FEW_VIEWS, heatAnswer, OFF } from "../services/heatmap";
+import { FEW_VIEWS, heatAnswer, OFF, pageOfId } from "../services/heatmap";
 import { listRecordings, PAGE, recordingDetails, SHOWS } from "../services/recordings";
 import { mayWatch, replaySettings } from "../services/replay";
 import type { Role, Site } from "../services/sites";
@@ -62,9 +62,12 @@ export function addV1WatchRoutes(
     const device = oneOf("device", get("device"), DEVICES);
     const show = oneOf("show", get("show"), SHOWS) ?? "all";
     if (!revenue && (show === "paid" || show === "left" || payment)) fail(403, "Revenue is hidden for you, and who paid with it");
-    const { db } = c.get("rt");
+    const rt = c.get("rt");
+    const { db } = rt;
     const q = await buildStatsQuery(db, site, range, { revenue });
-    const found = await listRecordings(db, q, { show, page, visitor, payment, device }, { revenue, offset, limit: Math.min(limit || PAGE, MOST) });
+    // A path begins with a slash, an `id` from the list of heatmaps never does.
+    const path = page && !page.startsWith("/") ? ((await pageOfId(rt, site, page)) ?? page) : page;
+    const found = await listRecordings(db, q, { show, page: path, visitor, payment, device }, { revenue, offset, limit: Math.min(limit || PAGE, MOST) });
     if (!found || found === "too_many") fail(400, "Too many filters");
     return ok(c, withoutPeople(found.recordings.map(shown)), { on: replaySettings(site.settings).enabled, more: found.more, currency: site.currency, range: rangeInfo(q, "payments") });
   });
@@ -95,10 +98,14 @@ export function addV1WatchRoutes(
   app.get("/heatmaps/page", async (c) => {
     const { site, canSeeRevenue: revenue } = await watcher(c);
     const rt = c.get("rt");
-    const path = c.req.query("path");
+    const id = c.req.query("page");
     const asked = oneOf("device", c.req.query("device"), DEVICES as Device[]);
     const ranges = rangeOf(c);
-    if (!path) fail(400, "`path` is required, such as /pricing");
+    const path = id ? await pageOfId(rt, site, id) : c.req.query("path");
+    if (id && !path) fail(404, "This page isn't known any more. Load the list of pages again.");
+    if (!path) fail(400, "`page` is required, the `id` of a page in the list, or `path`, such as /pricing");
+    // An app that doesn't know the ids yet: with no numbers it would look as if nobody had been there.
+    if (!id && path.includes(HIDDEN_EMAIL)) fail(400, "There's an email address in this page's address, so it can't be asked for by what the list shows. Update the app to see its heatmap.");
     const q = await buildStatsQuery(rt.db, site, ranges, { revenue });
     const of = (device: Device) => heatAnswer(rt, site, { range: q.range, path, device, revenue });
     let map = await of(asked ?? "mobile");

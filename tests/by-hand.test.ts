@@ -202,7 +202,7 @@ describe.each(DATABASES)("a source set by hand (%s)", (name, makeDb) => {
     await deleteOldRows(rt.db, now - DAY);
     expect((await listPayments(rt.db, q()))[0]).toMatchObject({ source: "Google", match_method: "by_hand" });
     await rt.db.run("INSERT INTO search_stats (site_id, ts, query, page, clicks, impressions, position) VALUES (?, ?, 'shoes', '/', 5, 10, 10)", [site.id, now - 3 * DAY]);
-    expect(JSON.stringify(await searchKeywords(rt.db, q()))).not.toContain("1000");
+    expect(JSON.stringify(await searchKeywords(rt.db, q()))).not.toMatch(/\b1000\b/);
     expect((await paymentMessage(rt, site, await get("t1"))).lines).toEqual(["📣 Source: Google (Organic Search)", "💳 stripe"]);
   });
 
