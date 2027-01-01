@@ -1,0 +1,29 @@
+# Not for main: runs the tests of the browser's file 30 times in Firefox.
+name: Firefox, 30 times
+on:
+  push:
+    branches: [claude/firefox-30-runs]
+permissions:
+  contents: read
+jobs:
+  runs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright-core install --with-deps firefox
+      - run: |
+          failed=0
+          for i in 1 2 3 4 5; do npx vitest run tests/tests-head.test.ts tests/tests-frameworks.test.ts || failed=$((failed+1)); echo "RUN $i done, $failed failed"; done
+          [ $failed = 0 ]
+        env:
+          BROWSER: firefox
