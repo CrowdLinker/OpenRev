@@ -553,6 +553,15 @@ describe("invitations through SMTP", () => {
     expect(text).toContain("Olive invited you");
     expect(html).toContain(`href="${sent.url}"`);
 
+    // Whoever gets one doesn't know the sender: only the link to accept is a link.
+    await rt.db.run("UPDATE users SET name = ?", ["Olive\nhttps://news.example"]);
+    await rt.db.run("UPDATE sites SET name = 'See www.news.example'");
+    await call(`/api/sites/${siteId}/invites`, { email: "other@example.com", role: "viewer" });
+    const second = parseMessage(sessions[1].data!);
+    expect(decodeWords(/^Subject: ([^]*?)\r?\n(?! )/m.exec(`${second.headers}\n`)![1])).not.toContain("news.example");
+    expect(second.text).toContain("Olive https:\u200b//news.\u200bexample invited you");
+    expect(second.html).not.toContain("news.example");
+
     const failed = await call(`/api/sites/${siteId}/invites`, { email: "nobody@example.com", role: "viewer" });
     expect(failed.emailed).toBe(false);
     expect(failed.emailError).toContain("550 5.1.1 No such user");

@@ -1594,6 +1594,14 @@ ALTER TABLE assistant_sites ADD COLUMN tests TEXT;
 ALTER TABLE tests ADD COLUMN app TEXT;
 `,
   },
+  {
+    id: 51,
+    name: "what phones may do",
+    // api_keys.rights: what a phone may do beyond reading reports (shared/phone-rights.ts). NULL: nothing.
+    sql: `
+ALTER TABLE api_keys ADD COLUMN rights TEXT;
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */

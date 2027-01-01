@@ -137,7 +137,8 @@ describe.skipIf(!CHROME && !process.env.CI)("after consent was withdrawn", { tim
     await v.consent(true);
     const id = async () => (await v.page.context().cookies()).find((c) => c.name === "openrev_visitor_id")?.value;
     await vi.waitFor(async () => expect(await id()).toBe(before));
-    expect(v.got.some((g) => g.includes('"type":"consent"') && g.includes(`"visitorId":"${before}"`))).toBe(true);
+    // The cookie is there first, and then it's sent.
+    await vi.waitFor(() => expect(v.got.some((g) => g.includes('"type":"consent"') && g.includes(`"visitorId":"${before}"`))).toBe(true));
     // A second tab, with a visit of its own, goes on with the first one's.
     await other.evaluate(() => (window as unknown as { openrev: (...a: unknown[]) => void }).openrev("consent", true));
     await other.waitForTimeout(300);

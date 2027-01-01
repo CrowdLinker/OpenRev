@@ -5,6 +5,7 @@ import { encode } from "uqr";
 import { AssistantsSection, RemainingAccess } from "../components/Assistants";
 import { Badge, Button, CopyButton, ErrorBox, Field, Loading, Modal, Section, Toggle } from "../components/ui";
 import { api, useApi } from "../lib/api";
+import { PHONE_RIGHTS, type PhoneRight } from "../../shared/phone-rights";
 import { publicBase } from "../lib/base";
 import { useAuth } from "../lib/context";
 import { bucketLabel, dateTime, num } from "../lib/format";
@@ -175,12 +176,13 @@ function PhoneSection({ onPaired }: { onPaired: () => void }) {
   const [pairing, setPairing] = useState<{ id: string; code: string; until: number } | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "waiting" | "paired" | "expired">("idle");
   const [error, setError] = useState<unknown>(null);
+  const [rights, setRights] = useState<PhoneRight[]>([]);
 
   const start = async () => {
     setError(null);
     setStatus("loading");
     try {
-      const { id, code, expiresIn } = await api<{ id: string; code: string; expiresIn: number }>("/api/account/pairing", { body: {} });
+      const { id, code, expiresIn } = await api<{ id: string; code: string; expiresIn: number }>("/api/account/pairing", { body: { rights } });
       // By this computer's clock, which may not agree with the server's.
       setPairing({ id, code, until: Date.now() + expiresIn });
       setStatus("waiting");
@@ -238,6 +240,13 @@ function PhoneSection({ onPaired }: { onPaired: () => void }) {
               <li>Point it at this code.</li>
             </ol>
             <p className="text-zinc-500">The code works once, for 10 minutes. Whoever scans it is signed in as you, so don't share it.</p>
+            {rights.length > 0 && (
+              <ul className="list-disc pl-4 text-zinc-500">
+                {rights.map((right) => (
+                  <li key={right}>{PHONE_RIGHTS[right].label}</li>
+                ))}
+              </ul>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <a className="font-medium text-brand-600 hover:underline" href={link}>
                 Open in the app on this device
@@ -248,6 +257,13 @@ function PhoneSection({ onPaired }: { onPaired: () => void }) {
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-3">
+          <div className="w-full space-y-3">
+            {Object.entries(PHONE_RIGHTS).map(([name, { label, help }]) => {
+              const right = name as PhoneRight;
+              return <Toggle key={right} checked={rights.includes(right)} onChange={(on) => setRights((now) => [...now.filter((r) => r !== right), ...(on ? [right] : [])])} disabled={status === "loading"} label={label} help={help} />;
+            })}
+            <p className="text-xs text-zinc-500">To change this later, connect the phone again.</p>
+          </div>
           <Button variant="secondary" loading={status === "loading"} onClick={start}>
             <Smartphone className="h-4 w-4" /> {status === "paired" ? "Connect another device" : status === "expired" ? "Show a new code" : "Show QR code"}
           </Button>
