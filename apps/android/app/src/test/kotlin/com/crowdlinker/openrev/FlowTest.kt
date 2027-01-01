@@ -29,6 +29,7 @@ import com.crowdlinker.openrev.kit.NoAnswer
 import com.crowdlinker.openrev.kit.PairingLink
 import com.crowdlinker.openrev.kit.Period
 import com.crowdlinker.openrev.kit.ReportDimension
+import com.crowdlinker.openrev.kit.Response
 import com.crowdlinker.openrev.kit.Transport
 import com.crowdlinker.openrev.kit.demo.DemoTransport
 import com.crowdlinker.openrev.model.AppSection
@@ -174,7 +175,7 @@ class FlowTest {
     // Looking around
 
     @Test fun drillsDownAndComesBack() = demo().run {
-        rule.onNode(hasTestTag("row") and hasContentDescription("Google", substring = true)).performScrollTo().performClick()
+        rule.onNode(hasTestTag("row") and hasContentDescription("Google", substring = true)).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         settle()
         val route = window.stack(AppSection.TODAY).last().route
         assertTrue("$route", route is Route.Segment && route.filters.single().dimension == ReportDimension.SOURCE)
@@ -294,6 +295,57 @@ class FlowTest {
             show()
             wait("problem")
             shot("offline-first")
+        }
+    }
+
+    // Changes
+
+    private fun changing(transport: Transport): Harness = Harness(rule, transport, hasDemo = false).apply {
+        kotlinx.coroutines.runBlocking { app.add(Account(address = DemoTransport.address, kind = Account.Kind.PERSON, websites = DemoTransport.websites), LocalOpenRev.TOKEN) }
+        window.open(app.sites.first())
+        show()
+    }
+
+    @Test fun stopsATestOnlyAfterAQuestion() {
+        val own = DemoTransport()
+        val changes = mutableListOf<String>()
+        val transport = Transport { request ->
+            if (request.method != "GET") synchronized(changes) { changes += request.method + " " + request.url.substringAfter("/api/v1/").substringBefore('?') }
+            own.send(request)
+        }
+        changing(transport).run {
+            tap("section-more")
+            tap("place-tests")
+            tap("test-shorter-signup")
+            rule.onNodeWithTag("change-test").performScrollTo().performClick()
+            wait("confirm")
+            assertTrue("Nothing happens before the answer", changes.isEmpty())
+            shot("stop-question")
+            rule.onNodeWithText("Cancel").performClick()
+            rule.waitForIdle()
+            assertTrue(changes.isEmpty())
+            rule.onNodeWithTag("change-test").performScrollTo().performClick()
+            wait("confirm")
+            rule.onNodeWithTag("confirm").performClick()
+            settle()
+            rule.waitUntil(20_000) { rule.onAllNodesWithTag("change-test").fetchSemanticsNodes().isEmpty() }
+            assertEquals(listOf("POST tests/shorter-signup/stop"), changes)
+            shot("stopped")
+        }
+    }
+
+    @Test fun olderServersShowWhatTheyHave() {
+        val transport = Transport { request ->
+            if (listOf("/health", "/tests", "/forms", "/speed", "/profit", "/timing").any { it in request.url }) Response(404, """{"status":"error","error":{"code":404,"message":"Not found"}}""".encodeToByteArray())
+            else DemoTransport.shared.send(request)
+        }
+        changing(transport).run {
+            tap("section-more")
+            for (place in listOf("health", "speed", "tests", "forms")) assertEquals(place, 0, rule.onAllNodesWithTag("place-$place").fetchSemanticsNodes().size)
+            rule.onNodeWithTag("place-funnels").assertIsDisplayed()
+            shot("more-older")
+            tap("section-revenue")
+            assertEquals(0, rule.onAllNodesWithTag("profit-card").fetchSemanticsNodes().size)
         }
     }
 

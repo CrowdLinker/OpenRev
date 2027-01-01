@@ -3,6 +3,7 @@ package com.crowdlinker.openrev.kit.server
 import com.crowdlinker.openrev.kit.AcquisitionGroup
 import com.crowdlinker.openrev.kit.BreakdownSort
 import com.crowdlinker.openrev.kit.Client
+import com.crowdlinker.openrev.kit.CostGroup
 import com.crowdlinker.openrev.kit.CrawlerCategory
 import com.crowdlinker.openrev.kit.Endpoint
 import com.crowdlinker.openrev.kit.Endpoints
@@ -83,6 +84,8 @@ class ParityTests {
         val problems = mutableListOf<String>()
         if (here.size > 12) problems.add("${here.size} people can't all be in the middle of a visit")
         val differences = a.zip(b)
+            // Servers before 0.6 only have the code for a reason: the words are the demo's own.
+            .filter { (one, other) -> !(one.path == other.path && one.value == "null" && WORDS.any { one.path.endsWith("].$it") }) }
             .filter { (one, other) -> here.none { one.path.startsWith(it) } && !same(one, other) && !(unusedIcon && one.path.endsWith(".meta") && other.path == one.path) }
             .map { (one, other) -> "${one.path}: ${one.value}, not ${if (other.path == one.path) "" else other.path + ": "}${other.value}" }.toMutableList()
         if (a.size != b.size) differences.add(0, "${a.size} fields, not ${b.size}")
@@ -211,11 +214,52 @@ class ParityTests {
             for (sort in KeywordSort.entries) compare(Endpoints.searchKeywords(scope, sort), sorted = true)
             compare(Endpoints.searchKeywords(scope, limit = 3))
             for (category in listOf(null) + CrawlerCategory.entries) compare(Endpoints.crawlers(scope, category), sorted = true)
-            for (order in AiPage.Sort.entries) compare(Endpoints.crawlers(scope, pagesBy = order), sorted = true)
+            for (order in AiPage.Sort.entries) for (unvisited in listOf(false, true)) compare(Endpoints.aiPages(scope, order, unvisited), sorted = true)
             for (platform in listOf(null) + SocialPost.Platform.entries) compare(Endpoints.social(scope, platform))
             compare(Endpoints.notes(scope))
             for (filters in filters) compare(Endpoints.goalProperties("signup", scope(period, filters)), sorted = true)
             compare(Endpoints.goalProperties("no such: goal/1", scope))
+        }
+    }
+
+    @Test
+    fun profit() = runBlocking {
+        val costFilters = listOf(
+            emptyList(),
+            listOf(Filter(ReportDimension.CHANNEL, Filter.Match.CONTAINS, listOf("Paid"))),
+            listOf(Filter(ReportDimension.SOURCE, Filter.Match.IS_NOT, listOf("Google"))),
+            listOf(Filter(ReportDimension.COUNTRY, "US")),
+        )
+        for (period in periods) for (group in CostGroup.ofVisits) {
+            for (filters in costFilters) compare(Endpoints.profit(scope(period, filters), group, limit = 1000), sorted = true)
+            compare(Endpoints.profit(scope(period, website = "demo-fable"), group), sorted = true)
+        }
+    }
+
+    @Test
+    fun retention() = runBlocking {
+        for (group in CostGroup.ofVisits) {
+            for (period in periods) compare(Endpoints.retention(scope(period), group), sorted = true)
+            compare(Endpoints.retention(scope(Period.Custom(today.minusDays(450), today.minusDays(1))), group), sorted = true)
+            compare(Endpoints.retention(scope(periods[2], filters[1]), group), sorted = true)
+        }
+    }
+
+    @Test
+    fun insights() = runBlocking {
+        for (period in periods) {
+            compare(Endpoints.traced(scope(period)), sorted = true)
+            for (filters in filters.take(3)) compare(Endpoints.timing(scope(period, filters)))
+            compare(Endpoints.timing(scope(period, website = "demo-fable")))
+        }
+    }
+
+    @Test
+    fun beforeAndAfterNotes() = runBlocking {
+        for (website in listOf("demo-lumen", "demo-fable")) {
+            val notes = server.client().load(Endpoints.notes(scope(Period.Custom(today.minusDays(300), today), website = website))).value.items
+            assertNotNull(notes.firstOrNull())
+            for (note in notes) compare(Endpoints.noteEffect(note.id, website))
         }
     }
 
@@ -234,6 +278,8 @@ class ParityTests {
     }
 
     companion object {
+        private val WORDS = listOf("label", "why", "fix")
+
         private var shared: Pair<Instant, Client>? = null
 
         /** Each test has its own `ParityTests`, but the demo's visits are made only once. */

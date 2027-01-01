@@ -9,6 +9,7 @@ import com.crowdlinker.openrev.kit.Period
 import com.crowdlinker.openrev.kit.Scope
 import com.crowdlinker.openrev.kit.Website
 import com.crowdlinker.openrev.kit.demo.DemoTransport
+import com.crowdlinker.openrev.views.address
 import java.time.ZoneId
 
 /** A website, and how to read it. */
@@ -49,5 +50,7 @@ val Account.title: String get() = if (kind == Account.Kind.DEMO) "Demo" else add
 object Phrase {
     /** `1 visitor`, `2 visitors`, `12.4K visitors`. */
     fun visitors(count: Long, formats: Formats, compact: Boolean = true) = if (count == 1L) "1 visitor" else "${formats.count(count, compact)} visitors"
+    fun visits(count: Long, formats: Formats) = if (count == 1L) "1 visit" else "${formats.count(count)} visits"
+    fun people(count: Long, formats: Formats) = if (count == 1L) "1 person" else "${formats.count(count)} people"
     fun customers(count: Long, formats: Formats) = if (count == 1L) "1 customer" else "${formats.count(count)} customers"
 }

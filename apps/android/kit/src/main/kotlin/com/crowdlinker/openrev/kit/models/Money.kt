@@ -1,6 +1,7 @@
 package com.crowdlinker.openrev.kit
 
 import java.time.Instant
+import kotlin.math.floor
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -121,6 +122,8 @@ data class ProfitReport(
     val attribution: AttributionModel?,
     /** False when a filter is set that costs can't follow. */
     val includesCosts: Boolean,
+    /** The filters that costs can't follow. */
+    val unmatchedFilters: List<String>,
     /** Platforms whose costs come from a connected account. */
     val adPlatforms: List<String>,
     /** Costs that don't say what's filtered by. */
@@ -132,13 +135,20 @@ data class ProfitReport(
     /** With those that aren't in `rows`. */
     val count: Long,
 ) {
+    /** The website has costs to compare revenue with. */
+    val hasCosts: Boolean get() = totals.cost > 0 || costsLeftOut > 0
+
+    /** What the report can be grouped by here. */
+    val groups: List<CostGroup>
+        get() = CostGroup.ofVisits + listOfNotNull(CostGroup.AD_GROUP.takeIf { adPlatforms.isNotEmpty() }, CostGroup.AD.takeIf { "meta_ads" in adPlatforms })
+
     companion object {
         /** Reads the whole answer: the rows are its data, and the totals are next to them. */
         fun read(json: JsonElement): ProfitReport {
             val all = json.asObject()
             val rows = all.list("data", ProfitRow::read)
             return ProfitReport(
-                attribution = AttributionModel.of(all.text("attribution")), includesCosts = all.flag("costs_included"), adPlatforms = all.texts("ad_platforms"),
+                attribution = AttributionModel.of(all.text("attribution")), includesCosts = all.flag("costs_included"), unmatchedFilters = all.texts("unmatched_filters"), adPlatforms = all.texts("ad_platforms"),
                 costsLeftOut = all.number("costs_left_out") ?: 0.0, deletedVisitsRevenue = all.number("deleted_visits_revenue") ?: 0.0,
                 totals = ProfitNumbers.read(all.child("totals") ?: throw UnreadableAnswer("No totals")), rows = rows, count = all.count("count") ?: rows.size.toLong(),
             )
@@ -208,6 +218,9 @@ data class RetentionReport(
     val rows: List<RetentionRow>,
     val count: Long,
 ) {
+    /** Some month of some group can be read already. */
+    val hasAnswers: Boolean get() = rows.any { row -> !row.isUnattributed && row.numbers.months.any { it.asked > 0 } }
+
     companion object {
         /** Reads the whole answer. */
         fun read(json: JsonElement): RetentionReport {
@@ -237,6 +250,14 @@ data class TracedShare(
     /** Null without revenue. */
     val rate: Double?,
 ) {
+    /** Rounded down, so that it's only 100% when nothing is missing. From the whole amounts: 0.29 × 100 is 28.999…. */
+    val shown: Double?
+        get() {
+            if (rate == null || sales.revenue <= 0) return null
+            fun of(parts: Double) = floor(tracedRevenue * parts / sales.revenue)
+            return if (of(100.0) == 99.0) of(1000.0) / 1000 else of(100.0) / 100
+        }
+
     companion object {
         fun read(c: JsonObject) = TracedShare(Sales.read(c), c.number("traced_revenue") ?: 0.0, c.number("rate"))
     }
@@ -260,6 +281,8 @@ data class TracedReport(
         val label: String?,
         val why: String?,
         val fix: String?,
+        /** A page that explains how, when there is one. */
+        val guide: String?,
     )
 
     data class LeftOut(val kind: Kind, val sales: Sales) {
@@ -274,7 +297,7 @@ data class TracedReport(
             val leftOut = c.child("left_out")
             return TracedReport(
                 TracedShare.read(c), c.child("first_payments")?.let(TracedShare::read), c.child("renewals")?.let(TracedShare::read),
-                c.list("reasons") { Reason(it.text("reason"), it.text("provider") ?: "", Sales.read(it), it.text("label"), it.text("why"), it.text("fix")) },
+                c.list("reasons") { Reason(it.text("reason"), it.text("provider") ?: "", Sales.read(it), it.text("label"), it.text("why"), it.text("fix"), it.text("guide")?.takeIf { url -> url.startsWith("https://") }) },
                 LeftOut.Kind.entries.mapNotNull { kind -> leftOut?.child(kind.code)?.let { LeftOut(kind, Sales.read(it)) } }.filter { it.sales.payments > 0 },
             )
         }
@@ -314,6 +337,8 @@ data class FailedReport(
     /** First purchases over the day's limit: they're in no other number. */
     val aboveLimit: Long,
 ) {
+    val isEmpty: Boolean get() = rows.isEmpty() && aboveLimit == 0L
+
     data class Reason(val reason: String?, val text: String, val billPeople: Long, val firstPeople: Long)
 
     data class Row(

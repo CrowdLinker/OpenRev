@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -37,7 +38,7 @@ abstract class DeviceTest {
     protected fun given(name: String): String = requireNotNull(InstrumentationRegistry.getArguments().getString(name)) { "Start the tests with -e $name …" }
 
     /** What the server's address is on this device. */
-    protected val server get() = given("server")
+    protected var server = given("server")
 
     @get:Rule val picture = object : TestWatcher() {
         override fun failed(e: Throwable, description: Description) {
@@ -128,6 +129,19 @@ abstract class DeviceTest {
         settle()
     }
 
+    protected val isTablet get() = device.displayWidth > device.displayHeight
+
+    /** Opens a screen that's behind "More" on a phone, and in the sidebar on a tablet. */
+    protected fun goTo(place: String, screen: String = place) {
+        if (!isTablet) {
+            tap("section-more")
+            wait("more")
+        }
+        scrollTo(tag("place-$place"), within = "sidebar").click()
+        wait(screen)
+        settle()
+    }
+
     protected fun swipeUp(part: Float = 0.45f) {
         val (x, height) = device.displayWidth / 2 to device.displayHeight
         device.swipe(x, (height * 0.72f).toInt(), x, (height * (0.72f - part)).toInt(), 40)
@@ -136,12 +150,13 @@ abstract class DeviceTest {
     }
 
     /** Scrolls until this is where nothing covers it. */
-    protected fun scrollTo(selector: BySelector): UiObject2 {
+    protected fun scrollTo(selector: BySelector, within: String? = null): UiObject2 {
         repeat(25) {
-            val room = Rect(0, (device.displayHeight * 0.1f).toInt(), device.displayWidth, (device.displayHeight * 0.72f).toInt())
+            val room = Rect(0, (device.displayHeight * 0.1f).toInt(), device.displayWidth, (device.displayHeight * if (isTablet) 0.95f else 0.72f).toInt())
             lookAnew()
             device.findObjects(selector).firstOrNull { it.visibleCenter.let { spot -> room.contains(spot.x, spot.y) } }?.let { return it }
-            swipeUp(0.3f)
+            val part = within?.let { device.findObject(tag(it)) }
+            if (part != null) part.scroll(Direction.DOWN, 0.4f) else swipeUp(0.3f)
         }
         error("$selector isn't on this screen")
     }
@@ -158,14 +173,14 @@ abstract class DeviceTest {
     }
 
     /** Signs in and opens the website with most in it. */
-    protected fun start(token: String = given("ownerToken")) {
+    protected fun start(token: String = given("ownerToken"), website: String = "demo-lumen", name: String = "Lumen") {
         signIn(token)
         wait("today", 60)
         settle()
         if (has(tag("websites"))) tap("websites")
-        tap("website-demo-lumen")
+        scrollTo(tag("website-$website"), within = "sidebar").click()
         // On a phone the website's name is what the button above says, on a tablet it's a row that's chosen.
-        if (device.displayWidth < device.displayHeight) wait(By.desc("Website: Lumen"))
+        if (!isTablet) wait(By.desc("Website: $name"))
         wait("headline")
         settle()
     }

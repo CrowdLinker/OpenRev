@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,6 +40,8 @@ import com.crowdlinker.openrev.kit.VisitorProfile
 import com.crowdlinker.openrev.model.DIRECT
 import com.crowdlinker.openrev.model.DeviceName
 import com.crowdlinker.openrev.model.keep
+import com.crowdlinker.openrev.model.sourceName
+import com.crowdlinker.openrev.model.summary
 import com.crowdlinker.openrev.model.title
 import com.crowdlinker.openrev.views.Avatar
 import com.crowdlinker.openrev.views.Card
@@ -56,12 +60,14 @@ import com.crowdlinker.openrev.views.Symbol
 import com.crowdlinker.openrev.views.TextAction
 import com.crowdlinker.openrev.views.Type
 import com.crowdlinker.openrev.views.address
+import com.crowdlinker.openrev.views.channel
 import com.crowdlinker.openrev.views.digits
 import com.crowdlinker.openrev.views.palette
 import com.crowdlinker.openrev.views.read
 import com.crowdlinker.openrev.views.semibold
 import java.time.Duration
 import java.time.Instant
+import kotlin.math.max
 
 /** One person's journey: every visit, what they did in it, and when they paid. */
 @Composable
@@ -136,7 +142,7 @@ private fun About(profile: VisitorProfile) {
     // What happened is never still to come: a server's clock can be ahead of this device's.
     val seen = visitor.lastSeen?.let { minOf(it, Instant.now()) }
     val rows = listOf(
-        "First came from" to first?.let { it.source ?: it.channel ?: DIRECT }, "Campaign" to first?.campaign, "First visit" to visitor.firstSeen?.let { formats.dateAndTime(it, zone) },
+        "First came from" to first?.let { it.sourceName ?: it.channel ?: DIRECT }, "Campaign" to first?.campaign, "First visit" to visitor.firstSeen?.let { formats.dateAndTime(it, zone) },
         "Last seen" to seen?.let { formats.dateAndTime(it, zone) }, "Device" to last?.let { listOfNotNull(it.device?.let(DeviceName::of), it.os, it.browser).joinToString(", ") },
         "User id" to visitor.userId,
     ) + visitor.properties.toSortedMap().toList()
@@ -218,7 +224,7 @@ private fun JourneyCard(profile: VisitorProfile, currency: String, modifier: Mod
                         Text(formats.dateAndTime(visit.date, zone), color = palette.primary, style = Type.subheadline.semibold)
                         visit.origin?.let { origin ->
                             val facts = listOfNotNull(
-                                "from ${origin.source ?: origin.channel ?: DIRECT}", origin.device?.let(DeviceName::of), if (visit.duration > Duration.ZERO) formats.duration(visit.duration) else null,
+                                "from ${origin.sourceName ?: origin.channel ?: DIRECT}", origin.device?.let(DeviceName::of), if (visit.duration > Duration.ZERO) formats.duration(visit.duration) else null,
                             )
                             Text(facts.joinToString(" · "), color = palette.secondary, style = Type.footnote)
                         }

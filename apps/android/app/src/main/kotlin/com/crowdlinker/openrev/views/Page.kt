@@ -39,7 +39,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -55,8 +57,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.crowdlinker.openrev.R
 import com.crowdlinker.openrev.kit.Filter
+import com.crowdlinker.openrev.kit.start
 import com.crowdlinker.openrev.model.Sheet
 import com.crowdlinker.openrev.model.keep
+import com.crowdlinker.openrev.model.text
+import kotlin.math.max
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -139,6 +144,12 @@ private fun Frame(title: String, tag: String, controls: Controls?, actions: @Com
                 },
             ) { content(LocalBottomRoom.current + if (showsBelow) 58.dp else 0.dp) }
             if (controls != null && !isWide) {
+                // Or a number could show between the buttons.
+                val page = palette.page
+                Box(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(LocalBottomRoom.current + 84.dp)
+                        .background(Brush.verticalGradient(0f to page.copy(alpha = 0f), 0.4f to page.copy(alpha = 0.94f), 1f to page)),
+                )
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBottomRoom.current + 10.dp, start = 16.dp, end = 16.dp)) { PeriodControls(controls) }
             }
         }

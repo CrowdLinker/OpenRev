@@ -59,7 +59,6 @@ class ScreensTest : DeviceTest() {
             settle()
             shot("reports-$page")
         }
-        visit("funnel-link", "funnel")
     }
 
     @Test fun lists() {
@@ -67,9 +66,56 @@ class ScreensTest : DeviceTest() {
         go("reports")
         visit("all-channel", "breakdown", "channels")
         visit("all-country", "breakdown", "countries")
-        visit("all-keywords", "keywords")
-        visit("all-social", "social")
-        visit("all-crawlers", "crawlers")
+    }
+
+    @Test fun places() {
+        start()
+        if (!isTablet) {
+            tap("section-more")
+            wait("more")
+            settle()
+            shot("more")
+        }
+        goTo("funnels")
+        visit("funnel-link", "funnel")
+        for ((place, screen) in listOf("searches" to "keywords", "social" to "social", "crawlers" to "crawlers")) {
+            goTo(place, screen)
+            shot(screen)
+        }
+    }
+
+    /** A website that has something in every report. */
+    @Test fun everyReport() {
+        start(website = "test-works", name = "Every Report")
+        shot("attention")
+        tap("attention")
+        wait("health")
+        settle()
+        shot("health")
+        goTo("speed")
+        shot("speed")
+        goTo("forms")
+        visit("form-link", "form")
+        go("revenue")
+        visit("all-profit", "profit")
+        visit("all-traced", "traced")
+        visit("all-failed-payments", "failed-payments")
+    }
+
+    @Test fun turnsAFlagOff() {
+        open()
+        tap("demo")
+        wait("headline")
+        goTo("tests")
+        wait(By.text("Feature flags")).click()
+        wait("test-new-editor").click()
+        scrollTo(tag("change-test")).click()
+        wait("confirm")
+        shot("flag-question")
+        tap("confirm")
+        waitForText("The flag is off")
+        settle()
+        shot("flag-off")
     }
 
     @Test fun filters() {
@@ -193,7 +239,10 @@ class ScreensTest : DeviceTest() {
     }
 
     @Test fun savedFiguresWithoutANetwork() {
-        start()
+        Relay(server).use {
+            server = it.address
+            start()
+        }
         connect(false)
         shell("am force-stop $APP")
         open()

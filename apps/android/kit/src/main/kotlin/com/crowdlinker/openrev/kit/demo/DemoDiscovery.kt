@@ -229,7 +229,7 @@ internal fun DemoReports.searchKeywords(sort: String, limit: Int): List<Json> {
 }
 
 /** Requests are counted by day, so they cover every day the range touches. The visits from AI are those of the range. */
-internal fun DemoReports.crawlers(category: String?, pageSort: String?, limit: Int): Json {
+internal fun DemoReports.crawlers(category: String?, pageSort: String?, unvisited: Boolean, limit: Int): Json {
     class Bot(var hits: Int = 0, val pages: MutableSet<String> = mutableSetOf(), var last: Long = 0)
     class Page(var hits: Int = 0, val bots: MutableSet<String> = mutableSetOf())
 
@@ -285,12 +285,12 @@ internal fun DemoReports.crawlers(category: String?, pageSort: String?, limit: I
         },
         "pages" to pages.entries.sortedWith(compareByDescending<Map.Entry<String, Page>> { it.value.hits }.thenBy { it.key }).take(50)
             .map { (path, page) -> mapOf("path" to path, "hits" to page.hits, "crawlers" to page.bots.sorted()) },
-        "ai_pages" to aiPages(outside.days(whole.from, whole.to).flatMap(outside::crawls), pageSort, limit),
+        "ai_pages" to aiPages(outside.days(whole.from, whole.to).flatMap(outside::crawls), pageSort, unvisited, limit),
     )
 }
 
 /** What AI read on each page, and what the visits that assistants sent to it brought. The category doesn't narrow it. */
-private fun DemoReports.aiPages(crawls: List<DemoOutside.Crawl>, sort: String?, limit: Int): Json {
+private fun DemoReports.aiPages(crawls: List<DemoOutside.Crawl>, sort: String?, unvisited: Boolean, limit: Int): Json {
     class Page(val reads: HashMap<String, Int> = HashMap(), val visitors: BitSet = BitSet(), var visits: Int = 0, val buyers: BitSet = BitSet(), var revenue: Double = 0.0)
 
     val pages = HashMap<String, Page>()
@@ -307,7 +307,7 @@ private fun DemoReports.aiPages(crawls: List<DemoOutside.Crawl>, sort: String?, 
         page.revenue += sale.revenue
         if (sale.kind == DemoWorld.Sale.Kind.NEW && sale.visitor != null) page.buyers.set(sale.visitor)
     }
-    val rows = pages.map { (path, page) ->
+    val rows = pages.filter { (_, page) -> !unvisited || page.reads.isNotEmpty() && page.visitors.isEmpty }.map { (path, page) ->
         mapOf(
             "path" to path, "reads" to page.reads.values.sum(), "ai_training" to (page.reads["ai_training"] ?: 0), "ai_search" to (page.reads["ai_search"] ?: 0),
             "ai_user" to (page.reads["ai_user"] ?: 0), "visitors" to page.visitors.cardinality(), "sessions" to page.visits, "customers" to page.buyers.cardinality(),

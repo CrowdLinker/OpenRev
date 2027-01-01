@@ -36,6 +36,7 @@ import com.crowdlinker.openrev.kit.ReportDimension
 import com.crowdlinker.openrev.kit.Rows
 import com.crowdlinker.openrev.kit.Trend
 import com.crowdlinker.openrev.kit.day
+import com.crowdlinker.openrev.kit.demo.main
 import com.crowdlinker.openrev.model.AppSection
 import com.crowdlinker.openrev.model.Metric
 import com.crowdlinker.openrev.model.Route
@@ -69,8 +70,10 @@ import com.crowdlinker.openrev.views.digits
 import com.crowdlinker.openrev.views.medium
 import com.crowdlinker.openrev.views.palette
 import com.crowdlinker.openrev.views.read
+import com.crowdlinker.openrev.views.title
 import com.crowdlinker.openrev.views.touchable
 import java.time.Instant
+import kotlin.math.max
 import kotlin.time.Duration.Companion.seconds
 
 /** How today is going, next to yesterday at the same time, and what just happened. */
@@ -105,6 +108,7 @@ fun TodayScreen() {
             ProblemView(problem, Modifier.height(height * 0.7f))
             return@Page
         }
+        AttentionCard()
         Hero(overview, points, before, live, if (showsMoney) Metric.REVENUE else Metric.VISITORS, currency)
         Columns {
             if (showsMoney) {

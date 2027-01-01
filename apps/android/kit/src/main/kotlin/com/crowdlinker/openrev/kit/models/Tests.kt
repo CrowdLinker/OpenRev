@@ -1,5 +1,6 @@
 package com.crowdlinker.openrev.kit
 
+import java.time.Duration
 import java.time.Instant
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -41,7 +42,10 @@ data class WebsiteTest(
     }
 
     enum class Outcome(val code: String) {
-        NEW("new"), ORIGINAL("original"), NONE("none"), TOO_FEW("too_few"), UNTRUSTED("untrusted"), WAITING("waiting"), STOPPED("stopped"), HARM("harm"), PAGE_GONE("page_gone")
+        NEW("new"), ORIGINAL("original"), NONE("none"), TOO_FEW("too_few"), UNTRUSTED("untrusted"), WAITING("waiting"), STOPPED("stopped"), HARM("harm"), PAGE_GONE("page_gone");
+
+        /** Somebody can go on from here: the test said something. */
+        val isDecided: Boolean get() = this != WAITING && this != STOPPED && this != PAGE_GONE
     }
 
     data class Version(val name: String, val sharePercent: Double)
@@ -50,6 +54,10 @@ data class WebsiteTest(
 
     /** How many of a flag's visitors get what it turns on. */
     val onPercent: Double? get() = if (isFlag) versions.firstOrNull { it.name == "on" }?.sharePercent else null
+
+    /** A test that was decided lately, which somebody may not have seen yet. */
+    fun isNews(now: Instant = Instant.now()): Boolean =
+        !isFlag && status == Status.ENDED && outcomeCode?.isDecided == true && endedAt != null && Duration.between(endedAt, now) < Duration.ofDays(7)
 
     companion object {
         fun read(c: JsonObject) = WebsiteTest(
@@ -107,6 +115,8 @@ data class TestDetail(
 
 data class TestReport(
     val state: State?,
+    /** Who won, once it's decided: `new` or `original`, or why nobody did. */
+    val verdict: String?,
     /** What came out and what to do, in the server's words. */
     val answer: String?,
     val advice: String?,
@@ -124,10 +134,18 @@ data class TestReport(
     val currency: String?,
     /** What to know about these numbers, in the server's words. */
     val warnings: List<String>,
+    /** Something is wrong with how the versions are shown or counted. */
+    val hasProblem: Boolean,
+    /** Amounts aren't there yet: older payments are still being converted to another currency. */
+    val isConverting: Boolean,
+    /** A page that OpenRev can't look at itself. */
+    val unwatched: String?,
     /** Purchases decide, and the person can't see revenue. */
     val isHidden: Boolean,
 ) {
     enum class State(val code: String) { RUNNING("running"), WAITING("waiting"), DECIDED("decided"), STOPPED("stopped"), HARM("harm"), GONE("gone") }
+
+    val isOver: Boolean get() = state != State.RUNNING && state != State.WAITING
 
     data class Version(val name: String, val visitors: Long, val conversions: Long?, val rate: Double?, val money: Double?, val moneyPerVisitor: Double?)
 
@@ -143,7 +161,7 @@ data class TestReport(
             val state = State.entries.firstOrNull { it.code == c.text("state") }
             val isOpen = state == State.RUNNING || state == State.WAITING
             return TestReport(
-                state = state, answer = c.text("answer"), advice = c.text("advice"), isEarly = c.flag("early"), decidesAt = c.time("decides_at"), finalAt = c.time("final_at"),
+                state = state, verdict = c.text("verdict"), answer = c.text("answer"), advice = c.text("advice"), isEarly = c.flag("early"), decidesAt = c.time("decides_at"), finalAt = c.time("final_at"),
                 countsVisits = c.text("counts") == "visits", conversions = c.count("conversions"),
                 // Whatever a server sends: a running test shows no winner.
                 versions = c.list("versions") { v ->
@@ -153,7 +171,8 @@ data class TestReport(
                     )
                 },
                 difference = if (isOpen) null else c.child("difference")?.let(Difference::read), moneyDifference = if (isOpen) null else c.child("money_difference")?.let(Difference::read),
-                currency = c.text("currency"), warnings = c.texts("warnings"), isHidden = c.flag("hidden"),
+                currency = c.text("currency"), warnings = c.texts("warnings"),
+                hasProblem = c.text("problem") != null, isConverting = c.flag("converting"), unwatched = c.text("unwatched"), isHidden = c.flag("hidden"),
             )
         }
     }

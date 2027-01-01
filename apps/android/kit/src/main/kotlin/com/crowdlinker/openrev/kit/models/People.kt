@@ -19,12 +19,22 @@ data class Origin(
     val browser: String? = null,
     val os: String? = null,
 ) {
+    /** Somebody paid for this visit. */
+    val isAd: Boolean get() = Channels.isAd(channel)
+
     companion object {
         fun read(c: JsonObject) = Origin(
             c.text("source"), c.text("referrer_domain"), c.text("channel"), c.text("utm_campaign"), c.text("country"), c.text("region"), c.text("city"),
             c.text("device"), c.text("browser"), c.text("os"),
         )
     }
+}
+
+object Channels {
+    private val paid = setOf("Paid Search", "Paid Social", "Paid Other", "Display")
+
+    /** Whether visits of this channel were paid for. The same as in the dashboard. */
+    fun isAd(channel: String?): Boolean = channel in paid
 }
 
 data class Visitor(

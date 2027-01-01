@@ -15,7 +15,9 @@ import com.crowdlinker.openrev.kit.LoadProblem
 import com.crowdlinker.openrev.kit.Metrics
 import com.crowdlinker.openrev.kit.ServerAddress
 import com.crowdlinker.openrev.kit.Website
+import com.crowdlinker.openrev.kit.WebsiteTest
 import com.crowdlinker.openrev.kit.demo.DemoTransport
+import com.crowdlinker.openrev.views.address
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -34,6 +36,16 @@ class AppModel(val store: AccountStore, private val preferences: SharedPreferenc
 
     /** Websites whose revenue this person can't see. Learned from answers, and kept so screens don't jump at the next start. */
     private var withoutRevenue by mutableStateOf(preferences.getStringSet(WITHOUT_REVENUE, null).orEmpty().toSet())
+
+    /** Decided tests whose result someone has looked at here. Today tells of the others. */
+    var openedTests by mutableStateOf(preferences.getStringSet(OPENED_TESTS, null).orEmpty().toSet())
+        private set
+
+    fun opened(test: WebsiteTest) {
+        if (!test.isNews() || test.id in openedTests) return
+        openedTests = openedTests + test.id
+        preferences.edit { putStringSet(OPENED_TESTS, openedTests) }
+    }
 
     /** Shows widgets what the app knows, so they have something when the server is slow. */
     suspend fun refreshWidgets() {
@@ -204,5 +216,6 @@ class AppModel(val store: AccountStore, private val preferences: SharedPreferenc
 
     private companion object {
         const val WITHOUT_REVENUE = "withoutRevenue"
+        const val OPENED_TESTS = "openedTests"
     }
 }

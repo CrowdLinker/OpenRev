@@ -1,9 +1,11 @@
 package com.crowdlinker.openrev.model
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.size
 import com.crowdlinker.openrev.R
 import com.crowdlinker.openrev.kit.AcquisitionGroup
 import com.crowdlinker.openrev.kit.BreakdownRow
+import com.crowdlinker.openrev.kit.Channels
 import com.crowdlinker.openrev.kit.ConnectionProblem
 import com.crowdlinker.openrev.kit.CrawlerCategory
 import com.crowdlinker.openrev.kit.Filter
@@ -11,11 +13,13 @@ import com.crowdlinker.openrev.kit.Formats
 import com.crowdlinker.openrev.kit.Granularity
 import com.crowdlinker.openrev.kit.LoadProblem
 import com.crowdlinker.openrev.kit.Metrics
+import com.crowdlinker.openrev.kit.Origin
 import com.crowdlinker.openrev.kit.Payment
 import com.crowdlinker.openrev.kit.Period
 import com.crowdlinker.openrev.kit.Point
 import com.crowdlinker.openrev.kit.ReportDimension
 import com.crowdlinker.openrev.kit.SocialPost
+import com.crowdlinker.openrev.views.channel
 import kotlin.math.abs
 
 fun Period.title(formats: Formats): String = when (this) {
@@ -130,6 +134,14 @@ fun ReportDimension.display(value: String, formats: Formats): String = when {
 }
 
 const val DIRECT = "Direct / None"
+
+object SourceName {
+    /** `Google · ad`: paid visits must never look like free ones. */
+    fun of(source: String, channel: String?): String = if (Channels.isAd(channel)) "$source · ad" else source
+}
+
+/** Null without a source, and for a channel's own name. */
+val Origin.sourceName: String? get() = source?.let { SourceName.of(it, channel) }
 
 object DeviceName {
     fun of(value: String): String = when (value.lowercase()) {

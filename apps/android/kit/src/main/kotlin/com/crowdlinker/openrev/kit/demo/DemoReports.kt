@@ -25,7 +25,7 @@ internal class DemoReports(val world: DemoWorld, val now: Long, val range: DemoR
 
     val catalog: DemoCatalog get() = world.catalog
     val accepts = Predicate(filters, catalog)
-    private val names = Names(catalog)
+    val names = Names(catalog)
 
     /** Without the filters, for reports they don't apply to. */
     val everything: DemoReports get() = if (filters.isEmpty()) this else DemoReports(world, now, range)
@@ -35,7 +35,7 @@ internal class DemoReports(val world: DemoWorld, val now: Long, val range: DemoR
     /** A visit that's going on has only the pages seen so far. */
     private fun pages(visit: DemoWorld.Visit): Int = if (visit.end <= now) visit.pageCount else (0 until visit.pageCount).count { visit.pageTime(it) <= now }
     private fun acted(visit: DemoWorld.Visit): Boolean = visit.actionTime <= now
-    private fun goals(visit: DemoWorld.Visit): Int = if (acted(visit)) visit.goals else 0
+    fun goals(visit: DemoWorld.Visit): Int = if (acted(visit)) visit.goals else 0
     private fun reached(visit: DemoWorld.Visit, goal: Int): Boolean = acted(visit) && visit.reached(goal)
     private fun bounced(visit: DemoWorld.Visit): Boolean = pages(visit) <= 1 && goals(visit) == 0
     private fun duration(visit: DemoWorld.Visit): Long = minOf(visit.end, now) - visit.start
@@ -53,12 +53,14 @@ internal class DemoReports(val world: DemoWorld, val now: Long, val range: DemoR
     /** Visits with events in the range: they can have started a little before it. */
     inline fun eachVisitAround(from: Long, to: Long, body: (Int, DemoWorld.Visit) -> Unit) = eachVisit(from - 3_600_000, to, body)
 
-    inline fun eachSale(from: Long, to: Long, body: (DemoWorld.Sale) -> Unit) {
+    inline fun eachSale(from: Long, to: Long, body: (DemoWorld.Sale) -> Unit) = eachNumberedSale(from, to) { _, sale -> body(sale) }
+
+    inline fun eachNumberedSale(from: Long, to: Long, body: (Int, DemoWorld.Sale) -> Unit) {
         val end = minOf(to, now + 1)
         for (i in world.firstSale(from) until world.sales.size) {
             val sale = world.sales[i]
             if (sale.time >= end) return
-            if (filters.isEmpty() || (sale.touchVisit >= 0 && accepts.matches(world.visits[sale.touchVisit]))) body(sale)
+            if (filters.isEmpty() || (sale.touchVisit >= 0 && accepts.matches(world.visits[sale.touchVisit]))) body(i, sale)
         }
     }
 
@@ -138,7 +140,7 @@ internal class DemoReports(val world: DemoWorld, val now: Long, val range: DemoR
     }
 
     /** Visitors for payments linked to one, otherwise the customer. */
-    private fun customerKey(sale: DemoWorld.Sale): Int = sale.visitor ?: (-1 - sale.customer)
+    fun customerKey(sale: DemoWorld.Sale): Int = sale.visitor ?: (-1 - sale.customer)
 
     fun timeseries(): List<Json> {
         val buckets = range.buckets()

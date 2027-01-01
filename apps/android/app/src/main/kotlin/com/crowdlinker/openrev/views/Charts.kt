@@ -4,11 +4,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -51,6 +53,7 @@ import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** A bar can be made of parts in their own colors. */
 class ChartPart(val value: Double, val color: Color)
@@ -207,29 +210,7 @@ fun TimelineChart(
                     }
                 }
             }
-            .pointerInput(count, isRtl) {
-                if (count == 0) return@pointerInput
-                fun index(x: Float): Int {
-                    val share = (x - drawn.plot.left) / drawn.plot.width
-                    return floor((if (isRtl) 1 - share else share) * count).toInt().coerceIn(0, count - 1)
-                }
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val moved = try {
-                        withTimeout(140) { awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() } ?: return@withTimeout null }
-                    } catch (_: PointerEventTimeoutCancellationException) {
-                        down // Held: that reads a bucket too.
-                    } ?: return@awaitEachGesture // Lifted, or the page scrolls.
-                    onSelect(index(moved.position.x))
-                    while (true) {
-                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        change.consume()
-                        if (!change.pressed) break
-                        onSelect(index(change.position.x))
-                    }
-                    onSelect(null)
-                }
-            },
+            .reading(count, isRtl, drawn) { onSelect(it) },
     ) {
         if (count == 0) return@Canvas
         val plot = axis(look, scale, axis, if (notes.isEmpty()) 4.dp.toPx() else 16.dp.toPx())
@@ -285,6 +266,114 @@ fun TimelineChart(
         var index = if (count < 4) 0 else every / 2
         while (index < count) {
             below(plot, x(index.toDouble()), look.measure(formats.bucket(values[index].label, granularity)))
+            index += every
+        }
+    }
+}
+
+/** A finger on a chart reads the bucket below it, and lets the page scroll when it moves up or down. */
+private fun Modifier.reading(count: Int, isRtl: Boolean, drawn: Drawn, select: (Int?) -> Unit): Modifier = pointerInput(count, isRtl) {
+    if (count == 0) return@pointerInput
+    fun index(x: Float): Int {
+        val share = (x - drawn.plot.left) / drawn.plot.width
+        return floor((if (isRtl) 1 - share else share) * count).toInt().coerceIn(0, count - 1)
+    }
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val moved = try {
+            withTimeout(140) { awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() } ?: return@withTimeout null }
+        } catch (_: PointerEventTimeoutCancellationException) {
+            down // Held: that reads a bucket too.
+        } ?: return@awaitEachGesture // Lifted, or the page scrolls.
+        select(index(moved.position.x))
+        while (true) {
+            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+            change.consume()
+            if (!change.pressed) break
+            select(index(change.position.x))
+        }
+        select(null)
+    }
+}
+
+/** One bucket of a chart with dots. Nothing was measured when `value` is null. */
+class DotValue(val label: String, val value: Double?, val color: Color)
+
+/** A line across a chart, with a word above it. */
+class Limit(val value: Double, val name: String, val color: Color)
+
+/** A dot for each bucket in a color of its own, and the limits it's judged by. */
+@Composable
+fun DotChart(
+    values: List<DotValue>, granularity: Granularity, limits: List<Limit>, axis: (Double) -> String, selection: Int?, name: String, modifier: Modifier = Modifier, tag: String = "chart",
+    select: (Int?) -> Unit,
+) {
+    val formats = LocalFormats.current
+    val look = look()
+    val haptics = LocalHapticFeedback.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val large = isLargeText
+    val onSelect by rememberUpdatedState<(Int?) -> Unit> { index ->
+        if (index != selection) {
+            if (index != null) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+            select(index)
+        }
+    }
+    val drawn = remember { Drawn() }
+    val count = values.size
+    val highest = maxOf((limits.maxOfOrNull { it.value } ?: 0.0) * 1.1, (values.mapNotNull { it.value }.maxOrNull() ?: 0.0) * 1.08)
+    Canvas(
+        modifier
+            .clearAndSetSemantics {
+                contentDescription = name
+                testTag = tag
+                values.getOrNull(selection ?: (count - 1))?.let { spoken ->
+                    stateDescription = "${formats.bucket(spoken.label, granularity, long = true)}: ${spoken.value?.let(axis) ?: "nothing measured"}"
+                    if (count > 1) {
+                        progressBarRangeInfo = ProgressBarRangeInfo((selection ?: (count - 1)).toFloat(), 0f..(count - 1).toFloat(), count - 2)
+                        setProgress { place ->
+                            onSelect(place.roundToInt().coerceIn(0, count - 1))
+                            true
+                        }
+                    }
+                }
+            }
+            .reading(count, isRtl, drawn) { onSelect(it) },
+    ) {
+        if (count == 0) return@Canvas
+        val labels = (listOf(0.0) + limits.map { it.value }).map { it to look.measure(axis(it)) }
+        val gap = 6.dp.toPx()
+        val side = labels.maxOf { it.second.size.width } + gap
+        val bottom = size.height - look.measure("0").size.height - gap
+        val plot = Rect(if (isRtl) side else 0f, 4.dp.toPx(), if (isRtl) size.width else size.width - side, bottom)
+        drawn.plot = plot
+        fun y(value: Double): Float = plot.bottom - (value / highest).toFloat() * plot.height
+        fun x(index: Int): Float = ((index + 0.5f) * plot.width / count).let { if (isRtl) plot.right - it else plot.left + it }
+        for ((value, text) in labels) {
+            drawText(text, topLeft = Offset(if (isRtl) side - gap - text.size.width else plot.right + gap, (y(value) - text.size.height / 2f).coerceAtMost(size.height - text.size.height)))
+        }
+        drawLine(look.palette.secondary.copy(alpha = 0.11f), Offset(plot.left, plot.bottom), Offset(plot.right, plot.bottom), 1.dp.toPx() / 1.5f)
+        val dashes = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx()))
+        for (limit in limits) {
+            val at = y(limit.value)
+            drawLine(limit.color.copy(alpha = 0.6f), Offset(plot.left, at), Offset(plot.right, at), 1.dp.toPx(), pathEffect = dashes)
+            val text = look.measure(limit.name)
+            drawText(text, topLeft = Offset(if (isRtl) plot.right - text.size.width else plot.left, at - text.size.height - 1.dp.toPx()))
+        }
+        val points = values.mapIndexedNotNull { index, item -> item.value?.let { index to Offset(x(index), y(it)) } }
+        drawPath(
+            Path().apply { points.forEachIndexed { place, (_, at) -> if (place == 0) moveTo(at.x, at.y) else lineTo(at.x, at.y) } }, look.palette.secondary.copy(alpha = 0.3f),
+            style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        val small = if (count > 45) 2.dp else 3.5.dp
+        for ((index, at) in points) drawCircle(values[index].color, (if (index == selection) 5.5.dp else small).toPx(), at)
+        if (selection != null && selection in values.indices) {
+            drawLine(look.palette.secondary.copy(alpha = 0.3f), Offset(x(selection), plot.top), Offset(x(selection), plot.bottom), 1.dp.toPx())
+        }
+        val every = maxOf(1, ceil(count / (if (large) 2.0 else 5.0)).toInt())
+        var index = if (count < 4) 0 else every / 2
+        while (index < count) {
+            below(plot, x(index), look.measure(formats.bucket(values[index].label, granularity)))
             index += every
         }
     }

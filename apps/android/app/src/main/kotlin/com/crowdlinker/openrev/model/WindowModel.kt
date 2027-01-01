@@ -1,6 +1,7 @@
 package com.crowdlinker.openrev.model
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -16,6 +17,7 @@ import com.crowdlinker.openrev.R
 import com.crowdlinker.openrev.kit.Filter
 import com.crowdlinker.openrev.kit.Funnel
 import com.crowdlinker.openrev.kit.Granularity
+import com.crowdlinker.openrev.kit.Note
 import com.crowdlinker.openrev.kit.PairingLink
 import com.crowdlinker.openrev.kit.Period
 import com.crowdlinker.openrev.kit.ReportDimension
@@ -25,6 +27,9 @@ enum class AppSection(val title: String, @param:DrawableRes val icon: Int) {
     REPORTS("Reports", R.drawable.ic_reports_on),
     REVENUE("Revenue", R.drawable.ic_money_on),
     VISITORS("Visitors", R.drawable.ic_visitors_on),
+
+    /** What has no tab of its own. Where there's a sidebar it lists these screens itself. */
+    MORE("More", R.drawable.ic_more_on),
 }
 
 /** Where a tap leads. */
@@ -35,9 +40,20 @@ sealed interface Route {
     data class FunnelSteps(val funnel: Funnel, val filters: List<Filter>) : Route
     data class Payments(val filters: List<Filter>) : Route
     data class Visitor(val id: String, val name: String) : Route
-    data object Keywords : Route
-    data object Social : Route
-    data object Crawlers : Route
+
+    /** A screen behind "More". */
+    data class At(val place: Place) : Route
+
+    /** Everything that needs somebody. */
+    data object NeedsAttention : Route
+    data class Test(val key: String, val name: String) : Route
+    data class Form(val id: String, val name: String) : Route
+    data object Profit : Route
+    data object Retention : Route
+    data object FailedPayments : Route
+    data object Traced : Route
+    data object AiPages : Route
+    data class BeforeAndAfter(val note: Note) : Route
 }
 
 /** What a screen holds on to while another one covers it, or the device is turned. */
@@ -124,6 +140,9 @@ class WindowModel(private val saved: SavedStateHandle) : ViewModel() {
     val reports = ReportSettings(Period.Last30Days)
     var sheet by mutableStateOf<Sheet?>(null)
 
+    var watch by mutableStateOf(Watch())
+        private set
+
     /** Counts how often someone asked for fresh figures. */
     var refreshes by mutableIntStateOf(0)
         private set
@@ -149,6 +168,21 @@ class WindowModel(private val saved: SavedStateHandle) : ViewModel() {
         this.section = section
     }
 
+    /** What the sidebar leads to. Like the other sections, the one that's open goes back to its first screen. */
+    fun choose(place: Place) {
+        val stack = stack(AppSection.MORE)
+        if (place == this.place) {
+            while (stack.size > 2) stack.removeAt(stack.lastIndex)
+        } else {
+            stack.clear()
+            stack.addAll(listOf(Entry(null), Entry(Route.At(place))))
+        }
+        section = AppSection.MORE
+    }
+
+    /** The screen behind "More" that's open there. */
+    val place: Place? get() = (stack(AppSection.MORE).getOrNull(1)?.route as? Route.At)?.place
+
     fun open(site: Site?) {
         if (currentSite == site?.id) return
         currentSite = site?.id
@@ -158,6 +192,7 @@ class WindowModel(private val saved: SavedStateHandle) : ViewModel() {
             stack.clear()
             stack.add(Entry(null))
         }
+        watch = Watch()
         today.filters = emptyList()
         reports.filters = emptyList()
     }

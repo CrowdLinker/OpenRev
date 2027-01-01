@@ -159,8 +159,15 @@ object Endpoints {
         Endpoint("analytics/search-keywords", scope.unfiltered.parameters + item("sort", sort.code) + item("limit", "$limit")) { Rows.read(it, Keyword::read) }
 
     /** Requests of AI crawlers and search engines, for websites whose server reports them. */
-    fun crawlers(scope: Scope, category: CrawlerCategory? = null, pagesBy: AiPage.Sort? = null) =
-        Endpoint("analytics/crawlers", scope.unfiltered.parameters + item("category", category?.code) + item("page_sort", pagesBy?.code), read = CrawlerReport::read)
+    fun crawlers(scope: Scope, category: CrawlerCategory? = null) =
+        Endpoint("analytics/crawlers", scope.unfiltered.parameters + item("category", category?.code), read = CrawlerReport::read)
+
+    /** The same, for the pages that AI reads and sends people to. `unvisited`: only those nobody came to. */
+    fun aiPages(scope: Scope, sort: AiPage.Sort = AiPage.Sort.READS, unvisited: Boolean = false, limit: Int = 50) =
+        Endpoint(
+            "analytics/crawlers", scope.unfiltered.parameters + item("page_sort", sort.code) + item("unvisited", if (unvisited) "1" else null) + item("limit", "$limit"),
+            read = CrawlerReport::read,
+        )
 
     /** Posts that mention the website, and what they brought. */
     fun social(scope: Scope, platform: SocialPost.Platform? = null) =

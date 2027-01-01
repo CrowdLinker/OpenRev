@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
@@ -26,7 +27,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.crowdlinker.openrev.kit.AcquisitionGroup
+import com.crowdlinker.openrev.kit.BreakdownSort
+import com.crowdlinker.openrev.kit.CostGroup
 import com.crowdlinker.openrev.kit.Endpoints
+import com.crowdlinker.openrev.kit.FailedReport
 import com.crowdlinker.openrev.kit.Formats
 import com.crowdlinker.openrev.kit.Granularity
 import com.crowdlinker.openrev.kit.LifetimeValueRow
@@ -35,13 +39,19 @@ import com.crowdlinker.openrev.kit.Movements
 import com.crowdlinker.openrev.kit.MrrGroupRow
 import com.crowdlinker.openrev.kit.MrrReport
 import com.crowdlinker.openrev.kit.Payment
+import com.crowdlinker.openrev.kit.Period
 import com.crowdlinker.openrev.kit.Point
+import com.crowdlinker.openrev.kit.ProfitReport
 import com.crowdlinker.openrev.kit.Reading
+import com.crowdlinker.openrev.kit.ReportDimension
+import com.crowdlinker.openrev.kit.RetentionReport
 import com.crowdlinker.openrev.kit.Rows
 import com.crowdlinker.openrev.kit.Scope
+import com.crowdlinker.openrev.kit.TracedReport
 import com.crowdlinker.openrev.kit.Trend
 import com.crowdlinker.openrev.model.Route
 import com.crowdlinker.openrev.model.display
+import com.crowdlinker.openrev.model.isUnknown
 import com.crowdlinker.openrev.model.keep
 import com.crowdlinker.openrev.model.title
 import com.crowdlinker.openrev.views.Card
@@ -70,7 +80,9 @@ import com.crowdlinker.openrev.views.SplitRow
 import com.crowdlinker.openrev.views.StatusBanner
 import com.crowdlinker.openrev.views.TimelineChart
 import com.crowdlinker.openrev.views.Type
+import com.crowdlinker.openrev.views.color
 import com.crowdlinker.openrev.views.digits
+import com.crowdlinker.openrev.views.onNear
 import com.crowdlinker.openrev.views.outdated
 import com.crowdlinker.openrev.views.palette
 import com.crowdlinker.openrev.views.read
@@ -89,6 +101,13 @@ fun RevenueScreen() {
     val mrr = keep("mrr") { Reading<MrrReport>() }.read(Endpoints.mrr(scope))
     val payments = keep("payments") { Reading<Rows<Payment>>() }.read(Endpoints.payments(scope, limit = 6))
     val metrics = overview.value
+    val hasSubscriptions = mrr.value?.summary?.let { it.mrr > 0 || it.mrrStart > 0 } == true
+    val profit = keep("profit") { Reading<ProfitReport>() }.read(Endpoints.profit(scope, CostGroup.CHANNEL, limit = 1))
+    val retention = keep("retention") { Reading<RetentionReport>() }.read(if (hasSubscriptions) Endpoints.retention(site.scope(Period.AllTime, settings.filters)) else null)
+    // The reports at the end are only asked for when someone scrolls there.
+    var isAtEnd by keep("end") { mutableStateOf(false) }
+    val traced = keep("traced") { Reading<TracedReport>() }.read(if (isAtEnd) Endpoints.traced(site.scope(settings.period)) else null)
+    val failed = keep("failed") { Reading<FailedReport>() }.read(if (isAtEnd) Endpoints.failedPayments(scope) else null)
     LaunchedEffect(metrics) { if (metrics != null) app.learned(metrics, site) }
 
     Page("Revenue", "revenue", Controls(hasChart = true)) {
@@ -100,13 +119,22 @@ fun RevenueScreen() {
         }
         Columns(if (LocalIsWide.current) 440.dp else 280.dp) {
             Revenue(overview, scope)
+            if (!profit.isUnknown) ProfitCard(profit)
             Recurring(mrr)
-            if (mrr.value?.summary?.let { it.mrr > 0 || it.mrrStart > 0 } == true) RecurringSources(scope)
+            if (hasSubscriptions) {
+                RecurringSources(scope)
+                if (!retention.isUnknown) RetentionCard(retention)
+            }
+            BreakdownCard(
+                "Revenue by source", listOf(ReportDimension.SOURCE, ReportDimension.CHANNEL, ReportDimension.CAMPAIGN), emptyList(), Modifier.onNear { isAtEnd = true }, BreakdownSort.REVENUE,
+            )
+            // The server doesn't filter this one, and it would look as if it did.
+            if (settings.filters.isEmpty()) CustomerValue(scope)
+            if (!traced.isUnknown) TracedCard(traced)
+            if (!failed.isUnknown) FailedPaymentsCard(failed)
             Card("Payments", accessory = { SeeAll({ go(Route.Payments(emptyList())) }, Modifier.testTag("all-payments")) }) {
                 CardContent(payments, 260.dp) { rows -> if (rows.items.isEmpty()) EmptyNote("No payments in this period.") else PaymentLinks(rows.items) { true } }
             }
-            // The server doesn't filter this one, and it would look as if it did.
-            if (settings.filters.isEmpty()) CustomerValue(scope)
         }
     }
 }
@@ -257,7 +285,7 @@ private fun RecurringSources(scope: Scope) {
     var group by keep("recurring-group") { mutableStateOf(AcquisitionGroup.CHANNEL) }
     val state = keep("recurring-by") { Reading<Rows<MrrGroupRow>>() }.read(Endpoints.mrrBreakdown(scope, group))
     val short = Formats.MoneyStyle.SHORT
-    Card("Recurring revenue by", Modifier.testTag("recurring-by")) {
+    Card("MRR by acquisition", Modifier.testTag("recurring-by")) {
         Segments(AcquisitionGroup.entries, group, { it.title }) { group = it }
         CardContent(state, 260.dp) { rows ->
             val money = money()
@@ -279,7 +307,7 @@ private fun CustomerValue(scope: Scope) {
     val formats = LocalFormats.current
     var group by keep("value-group") { mutableStateOf(AcquisitionGroup.CHANNEL) }
     val state = keep("value") { Reading<Rows<LifetimeValueRow>>() }.read(Endpoints.lifetimeValue(scope, group))
-    Card("Customer value", Modifier.testTag("customer-value")) {
+    Card("Customer lifetime value", Modifier.testTag("customer-value")) {
         Segments(AcquisitionGroup.entries, group, { it.title }) { group = it }
         CardContent(state, 260.dp) { rows ->
             val money = money()

@@ -4,12 +4,16 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.crowdlinker.openrev.kit.Filter
 import com.crowdlinker.openrev.kit.ReportDimension
 import com.crowdlinker.openrev.model.AppSection
+import com.crowdlinker.openrev.model.Place
 import com.crowdlinker.openrev.model.Route
 import com.crowdlinker.openrev.model.Sheet
 import com.crowdlinker.openrev.model.WindowModel
@@ -51,7 +55,7 @@ class ScreenshotTest {
     @Test @Config(qualifiers = TABLET) fun todayTablet() { draw("tablet-today") }
 
     @Test fun reports() = draw("reports") { at(AppSection.REPORTS) }.run {
-        for (page in 2..6) {
+        for (page in 2..8) {
             scrollBy("reports", 640f)
             shot("reports-$page")
         }
@@ -61,7 +65,7 @@ class ScreenshotTest {
     @Test @Config(qualifiers = TABLET) fun reportsTablet() { draw("tablet-reports", isDark = true) { at(AppSection.REPORTS) } }
 
     @Test fun revenue() = draw("revenue") { at(AppSection.REVENUE) }.run {
-        for (page in 2..4) {
+        for (page in 2..8) {
             scrollBy("revenue", 640f)
             shot("revenue-$page")
         }
@@ -82,16 +86,66 @@ class ScreenshotTest {
     @Test fun countries() { draw("countries") { at(AppSection.REPORTS, Route.Breakdown(ReportDimension.COUNTRY, emptyList())) } }
     @Test fun sources() { draw("sources", isDark = true) { at(AppSection.REPORTS, Route.Breakdown(ReportDimension.SOURCE, emptyList())) } }
     @Test fun payments() { draw("payments") { at(AppSection.TODAY, Route.Payments(emptyList())) } }
-    @Test fun keywords() { draw("keywords") { at(AppSection.REPORTS, Route.Keywords) } }
-    @Test fun social() { draw("social") { at(AppSection.REPORTS, Route.Social) } }
-    @Test fun crawlers() { draw("crawlers") { at(AppSection.REPORTS, Route.Crawlers) } }
 
-    @Test fun funnel() = draw("reports-plain") { at(AppSection.REPORTS) }.run {
-        repeat(8) { if (rule.onAllNodesWithTag("funnel-link").fetchSemanticsNodes().isEmpty()) scrollBy("reports", 500f) }
-        rule.onAllNodesWithTag("funnel-link").onFirst().performScrollTo().performClick()
-        settle()
-        shot("funnel")
+    // Behind "More"
+
+    private fun place(name: String, place: Place, tag: String = name, pages: Int = 1, isDark: Boolean = false): Harness = draw(name, isDark) { at(AppSection.MORE, Route.At(place)) }.also {
+        for (page in 2..pages) {
+            it.scrollBy(tag, 640f)
+            it.shot("$name-$page")
+        }
     }
+
+    /** Opens the first row with this tag, and draws that too. */
+    private fun Harness.open(tag: String, name: String, pages: Int = 1) {
+        rule.onAllNodesWithTag(tag).onFirst().performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        shot(name)
+        for (page in 2..pages) {
+            scrollBy(name, 640f)
+            shot("$name-$page")
+        }
+    }
+
+    @Test fun more() { draw("more") { at(AppSection.MORE) } }
+    @Test fun moreDark() { draw("more-dark", isDark = true) { at(AppSection.MORE) } }
+    @Test fun moreLargeText() { draw("more-large", fontScale = 2f) { at(AppSection.MORE) } }
+    @Test fun attention() { draw("attention") { at(AppSection.TODAY, Route.NeedsAttention) } }
+    @Test fun health() { place("health", Place.HEALTH, pages = 3) }
+    @Test @Config(qualifiers = TABLET) fun healthTablet() { place("tablet-health", Place.HEALTH, isDark = true) }
+    @Test fun speed() { place("speed", Place.SPEED, pages = 3) }
+    @Test @Config(qualifiers = TABLET) fun speedTablet() { place("tablet-speed", Place.SPEED) }
+    @Test fun tests() = place("tests", Place.TESTS).open("test-shorter-signup", "test")
+    @Test fun decidedTest() { draw("test-decided") { at(AppSection.MORE, Route.At(Place.TESTS), Route.Test("yearly-first", "Yearly prices first")) }.run { scrollBy("test", 640f); shot("test-decided-2") } }
+    @Test fun flags() = place("tests-plain", Place.TESTS).run {
+        rule.onNodeWithText("Feature flags").performClick()
+        settle()
+        shot("flags")
+        tap("test-new-editor")
+        shot("flag")
+        tap("change-test")
+        shot("flag-question")
+    }
+    @Test fun funnels() = place("funnels", Place.FUNNELS).open("funnel-link", "funnel")
+    @Test fun forms() = place("forms", Place.FORMS).run {
+        open("form-link", "form", pages = 3)
+        scrollBy("form", -4000f)
+        rule.onNodeWithText("Single answers").performClick()
+        settle()
+        shot("form-answers")
+    }
+    @Test fun keywords() { place("keywords", Place.SEARCHES) }
+    @Test fun social() { place("social", Place.SOCIAL) }
+    @Test fun crawlers() { place("crawlers", Place.CRAWLERS, pages = 2) }
+    @Test fun aiPages() { draw("ai-pages") { at(AppSection.MORE, Route.At(Place.CRAWLERS), Route.AiPages) } }
+    @Test fun noteEffect() = draw("reports-plain") { at(AppSection.REPORTS) }.open("note", "note-effect")
+
+    // Behind Revenue
+
+    @Test fun profit() { draw("profit") { at(AppSection.REVENUE, Route.Profit) } }
+    @Test fun retention() { draw("retention") { at(AppSection.REVENUE, Route.Retention) } }
+    @Test fun failedPayments() { draw("failed-payments") { at(AppSection.REVENUE, Route.FailedPayments) } }
+    @Test fun traced() { draw("traced") { at(AppSection.REVENUE, Route.Traced) } }
 
     // Languages that are written from right to left
 

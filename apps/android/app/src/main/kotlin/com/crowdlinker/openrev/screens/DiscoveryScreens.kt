@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -20,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -34,10 +36,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.crowdlinker.openrev.R
+import com.crowdlinker.openrev.kit.AiPage
 import com.crowdlinker.openrev.kit.BreakdownRow
 import com.crowdlinker.openrev.kit.CrawlerCategory
 import com.crowdlinker.openrev.kit.CrawlerReport
@@ -55,9 +59,15 @@ import com.crowdlinker.openrev.kit.Rows
 import com.crowdlinker.openrev.kit.Scope
 import com.crowdlinker.openrev.kit.SocialPost
 import com.crowdlinker.openrev.kit.SocialReport
+import com.crowdlinker.openrev.kit.demo.main
 import com.crowdlinker.openrev.model.Phrase
+import com.crowdlinker.openrev.model.Place
+import com.crowdlinker.openrev.model.Route
+import com.crowdlinker.openrev.model.icon
 import com.crowdlinker.openrev.model.keep
 import com.crowdlinker.openrev.model.purpose
+import com.crowdlinker.openrev.model.summary
+import com.crowdlinker.openrev.model.text
 import com.crowdlinker.openrev.model.title
 import com.crowdlinker.openrev.views.Avatar
 import com.crowdlinker.openrev.views.Card
@@ -68,20 +78,27 @@ import com.crowdlinker.openrev.views.ChoiceItem
 import com.crowdlinker.openrev.views.Columns
 import com.crowdlinker.openrev.views.Controls
 import com.crowdlinker.openrev.views.EmptyNote
+import com.crowdlinker.openrev.views.EmptyReport
 import com.crowdlinker.openrev.views.Fact
 import com.crowdlinker.openrev.views.Facts
+import com.crowdlinker.openrev.views.FactsLine
 import com.crowdlinker.openrev.views.FirstThatFits
 import com.crowdlinker.openrev.views.FitText
 import com.crowdlinker.openrev.views.Footnote
+import com.crowdlinker.openrev.views.Hint
 import com.crowdlinker.openrev.views.Line
+import com.crowdlinker.openrev.views.Lined
 import com.crowdlinker.openrev.views.LocalApp
 import com.crowdlinker.openrev.views.LocalCurrency
 import com.crowdlinker.openrev.views.LocalFormats
+import com.crowdlinker.openrev.views.LocalGo
 import com.crowdlinker.openrev.views.LocalIsWide
 import com.crowdlinker.openrev.views.LocalSettings
 import com.crowdlinker.openrev.views.LocalSite
 import com.crowdlinker.openrev.views.Page
+import com.crowdlinker.openrev.views.ReportPage
 import com.crowdlinker.openrev.views.SearchField
+import com.crowdlinker.openrev.views.SeeAll
 import com.crowdlinker.openrev.views.Segments
 import com.crowdlinker.openrev.views.ShareBar
 import com.crowdlinker.openrev.views.SplitRow
@@ -90,6 +107,7 @@ import com.crowdlinker.openrev.views.Symbol
 import com.crowdlinker.openrev.views.TextAction
 import com.crowdlinker.openrev.views.TimelineChart
 import com.crowdlinker.openrev.views.Type
+import com.crowdlinker.openrev.views.address
 import com.crowdlinker.openrev.views.color
 import com.crowdlinker.openrev.views.digits
 import com.crowdlinker.openrev.views.matches
@@ -99,6 +117,7 @@ import com.crowdlinker.openrev.views.palette
 import com.crowdlinker.openrev.views.reachingOut
 import com.crowdlinker.openrev.views.read
 import com.crowdlinker.openrev.views.semibold
+import kotlin.math.max
 
 // How the website is found: searches, posts and crawlers. The server has them for websites that have set them up, and doesn't filter
 // them, so there's no filter button here.
@@ -144,7 +163,7 @@ fun KeywordsScreen() {
     val state = keep("keywords") { Reading<Rows<Keyword>>() }.read(Endpoints.searchKeywords(site.scope(LocalSettings.current.period), sort, 500))
     val orders = listOfNotNull(KeywordSort.CLICKS to "Most clicks", KeywordSort.IMPRESSIONS to "Most views", (KeywordSort.REVENUE to "Most revenue").takeIf { showsMoney })
     Page(
-        "Google searches", "keywords", Controls(hasFilters = false),
+        "Searches", "keywords", Controls(hasFilters = false),
         actions = { OrderMenu("Order") { close -> for ((order, name) in orders) ChoiceItem(name, order == sort) { sort = order; close() } } },
         header = { SearchField(search, { search = it }, "Find in this list") },
     ) {
@@ -153,7 +172,11 @@ fun KeywordsScreen() {
             CardContent(state, 480.dp) { rows ->
                 val shown = rows.items.filter { matches(it.query, search) }
                 if (shown.isEmpty()) {
-                    EmptyNote(if (search.isEmpty()) "No searches in this period." else "Nothing matches.")
+                    if (search.isEmpty()) {
+                        EmptyReport("No searches in this period", "They come from Google Search Console, once it's connected to your website in the dashboard.", Place.SEARCHES.icon)
+                    } else {
+                        EmptyNote("Nothing matches.")
+                    }
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { for (keyword in shown.take(length)) KeywordRow(keyword, showsMoney) }
                     if (shown.size > length) TextAction("Show more", { length += 80 })
@@ -225,7 +248,7 @@ fun SocialScreen() {
     val chosen = keep("platform") { mutableStateOf<SocialPost.Platform?>(null) }
     val platform = chosen.value
     val state = keep("social") { Reading<SocialReport>() }.read(Endpoints.social(site.scope(LocalSettings.current.period)))
-    Page("Posts", "social", Controls(hasFilters = false), maxWidth = 792.dp) {
+    Page("Social", "social", Controls(hasFilters = false), maxWidth = 792.dp) {
         StatusBanner(state)
         Segments(listOf(null) + SocialPost.Platform.entries, platform, { it?.title ?: "All" }, Modifier.widthIn(max = 420.dp).align(Alignment.CenterHorizontally)) { chosen.value = it }
         Card {
@@ -241,7 +264,7 @@ fun SocialScreen() {
                     width = 135.dp,
                 )
                 val posts = report.posts.filter { platform == null || it.platform == platform }
-                if (posts.isEmpty()) EmptyNote("No posts in this period.")
+                if (posts.isEmpty()) EmptyReport("No posts in this period", "Posts on X and Hacker News that link to your website show up here.", Place.SOCIAL.icon)
                 for (post in posts) {
                     Line()
                     SocialPostRow(post, showsMoney)
@@ -267,16 +290,23 @@ fun CrawlersScreen() {
     val app = LocalApp.current
     val site = LocalSite.current
     val formats = LocalFormats.current
+    val go = LocalGo.current
     val chosen = keep("category") { mutableStateOf<CrawlerCategory?>(null) }
     var selection by keep("selection") { mutableStateOf<Int?>(null) }
     val category = chosen.value
     val state = keep("crawlers") { Reading<CrawlerReport>() }.read(Endpoints.crawlers(site.scope(LocalSettings.current.period), category))
     LaunchedEffect(state.value) { selection = null }
 
-    Page("AI and crawlers", "crawlers", Controls(hasFilters = false)) {
+    Page("Crawlers", "crawlers", Controls(hasFilters = false)) {
         StatusBanner(state)
         Card {
             CardContent(state, 420.dp) { report ->
+                if (report.summary.hits == 0L) {
+                    EmptyReport(
+                        "No crawlers in this period", "Crawlers don't run the tracking script, so your server has to report them. The dashboard has the few lines it needs.", Place.CRAWLERS.icon,
+                    )
+                    return@CardContent
+                }
                 val interval = state.loaded?.report?.range?.interval?.let { if (it == Granularity.HOUR) Granularity.DAY else it } ?: Granularity.DAY
                 CrawlerChart(report, category, interval, selection) { selection = it }
                 Kinds(report.summary, category) { chosen.value = if (category == it) null else it }
@@ -293,6 +323,12 @@ fun CrawlersScreen() {
                 },
             )
             Text("People who came from an answer of ChatGPT, Claude, Perplexity and others.", color = palette.secondary, style = Type.footnote)
+        }
+        val read = report.aiPages?.items.orEmpty()
+        if (read.isNotEmpty()) {
+            Card("What AI reads, and what it brings you", accessory = { SeeAll({ go(Route.AiPages) }, Modifier.testTag("all-ai-pages")) }) {
+                CompositionLocalProvider(LocalCurrency provides state.currency) { Lined(read.take(5)) { AiPageRow(it, report.summary.hits > 0) } }
+            }
         }
         Columns {
             if (report.crawlers.isNotEmpty()) {
@@ -379,6 +415,69 @@ private fun Kinds(summary: CrawlerReport.Summary, category: CrawlerCategory?, ch
     }
 }
 
+// What AI reads
+
+@Composable
+private fun AiPageRow(page: AiPage, showsReads: Boolean) {
+    val formats = LocalFormats.current
+    val showsMoney = LocalApp.current.seesRevenue(LocalSite.current)
+    val revenue = page.revenue?.takeIf { showsMoney && it > 0 }
+    SplitRow(Modifier.semantics(mergeDescendants = true) {}, 10.dp, {
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            if (showsReads) {
+                Text(if (page.reads == 1L) "Read once" else "Read ${formats.count(page.reads)} times", color = palette.primary, style = Type.subheadline.medium.digits, maxLines = 1)
+            }
+            if (revenue != null) Text(formats.money(revenue, currency()), color = palette.money, style = Type.footnote.medium.digits, maxLines = 1)
+        }
+    }) {
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(address(page.path), color = palette.primary, style = Type.subheadline, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            FactsLine(
+                listOfNotNull(
+                    if (page.visitors == 1L) "1 visitor from AI" else "${formats.count(page.visitors)} visitors from AI",
+                    page.customers?.takeIf { showsMoney && it > 0 }?.let { "${formats.count(it)} bought" },
+                ),
+                Type.footnote.digits,
+            )
+        }
+    }
+}
+
+@Composable
+fun AiPagesScreen() {
+    val site = LocalSite.current
+    val formats = LocalFormats.current
+    val showsMoney = LocalApp.current.seesRevenue(site)
+    var sort by keep("sort") { mutableStateOf(AiPage.Sort.READS) }
+    var unvisited by keep("unvisited") { mutableStateOf(false) }
+    val state = keep("ai-pages") { Reading<CrawlerReport>() }.read(Endpoints.aiPages(site.scope(LocalSettings.current.period), sort, unvisited, 100))
+    val orders = listOfNotNull(AiPage.Sort.READS to "Most read", AiPage.Sort.VISITORS to "Most visitors", (AiPage.Sort.REVENUE to "Most revenue").takeIf { showsMoney })
+    ReportPage(
+        state, "Read by AI", "ai-pages",
+        if (showsMoney) "Each row is a page: how often AI read it, how many visitors AI assistants sent to it, how many of them bought, and the revenue."
+        else "Each row is a page: how often AI read it, and how many visitors AI assistants sent to it.",
+        Controls(hasFilters = false),
+        actions = { OrderMenu("Order") { close -> for ((order, name) in orders) ChoiceItem(name, order == sort) { sort = order; close() } } },
+    ) {
+        Segments(listOf(false, true), unvisited, { if (it) "Read, no visitors" else "All pages" }, Modifier.widthIn(max = 420.dp)) { unvisited = it }
+        Card {
+            CardContent(state, 480.dp) { report ->
+                val pages = report.aiPages
+                val rows = pages?.items.orEmpty()
+                if (rows.isEmpty()) {
+                    EmptyReport(if (unvisited) "AI sent visitors to every page it read" else "No pages in this period", "")
+                } else {
+                    Lined(rows) { AiPageRow(it, report.summary.hits > 0) }
+                    if (pages != null && pages.count > rows.size) Hint("The first ${rows.size} of ${formats.count(pages.count, compact = false)} pages.")
+                }
+            }
+        }
+        state.value?.aiPages?.from?.let {
+            Footnote("Counted from ${formats.bucket(it, Granularity.DAY, long = true)} on. Daily totals of the days before don't say which page a visitor from AI started on.")
+        }
+    }
+}
+
 // A goal
 
 /** What a goal brought, on top of the reports about the people who completed it. */
@@ -441,18 +540,18 @@ fun GoalCard(filter: Filter, scope: Scope) {
 fun NotesList(notes: List<Note>, modifier: Modifier = Modifier) {
     val formats = LocalFormats.current
     val zone = LocalSite.current.zone
-    val links = LocalUriHandler.current
+    val go = LocalGo.current
     var showsAll by keep("all notes") { mutableStateOf(false) }
     Column(modifier.fillMaxWidth().testTag("notes"), Arrangement.spacedBy(8.dp)) {
         for (note in notes.asReversed().take(if (showsAll) 200 else 3)) {
-            val url = note.url
             Row(
-                (if (url == null) Modifier else Modifier.clickable(role = Role.Button) { links.openUri(url) }).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(8.dp),
+                Modifier.clickable(onClickLabel = "Show what changed after it", role = Role.Button) { go(Route.BeforeAndAfter(note)) }.semantics(mergeDescendants = true) {}.testTag("note"),
+                Arrangement.spacedBy(8.dp),
             ) {
                 Symbol(R.drawable.ic_flag, size = 16.dp, tint = palette.orange)
                 Text(formats.shortDay(note.date, zone), color = palette.secondary, style = Type.footnote)
                 Text(note.text, Modifier.weight(1f, fill = false), palette.primary, style = Type.footnote, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                if (url != null) Symbol(R.drawable.ic_up_right, size = 14.dp, tint = palette.tertiary)
+                Symbol(R.drawable.ic_next, size = 14.dp, tint = palette.tertiary)
             }
         }
         if (notes.size > 3) TextAction(if (showsAll) "Show fewer" else "Show all ${notes.size}", { showsAll = !showsAll }, style = Type.footnote)

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -24,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -31,9 +33,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import com.crowdlinker.openrev.R
 import com.crowdlinker.openrev.kit.Endpoints
 import com.crowdlinker.openrev.kit.Formats
@@ -46,9 +51,12 @@ import com.crowdlinker.openrev.kit.Realtime
 import com.crowdlinker.openrev.kit.Visitor
 import com.crowdlinker.openrev.kit.VisitorEvent
 import com.crowdlinker.openrev.kit.VisitorName
+import com.crowdlinker.openrev.kit.start
 import com.crowdlinker.openrev.model.DIRECT
 import com.crowdlinker.openrev.model.Route
 import com.crowdlinker.openrev.model.keep
+import com.crowdlinker.openrev.model.sourceName
+import com.crowdlinker.openrev.model.text
 import com.crowdlinker.openrev.model.title
 import com.crowdlinker.openrev.views.Controls
 import com.crowdlinker.openrev.views.EmptyNote
@@ -82,6 +90,7 @@ import com.crowdlinker.openrev.views.palette
 import com.crowdlinker.openrev.views.read
 import com.crowdlinker.openrev.views.semibold
 import java.time.Instant
+import kotlin.math.max
 import kotlin.time.Duration.Companion.seconds
 
 /** Who's here now, and who was here in the period. */
@@ -244,7 +253,7 @@ private fun ActivityRow(activity: Activity) {
                 activity.what, color = if (isQuiet) palette.primary else color, style = if (isQuiet) Type.subheadline else Type.subheadline.semibold, maxLines = 1,
                 overflow = TextOverflow.MiddleEllipsis,
             )
-            Text(listOfNotNull(activity.who, activity.origin.source).joinToString(" · "), color = palette.secondary, style = Type.footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(listOfNotNull(activity.who, activity.origin.sourceName).joinToString(" · "), color = palette.secondary, style = Type.footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -260,7 +269,7 @@ private fun LiveRow(session: LiveSession) {
             Text(share.orEmpty(), color = palette.orange, style = Type.caption.medium.digits)
         }
     }
-    PersonRow(session.displayName, listOfNotNull(session.page?.let { address(it) }, session.origin.source).joinToString(" · "), badge = badge.takeIf { share != null }) {
+    PersonRow(session.displayName, listOfNotNull(session.page?.let { address(it) }, session.origin.sourceName).joinToString(" · "), badge = badge.takeIf { share != null }) {
         Flag(session.origin.country, spoken = formats.country(session.origin.country).orEmpty())
     }
 }
@@ -269,7 +278,7 @@ private fun LiveRow(session: LiveSession) {
 private fun VisitorRow(visitor: Visitor) {
     val formats = LocalFormats.current
     val site = LocalSite.current
-    PersonRow(visitor.displayName, listOfNotNull(visitor.origin.source ?: DIRECT, formats.place(visitor.origin.city, visitor.origin.country)).joinToString(" · ")) {
+    PersonRow(visitor.displayName, listOfNotNull(visitor.origin.sourceName ?: DIRECT, formats.place(visitor.origin.city, visitor.origin.country)).joinToString(" · ")) {
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(1.dp)) {
             val revenue = visitor.revenue
             if (revenue != null && revenue != 0.0) {

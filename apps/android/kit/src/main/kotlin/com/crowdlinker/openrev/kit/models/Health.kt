@@ -26,7 +26,17 @@ data class HealthProblem(
     val visits: Long,
     /** What's at stake. Null for people who can't see revenue, 0 when it isn't known. */
     val revenue: Double?,
+    /** Where people came from who ended up on a broken page. */
+    val origins: List<From> = emptyList(),
 ) {
+    /** A page of the website itself, or another address, or only a source's name. None of them: opened directly. */
+    data class From(val page: String?, val address: String?, val source: String?, val visits: Long)
+
+    /** The website doesn't answer. */
+    val isOutage: Boolean get() = kind == OFFLINE || kind == SITE_DOWN
+
+    /** Revenue is about sales without a source, and not about a page's visitors. */
+    val isAboutSales: Boolean get() = kind == "payments_untraced"
     val id: String get() = "$kind $target ${startedAt.toEpochMilli()}"
 
     companion object {
@@ -40,6 +50,7 @@ data class HealthProblem(
             kind = c.required("kind"), target = c.text("target") ?: "", level = HealthLevel.entries.firstOrNull { it.code == c.text("level") },
             title = c.required("title"), text = c.text("text") ?: "", fix = c.text("fix") ?: "", startedAt = c.requiredTime("started_at"), endedAt = c.time("ended_at"),
             visits = c.count("visits") ?: 0, revenue = c.number("revenue"),
+            origins = c.child("detail")?.list("from") { From(it.text("page"), it.text("address"), it.text("source"), it.count("visits") ?: 0) }.orEmpty(),
         )
     }
 }
@@ -63,6 +74,9 @@ data class HealthReport(
     /** In the last 30 days. */
     val ended: List<HealthProblem>,
 ) {
+    /** What needs somebody now: the website is down first. */
+    val urgent: List<HealthProblem> get() = problems.filter { it.isOutage || it.level == HealthLevel.HIGH }.sortedBy { !it.isOutage }
+
     /** The daily look at the website itself. */
     data class SiteCheck(val isOn: Boolean, val checkedAt: Instant?, val outcome: Outcome?, val pages: Long) {
         enum class Outcome(val code: String) {
@@ -151,16 +165,20 @@ data class Uptime(
 
 // Speed
 
-enum class SpeedMetric(val code: String) {
+/**
+ * @param good Google's limits: good up to this one,
+ * @param poor and poor above this one.
+ */
+enum class SpeedMetric(val code: String, val good: Double, val poor: Double) {
     /** When the largest thing on the page is there. */
-    LCP("lcp"),
+    LCP("lcp", 2500.0, 4000.0),
 
     /** How soon the page answers a tap. */
-    INP("inp"),
+    INP("inp", 200.0, 500.0),
 
     /** How much the page moves while it loads: a plain number. The others are in milliseconds. */
-    CLS("cls"),
-    FCP("fcp"), TTFB("ttfb");
+    CLS("cls", 0.1, 0.25),
+    FCP("fcp", 1800.0, 3000.0), TTFB("ttfb", 800.0, 1800.0);
 
     /** The three that Google judges a page by. */
     val isVital: Boolean get() = this == LCP || this == INP || this == CLS
@@ -224,6 +242,8 @@ data class SpeedReport(
     val isOn: Boolean,
     /** The share of visits it measures. */
     val sampleRate: Double,
+    /** The steps of `timeseries`. */
+    val interval: Granularity,
     val summary: Map<SpeedMetric, SpeedStats>,
     val timeseries: List<Point>,
     /** The pages where a fix helps most. */
@@ -256,7 +276,7 @@ data class SpeedReport(
         fun read(json: JsonElement): SpeedReport {
             val c = json.asObject()
             return SpeedReport(
-                isOn = c.flag("enabled"), sampleRate = c.number("sample_rate") ?: 1.0,
+                isOn = c.flag("enabled"), sampleRate = c.number("sample_rate") ?: 1.0, interval = Granularity.entries.firstOrNull { it.code == c.text("interval") } ?: Granularity.DAY,
                 summary = SpeedStats.all(c.child("summary") ?: throw UnreadableAnswer("No summary")),
                 timeseries = c.list("timeseries") { Point(it.text("date") ?: "", it.requiredTime("start"), SpeedStats.all(it)) },
                 fixFirst = c.list("fix_first") { f ->

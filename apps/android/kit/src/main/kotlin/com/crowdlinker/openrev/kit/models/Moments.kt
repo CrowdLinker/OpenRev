@@ -45,8 +45,19 @@ data class TimingReport(
     ) {
         enum class Missing(val code: String) { DAYS("days"), AMOUNT("amount") }
 
+        /** What the week is about: what purchases brought, and how many people came. */
+        val shown: Week get() = revenue ?: amounts
+
         /** The average of one such hour. */
-        fun average(day: DayOfWeek, hour: Int): Double = times[day, hour].let { if (it > 0) amounts[day, hour] / it else 0.0 }
+        fun average(day: DayOfWeek, hour: Int): Double = times[day, hour].let { if (it > 0) shown[day, hour] / it else 0.0 }
+
+        val highest: Double get() = DayOfWeek.entries.maxOf { day -> (0..23).maxOf { average(day, it) } }
+
+        /** The weekday and the hour with the most. Whole rows and columns: a single hour of one day is often chance. */
+        val busiest: Pair<DayOfWeek, Int>?
+            get() = if (total == 0L || !isEnough) null else {
+                DayOfWeek.entries.maxBy { day -> (0..23).sumOf { average(day, it) } } to (0..23).maxBy { hour -> DayOfWeek.entries.sumOf { average(it, hour) } }
+            }
     }
 
     /** 24 numbers for each day, from Monday on. */

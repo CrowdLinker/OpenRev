@@ -103,6 +103,18 @@ internal object DemoExport {
                     row("crawler_stats", 0, mapOf("site_id" to site, "ts" to day, "bot" to crawl.crawler.name, "path" to crawl.path, "hits" to crawl.hits))
                 }
             }
+            for (cost in world.costs(0, end + 1)) {
+                val source = catalog.sources[cost.source]
+                val id = DemoWorld.id("cost${cost.source}", site, (cost.start / DemoWorld.DAY).toInt())
+                row(
+                    "costs", 0,
+                    mapOf(
+                        "id" to id, "site_id" to site, "cost_key" to id, "day_from" to "${cost.day}", "day_to" to "${cost.day}", "monthly" to 0, "amount" to cost.amount,
+                        "currency" to catalog.currency, "cost" to cost.amount, "cost_currency" to catalog.currency, "channel" to source.channel, "source" to source.name,
+                        "campaign" to source.campaign, "origin" to "api", "created_at" to now, "updated_at" to now,
+                    ),
+                )
+            }
             for (note in outside.notes) row("notes", 0, mapOf("id" to note.id, "site_id" to site, "ts" to note.time, "text" to note.text, "created_at" to note.time))
             for (mention in outside.mentions) {
                 val post = mention.post
@@ -133,7 +145,7 @@ internal object DemoExport {
                     reports.payment(sale).filterKeys { it !in ofTheVisit } + mapOf(
                         "site_id" to site, "first_session_id" to visitId(sale.firstVisit), "last_session_id" to visitId(sale.lastVisit),
                         "touch_session_id" to visitId(sale.touchVisit),
-                        "billing_interval_count" to if (sale.subscription == null) null else 1, "created_at" to sale.time,
+                        "billing_interval_count" to if (sale.subscription == null) null else 1, "created_at" to sale.time, "match_reason" to untraced(sale),
                     ),
                 )
             }
