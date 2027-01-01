@@ -20,7 +20,7 @@ there. You can play up to 8 times as fast, and quiet moments are skipped unless 
   revenue. API keys never give access to recordings, and neither do share links (except on a [demo instance](team-and-sharing.md#demo-instances), which has made-up data only).
 - **On your phone** you can watch in the OpenRev app if you tick **May watch recordings and see heatmaps** when you connect it under
   **Account → Phone app**. The app doesn't add names or email addresses of visitors. But a recording or a heatmap's picture shows the page as it was, so a name in
-  its text is there too, unless you [hide it](#what-is-hidden). The app keeps nothing of a recording. While one plays, the phone loads
+  its text is there too, unless you [hide it](#what-is-hidden). The list of heatmaps shows the addresses of your pages as they are, also an email address in one. The app keeps nothing of a recording. While one plays, the phone loads
   pictures, styles and fonts from your website and from others it uses, as your browser does. If you lose the phone, delete its token there.
 - A recorded page is drawn in a closed frame: nothing in it runs, its links and forms do nothing, and scripts, frames
   and unknown parts are taken out before.
