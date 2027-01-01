@@ -282,3 +282,5 @@ These are the things a simulator can't show.
 ## Later versions
 
 Raise `MARKETING_VERSION` in `Config/App.xcconfig`. "What's New" is then required.
+
+**By April 2027: Xcode 27.** From then on, Apple only takes uploads built with the iOS 27 SDK or later. Until then the iOS 26.5 SDK is fine, with a warning. The workflows choose their Mac with `runs-on: macos-26`: move them to one that has Xcode 27, and look at all screens again, because a new SDK can change how they look. Apps built with the iOS 27.1 SDK also need pictures for iPhone Duo.
