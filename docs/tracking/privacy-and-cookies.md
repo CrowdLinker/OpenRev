@@ -149,7 +149,7 @@ Until a visitor accepts, cookieless mode's [trade-offs](#trade-offs) apply. A vi
 
 A website that tests changes in the browser has one more line in its head. It loads `/js/script.tests-head.js` and the live tests, and shows each visitor one of the two versions.
 
-- **The version isn't stored.** It's calculated from the id the tracker uses anyway: the visitor id with cookies, or the visit's id without them and before consent. On a visitor's first page this file runs before the tracker, so it makes the id in the same place, and the tracker goes on with it. It sets a cookie only when it finds the tracker's script tag on the page and that one may set cookies too. Otherwise the visitor sees the original and isn't counted.
+- **The version isn't stored.** It's calculated from the id the tracker uses anyway: the visitor id with cookies, or the visit's id without them and before consent. On a visitor's first page this file runs before the tracker, so it makes the id in the same place, and the tracker goes on with it. It sets a cookie only when it finds the tracker's script tag on the page and that one may set cookies too. It tells that from the file's name, so [keep the name](proxy.md#keep-the-files-names) when you serve the file from your own domain. Otherwise the visitor sees the original and isn't counted.
 - **It holds a page back** until the answer is there, for half a second at most, whenever a page with a test loads. The browser keeps the answer for a minute, so the next page within that time hardly waits. That makes the page slower for both versions, and [page speed](page-speed.md) shows it. On the other pages the file loads once they're done.
 - **It works on websites made with React or Vue,** such as those with Next.js and Nuxt. When these start, they compare each text with their own. So while React is at work on the page, a script that reads a changed text can get the old one, until 5 seconds after the page has loaded at the latest. Vue may say once in the browser's console that the page "contains mismatches". Visitors don't notice either, and session recordings have the new text.
 - **Looking at a test isn't a visit.** Whoever opens a preview link, or the link to change a test on the page, isn't tracked and gets no id. A preview lasts until "Close" or until the tab is closed.
@@ -175,7 +175,7 @@ The script also reads DataFast's `datafast_visitor_id` / `datafast_session_id` c
 ## Errors on pages
 
 Off unless you turn it on ([Site Health](../features/site-health.md#errors-on-your-pages)). OpenRev then keeps the message, file and
-line of what fails on your pages, with the page and browser, and which visits had it.
+line of what fails on your pages, with the browser, and which visits had it on which page.
 
 - **What's taken out:** emails, long numbers, ids, quoted data and query strings, in the browser before anything is sent and
   again on the server. Never the whole stack. Only owners and admins can read the texts (on a
@@ -183,9 +183,9 @@ line of what fails on your pages, with the page and browser, and which visits ha
 - **Do Not Track and Global Privacy Control:** nothing is collected from these visitors.
 - **Consent and cookieless mode:** it stores nothing in the browser. Without consent, an error belongs to the same daily
   visitor as the visit; with consent it moves along with it. When consent is withdrawn, what wasn't sent yet isn't sent.
-- **How long:** which visits had an error for 7 days, the texts and daily counts for 30, or less with a shorter
+- **How long:** which visits had an error, and on which pages, for 7 days, the texts and daily counts for 30, or less with a shorter
   `RETENTION_DAYS`. A text that only one visitor had goes with their visit.
-- **Deletion:** erasing a person deletes which errors they had, and the texts that only they had. Turning it off, or
+- **Deletion:** erasing a person deletes which errors they had, and the texts and pages that only they had. Turning it off, or
   resetting or deleting the website, deletes everything.
 
 ## GDPR notes

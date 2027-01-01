@@ -1,4 +1,4 @@
-import { TEST_LIMITS, TEST_WEEKS, TestError } from "../../shared/test-rules";
+import { NEW, previewLink, TEST_LIMITS, TEST_WEEKS, TestError } from "../../shared/test-rules";
 import type { ApiKeyAuth, Runtime } from "../context";
 import { TESTS, TESTS_NAME } from "../lib/assistants";
 import { isStopReason, STOP_REASONS } from "../lib/test-limits";
@@ -56,7 +56,7 @@ export const TEST_TOOLS = (websiteProp: object) => [
         changes: {
           type: "object",
           description:
-            'What the browser changes: {"parts":[…]}, up to 20. Each part has `is` (text, picture, hide or show), `at` (its places: an id or body, then steps such as "#hero>h1:nth-of-type(1)"), `was` (what is there now: the text, the picture\'s address, or how the part\'s text begins) and, for a text or picture, `to`. Where `was` doesn\'t match, nothing changes and nobody counts.',
+            'What the browser changes: {"parts":[…]}, up to 20. Each part has `is` (text, picture, hide or show), `at` (its places: an id or body, then steps such as "#hero>h1:nth-of-type(1)"), `was` (what is there now: the text, the picture\'s address, or how the part\'s text begins) and, for a text or picture, `to`. Where `was` doesn\'t match, nothing changes and nobody counts. `to` is text, and can\'t have characters that a website could read as code, such as { or }.',
         },
       },
     },
@@ -104,10 +104,7 @@ function shown(test: Test, caller: ApiKeyAuth) {
   };
 }
 
-const previewLink = (site: Site, test: Test) => {
-  const page = test.config.pages[0]?.replace(/\*.*/, "") || "/";
-  return `https://${site.domain}${page.startsWith("/") ? page : "/"}#openrev_test=${test.key}:new${test.status === "draft" && test.preview ? `:${test.preview}` : ""}`;
-};
+const linkTo = (site: Site, test: Test) => previewLink(site.domain, test, NEW, test.status === "draft" ? test.preview : null);
 
 /** The assistant that calls and its limits on this website, or why it may not change tests here. */
 function program(key: ApiKeyAuth, site: Site, admin: boolean): Program {
@@ -149,7 +146,7 @@ export async function testTool(rt: Runtime, key: ApiKeyAuth, name: string, args:
     const test = await createTest(db, site.id, { kind: "test", name: title, key: asked, about, pages, not, goal: goal ?? null, weeks, improvement, changes }, access);
     // It asked for the same test before, and maybe started it since.
     if (test.status !== "draft") return { already: true, test: shown(test, key), next: "You made this test before, and it was started. To test something else, use another name." };
-    return { test: shown(test, key), preview_link: previewLink(site, test), next: "Nobody sees it yet. Open preview_link, on a phone and on a computer. If the new version is right, call start_test with this updated_at." };
+    return { test: shown(test, key), preview_link: linkTo(site, test), next: "Nobody sees it yet. Open preview_link, on a phone and on a computer. If the new version is right, call start_test with this updated_at." };
   }
   if (name === "start_test") {
     const now = found(await getTest(db, site.id, id));

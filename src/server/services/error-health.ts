@@ -1,6 +1,6 @@
 import { together } from "../db/query-budget";
 import type { Database, SqlValue } from "../db/types";
-import { oneLine } from "../lib/plain";
+import { oneLine, withoutEmails } from "../lib/plain";
 import { matchPath } from "../lib/validate";
 import type { Found, ProblemRow } from "./health";
 import type { ErrorKind } from "./page-errors";
@@ -85,6 +85,13 @@ export function salesVerdict(had: Buyers, others: Buyers): "costs" | "unclear" |
 const n = (v: unknown) => Number(v ?? 0);
 const marks = (list: unknown[]) => list.map(() => "?").join(", ");
 
+/** Pages for a report, without email addresses. Pages that differ only in those are one then. */
+function named(pages: { page: string; visitors: number }[], most: number): { page: string; visitors: number }[] {
+  const by = new Map<string, number>();
+  for (const p of pages) by.set(withoutEmails(p.page), Math.min((by.get(withoutEmails(p.page)) ?? 0) + n(p.visitors), most));
+  return [...by].map(([page, visitors]) => ({ page, visitors })).sort((a, b) => b.visitors - a.visitors);
+}
+
 /** `calm`: the same database, for what reads a lot and what comes after it. On D1 it rests in between. */
 export async function errorProblems(db: Database, calm: Database, site: Site, known: ProblemRow[], ignored: Set<string>, now: number): Promise<Found[]> {
   if (!site.settings.errors) return [];
@@ -124,11 +131,14 @@ export async function errorProblems(db: Database, calm: Database, site: Site, kn
   );
 
   const found: (Found & { detail: ErrorDetail })[] = [];
+  /** Where each had the most visitors, as the address is: that's what pageviews are found by. */
+  const at = new Map<string, { page: string; visitors: number }>();
   for (const r of listed) {
     const text = texts.find((t) => t.error === r.error);
     const where = pages.filter((p) => p.error === r.error && !excluded(p.page));
     // Its text can be deleted, or its pages excluded, since it was collected.
     if (!text || !where.length) continue;
+    at.set(r.error, where[0]);
     found.push({
       kind: "script_error",
       target: r.error,
@@ -142,7 +152,7 @@ export async function errorProblems(db: Database, calm: Database, site: Site, kn
         file: text.file,
         line: text.line === null ? null : n(text.line),
         visitors: n(r.visitors),
-        pages: where.slice(0, 5).map((p) => ({ page: p.page, visitors: n(p.visitors) })),
+        pages: named(where, n(r.visitors)).slice(0, 5),
         browsers: browsers.filter((b) => b.error === r.error && b.browser).slice(0, 5).map((b) => ({ browser: b.browser, loads: n(b.loads) })),
         sales: sold ? { verdict: "too_early" } : null,
         recording: null,
@@ -150,12 +160,12 @@ export async function errorProblems(db: Database, calm: Database, site: Site, kn
     });
   }
 
-  const enough = sold ? found.filter((f) => f.detail.pages![0].visitors >= MIN_WITH) : [];
+  const enough = sold ? found.filter((f) => n(at.get(f.target)!.visitors) >= MIN_WITH) : [];
   for (const f of enough.slice(MAX_COMPARED)) f.detail.sales = { verdict: "too_many" };
   const due = enough.slice(0, MAX_COMPARED).filter((f) => {
     const row = known.find((r) => r.kind === "script_error" && r.target === f.target);
     const old = row && (JSON.parse(row.detail) as ErrorDetail).sales;
-    if (!old?.with || old.page !== f.detail.pages![0].page || n(old.at) <= now - COMPARE_EVERY) return true;
+    if (!old?.with || old.page !== withoutEmails(at.get(f.target)!.page) || n(old.at) <= now - COMPARE_EVERY) return true;
     f.detail.sales = old;
     return false;
   });
@@ -165,14 +175,14 @@ export async function errorProblems(db: Database, calm: Database, site: Site, kn
     // It passes up to 100,000 pageviews, so only when there's something to compare.
     async () => (due.length ? db.first<{ ts: number }>(`SELECT ts FROM events WHERE site_id = ? AND type = 'pageview' AND ts >= ? ORDER BY ts DESC LIMIT 1 OFFSET ${MAX_VIEWS}`, [site.id, since]) : null),
   );
-  const compared = await compare(calm, site, due.map((f) => [f.target, f.detail.pages![0].page]), Math.max(since, n(oldest?.ts)), now);
+  const compared = await compare(calm, site, due.map((f) => [f.target, at.get(f.target)!.page]), Math.max(since, n(oldest?.ts)), now);
   for (const f of due) {
     const of = (had: number): Buyers => {
       const row = compared.find((c) => c.error === f.target && n(c.had) === had);
       return { visitors: n(row?.visitors), bought: n(row?.bought) };
     };
     const [had, others] = [of(1), of(0)];
-    f.detail.sales = { verdict: salesVerdict(had, others), page: f.detail.pages![0].page, at: now, with: had, without: others };
+    f.detail.sales = { verdict: salesVerdict(had, others), page: withoutEmails(at.get(f.target)!.page), at: now, with: had, without: others };
   }
   for (const f of found) f.detail.recording = recordings.find((r) => r.error === f.target)?.id ?? null;
   return found;

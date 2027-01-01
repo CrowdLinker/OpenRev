@@ -30,11 +30,11 @@ const tracker = (consent = false, cookieless = false) => build("script", { __HAS
 
 it("stays small", () => {
   // Raise it only on purpose: a page waits for this file.
-  expect(gzipSync(build("tests-head"), { level: 9 }).length).toBeLessThanOrEqual(4760);
+  expect(gzipSync(build("tests-head"), { level: 9 }).length).toBeLessThanOrEqual(4865);
 });
 
 const OLD = "Old headline";
-const NEW = "New <b>headline</b>";
+const NEW = 'New & "better" <3 headline';
 const H1 = "body>h1:nth-of-type(1)";
 const text = (extra: Partial<PartChange> = {}): PartChange => ({ is: "text", at: [H1], was: OLD, to: NEW, ...extra });
 /** Everyone gets the new version, and is counted. */
@@ -207,6 +207,7 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
     files["/js/script.js"] = tracker();
     files["/js/script.consent.js"] = tracker(true);
     files["/js/script.cookieless.js"] = tracker(false, true);
+    for (const name of ["/or.js", "/js/myscript.js", "/js/script.min.js"]) files[name] = tracker(true);
     files["/js/script.tests-head.js"] = build("tests-head");
     files["/react.js"] = build("react", { "process.env.NODE_ENV": '"production"' }, REACT);
     browser = await playwright[BROWSER].launch(BROWSER === "chromium" ? { executablePath: CHROME, args: ["--no-sandbox"] } : {});
@@ -756,6 +757,21 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`tests in 
       await v.event();
       expect(v.events[0]).toMatchObject({ visitorId: null, sessionId: await v.page.evaluate("openrevTests.unit") });
     });
+
+  test.concurrent("no cookie with a file that has another name: it could be the consent build", async ({ v }) => {
+    for (const script of ["/or.js", "/js/myscript.js", "/js/script.min.js", "/or.js?from=/js/script.js"]) {
+      await v.open({ script });
+      await v.ready();
+      expect([await v.context.cookies(), await v.texts(), await v.seen()], script).toEqual([[], [OLD], []]);
+    }
+    // An id that's there was allowed.
+    await v.context.addCookies([["openrev_visitor_id", "visitor-who-agreed"], ["openrev_consent", "1"]].map(([name, value]) => ({ name, value, url: v.base })));
+    await v.open({ script: "/or.js" });
+    await v.ready();
+    expect([await v.page.evaluate("openrevTests.unit"), await v.seen()]).toEqual(["visitor-who-agreed", YES]);
+    await v.event();
+    expect(v.events.at(-1)).toMatchObject({ visitorId: "visitor-who-agreed" });
+  });
 
   test.concurrent("nobody who can't be told apart, or doesn't want to be counted", async ({ v }) => {
     // Without the tracker's tag it isn't certain that cookies are allowed.

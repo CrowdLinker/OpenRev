@@ -16,6 +16,10 @@ An A/B test shows half of your visitors a new version of a page. After a few wee
 
 A test runs 2 to 8 whole weeks, because weekdays differ. You set the length before it starts, and nothing about a running test can change. Only one test can run on a page: two would disturb each other. Pages that you leave out are left out in every spelling, so `/checkout` leaves out `/Checkout/` too.
 
+### Show the versions in your code
+
+OpenRev can change texts and pictures on your page by itself. For anything else, your own code asks which version a visitor gets: [on a server, in Next.js, at the edge or in the browser](../tracking/tests-in-code.md).
+
 ### Pick something that people do within a week
 
 Safari often forgets a website's visitors after 7 days, and after one day when they come from some ads. Someone who comes back later counts as a new visitor and may see the other version. A real difference then looks smaller than it is, never larger. So a signup is a safer choice than a purchase that people think about for weeks.
@@ -31,7 +35,9 @@ You can change texts and pictures, hide or show a part, or send visitors to a se
 3. **Look at it in both sizes.** **Phone** and **Laptop** open the new version in a window of that size, and check for 5 seconds that the change is there and stays.
 4. **Go back and start.** The draft's page shows everything that's saved: the old and the new text, the picture's address, and where it is. A test only starts with what you've seen there.
 
-Everything you enter is text. OpenRev never puts code or HTML on your website, so nobody can do that with a stolen login either.
+Everything you enter is text. OpenRev never puts code or HTML on your website, so nobody can do that with a stolen login either. That's why a new text can't have characters that some websites read as code, such as `{`, `}`, `[[` or `<b>`. If you need them, use a second page.
+
+There's one exception: websites made with Vue or AngularJS can pick their own signs for code. OpenRev refuses the usual ones, but it can't know unusual ones, such as `//`. If your developer picked such signs, and the page's own HTML is the template, someone with a stolen login could run code there. Then don't use tests in the browser on that website.
 
 ### What it costs
 
@@ -110,7 +116,7 @@ When the new version won, or there's no winner, **Show the new version to everyo
 
 - **One version has far more visitors.** Half should see each. Often one version is slower, sends some visitors away, or isn't reported everywhere.
 - **Pages showed another version than they should.** Check how your website picks it.
-- **The versions came too late.** On a slow connection, OpenRev shows the original instead of changing the page before the visitor's eyes. These visits don't count. The page shows how many there were, and warns above one in ten.
+- **The versions came too late.** On a slow connection, OpenRev shows the original instead of changing the page before the visitor's eyes. These visits don't count. The page shows how many there were. On a website without cookies, it also warns above one in ten.
 
 ## Feature flags
 
@@ -120,7 +126,7 @@ When the new version won, or there's no winner, **Show the new version to everyo
 
 A change reaches your website within about 90 seconds. With a larger share, everyone who has it keeps it. Turned off, nobody has it. At most 20 tests and flags can be on at the same time.
 
-A flag has no result. To know what a change brings, make a test.
+Your code asks [whether a visitor has the flag](../tracking/tests-in-code.md). A flag has no result. To know what a change brings, make a test.
 
 ## What visitors and others can see
 
