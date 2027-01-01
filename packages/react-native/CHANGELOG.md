@@ -1,6 +1,6 @@
 # Changelog of openrev-react-native
 
-## 0.5.0, not released yet
+## 0.5.0
 
 New, and for OpenRev 0.7.0 and later:
 

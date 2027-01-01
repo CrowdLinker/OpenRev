@@ -1,6 +1,6 @@
 # Changelog of openrev-android
 
-## 0.3.0, not released yet
+## 0.3.0
 
 New, and for OpenRev 0.7.0 and later:
 

@@ -34,7 +34,7 @@ dependencies are Kotlin's standard library and Google's Play Install Referrer li
 
    // app/build.gradle.kts
    dependencies {
-       implementation("io.github.crowdlinker:openrev-android:0.1.1")
+       implementation("io.github.crowdlinker:openrev-android:0.2.0")
    }
    ```
 
