@@ -18,23 +18,26 @@ class AddressTests {
             "https://example.com/workspace/" to listOf("https://example.com/workspace", "https://example.com"),
             "https://example.com:8443/a/b?period=7d#x" to listOf("https://example.com:8443/a/b", "https://example.com:8443/a", "https://example.com:8443"),
             "localhost:3000" to listOf("http://localhost:3000", "https://localhost:3000"),
-            "192.168.1.20:3000" to listOf("http://192.168.1.20:3000", "https://192.168.1.20:3000"),
-            "http://mac.local" to listOf("http://mac.local"),
+            "192.168.1.20:3000" to listOf("https://192.168.1.20:3000"),
+            "127.0.0.1:3000" to listOf("http://127.0.0.1:3000", "https://127.0.0.1:3000"),
+            "http://localhost" to listOf("http://localhost"),
+            "https://localhost" to listOf("https://localhost"),
+            "http://mac.local" to listOf("https://mac.local"),
         )) assertEquals(input, expected, urls(input))
     }
 
     /** Names and paths that `java.net.URI` refuses or changes. */
     @Test fun readsUnusualAddresses() {
-        assertEquals(listOf("http://my_server.local:3000"), urls("http://my_server.local:3000"))
-        assertEquals(listOf("http://open_rev", "https://open_rev"), urls("open_rev"))
+        assertEquals(listOf("https://my_server.local:3000"), urls("http://my_server.local:3000"))
+        assertEquals(listOf("https://open_rev"), urls("open_rev"))
         assertEquals(listOf("https://stats.example.1"), urls("stats.example.1"))
         assertEquals(listOf("https://xn--bcher-kva.example"), urls("bücher.example"))
         assertEquals("bücher.example", ServerAddress.candidates("bücher.example").first().displayName)
         assertEquals(listOf("https://example.com/~me/%C3%A4", "https://example.com/~me", "https://example.com"), urls("example.com/~me/ä"))
         assertEquals("example.com/~me/ä", ServerAddress.candidates("example.com/~me/%C3%A4").first().displayName)
-        assertEquals(listOf("http://[fd00::1]:3000", "https://[fd00::1]:3000"), urls("[FD00::1]:3000"))
+        assertEquals(listOf("https://[fd00::1]:3000"), urls("[FD00::1]:3000"))
         assertEquals("[fd00::1]:3000", ServerAddress.candidates("[fd00::1]:3000").first().displayName)
-        assertTrue(ServerAddress.candidates("my_server.local").first().isLocal)
+        assertFalse(ServerAddress.candidates("http://my_server.local").first().isPlain)
         assertEquals("not an address", ServerAddress("not an address").displayName)
     }
 
@@ -48,8 +51,14 @@ class AddressTests {
         assertEquals(ConnectionProblem.EmptyAddress, assertThrows(ConnectionProblem::class.java) { ServerAddress.candidates(" \n") })
     }
 
-    /** A key never crosses the internet in plain text. */
-    @Test fun plainHttpOnlyAtHome() {
+    /** A key never crosses a network in plain text: http is only for an OpenRev on the same device. */
+    @Test fun noPlainHttp() {
+        for (host in listOf("192.168.1.20", "10.0.2.2", "mac.local", "nas", "[fd00::1]", "127.0.0.1.example.com", "localhost.example.com", "app.localhost")) {
+            assertFalse(host, ServerAddress.isThisDevice(host))
+            assertTrue(host, urls("http://$host").all { it.startsWith("https://") })
+        }
+        for (input in listOf("http://stats.example.com", "HTTP://a.example", "192.168.1.20:3000", "nas")) assertTrue(input, ServerAddress.isPlain(input))
+        for (input in listOf("stats.example.com", "https://nas", "https://192.168.1.20")) assertFalse(input, ServerAddress.isPlain(input))
         for (host in listOf("172.15.0.1", "8.8.8.8", "100.128.0.1", "local.example.com", "10.0.0.1.example.com", "192.168.1.1.nip.io")) {
             assertFalse(host, ServerAddress.isLocal(host))
             assertTrue(host, urls("http://$host").all { it.startsWith("https://") })

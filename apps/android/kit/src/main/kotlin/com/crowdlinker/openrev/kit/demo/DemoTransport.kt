@@ -94,7 +94,7 @@ class DemoTransport(private val clock: () -> Instant = Instant::now, private val
                     "realtime" -> ok(reports.realtime())
                     "mrr" -> ok(reports.mrr())
                     "search-keywords" -> ok(reports.searchKeywords(sort ?: "clicks", limit))
-                    "crawlers" -> ok(reports.crawlers(query["category"]))
+                    "crawlers" -> ok(reports.crawlers(query["category"], query["page_sort"], minOf(limit, 500)))
                     "social" -> ok(reports.social(query["platform"], if (query["limit"] == null) 100 else minOf(500, limit)))
                     else -> problem("Not found")
                 }

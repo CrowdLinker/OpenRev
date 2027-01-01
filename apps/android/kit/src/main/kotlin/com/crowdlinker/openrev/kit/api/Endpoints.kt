@@ -3,9 +3,16 @@ package com.crowdlinker.openrev.kit
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
-/** A read of the API, and how its answer is understood. */
-class Endpoint<T>(val path: String, val query: List<Pair<String, String>> = emptyList(), val read: (JsonElement) -> T) {
+/**
+ * A read of the API, and how its answer is understood.
+ *
+ * @param isWhole `read` gets the whole answer instead of its `data`, for reports whose totals are next to their rows.
+ */
+class Endpoint<T>(val path: String, val query: List<Pair<String, String>> = emptyList(), val isWhole: Boolean = false, val read: (JsonElement) -> T) {
     override fun equals(other: Any?) = other is Endpoint<*> && other.path == path && other.query == query
     override fun hashCode() = 31 * path.hashCode() + query.hashCode()
     override fun toString() = "$path?" + query.joinToString("&") { "${it.first}=${it.second}" }
@@ -37,13 +44,33 @@ enum class AcquisitionGroup(val dimension: ReportDimension) {
     val code: String get() = dimension.code
 }
 
+/** Something the app changes. There are only these few: everything else is done in the dashboard. */
+class Change<T>(val method: String, val path: String, val query: List<Pair<String, String>>, val body: JsonObject? = null, val read: (JsonElement) -> T)
+
+object Changes {
+    private fun website(id: String?) = listOfNotNull(id?.let { "websiteId" to it })
+
+    /** Ends a running test for good. Sending it twice does no harm. */
+    fun stop(test: String, websiteId: String?) =
+        Change("POST", "tests/${escaped(test)}/stop", website(websiteId)) { WebsiteTest.read(it.asObject()) }
+
+    /** The server refuses it when somebody changed the flag since it looked like this. */
+    fun turn(flag: WebsiteTest, isOn: Boolean, websiteId: String?): Change<WebsiteTest> {
+        val body = buildJsonObject {
+            put("on", isOn)
+            flag.updatedAt?.let { put("updated_at", it.toEpochMilli()) }
+        }
+        return Change("PATCH", "tests/${escaped(flag.key)}", website(websiteId), body) { WebsiteTest.read(it.asObject()) }
+    }
+}
+
 object Endpoints {
     private fun item(name: String, value: String?): List<Pair<String, String>> = if (value == null) emptyList() else listOf(name to value)
 
     fun websites() = Endpoint("websites") { Rows.read(it, Website::read) }
 
     /** Totals, and those of the period before. A period that isn't over is compared with the same part of the last one. */
-    fun overview(scope: Scope) = Endpoint("analytics/overview", scope.parameters + item("compare", "elapsed"), Metrics::read)
+    fun overview(scope: Scope) = Endpoint("analytics/overview", scope.parameters + item("compare", "elapsed"), read = Metrics::read)
 
     fun timeseries(scope: Scope, by: Granularity? = null) =
         Endpoint("analytics/timeseries", scope.parameters + item("interval", by?.code)) { Rows.read(it, Point::read) }
@@ -51,7 +78,7 @@ object Endpoints {
     fun breakdown(dimension: ReportDimension, scope: Scope, sort: BreakdownSort = BreakdownSort.VISITORS, limit: Int = 100) =
         Endpoint("analytics/breakdowns/${dimension.code}", scope.parameters + item("sort", sort.code) + item("limit", "$limit")) { Rows.read(it, BreakdownRow::read) }
 
-    fun mrr(scope: Scope, by: Granularity? = null) = Endpoint("analytics/mrr", scope.parameters + item("interval", by?.code), MrrReport::read)
+    fun mrr(scope: Scope, by: Granularity? = null) = Endpoint("analytics/mrr", scope.parameters + item("interval", by?.code), read = MrrReport::read)
 
     fun mrrBreakdown(scope: Scope, by: AcquisitionGroup) =
         Endpoint("analytics/mrr/breakdown", scope.parameters + item("group", by.code)) { Rows.read(it, MrrGroupRow::read) }
@@ -68,17 +95,61 @@ object Endpoints {
             item("limit", "$limit") + item("offset", if (offset > 0) "$offset" else null),
     ) { Rows.read(it, Visitor::read) }
 
-    fun visitor(id: String, websiteId: String?) = Endpoint("visitors/${escaped(id)}", item("websiteId", websiteId), VisitorProfile::read)
+    fun visitor(id: String, websiteId: String?) = Endpoint("visitors/${escaped(id)}", item("websiteId", websiteId), read = VisitorProfile::read)
 
     fun payments(scope: Scope, limit: Int = 50, offset: Int = 0) =
         Endpoint("payments", scope.parameters + item("limit", "$limit") + item("offset", if (offset > 0) "$offset" else null)) { Rows.read(it, Payment::read) }
 
-    fun realtime(websiteId: String?) = Endpoint("analytics/realtime", item("websiteId", websiteId), Realtime::read)
+    /** New and returning visitors, and the hours of the week in which people come and buy. */
+    fun timing(scope: Scope) = Endpoint("analytics/timing", scope.parameters, read = TimingReport::read)
+
+    fun profit(scope: Scope, by: CostGroup = CostGroup.CHANNEL, limit: Int = 100) =
+        Endpoint("analytics/profit", scope.parameters + item("group", by.code) + item("limit", "$limit"), isWhole = true, read = ProfitReport::read)
+
+    /** How many subscribers still pay after some months. `by` is one of `CostGroup.ofVisits`. */
+    fun retention(scope: Scope, by: CostGroup = CostGroup.CHANNEL, limit: Int = 100) =
+        Endpoint("analytics/retention", scope.parameters + item("group", by.code) + item("limit", "$limit"), isWhole = true, read = RetentionReport::read)
+
+    /** Payments that failed, and refunds. `by` is one of `CostGroup.ofVisits`. */
+    fun failedPayments(scope: Scope, by: CostGroup = CostGroup.CHANNEL, limit: Int = 100) =
+        Endpoint("analytics/failed-payments", scope.parameters + item("group", by.code) + item("limit", "$limit"), isWhole = true, read = FailedReport::read)
+
+    /** How much revenue has a source, and why the rest has none. */
+    fun traced(scope: Scope) = Endpoint("analytics/traced", scope.parameters, read = TracedReport::read)
+
+    fun realtime(websiteId: String?) = Endpoint("analytics/realtime", item("websiteId", websiteId), read = Realtime::read)
 
     // Reports without filters
 
     /** The notes on the chart. Older servers only have them in the dashboard, and answer 404. */
     fun notes(scope: Scope) = Endpoint("notes", scope.unfiltered.parameters) { Rows.read(it, Note::read) }
+
+    /** What changed in the weeks after a note. */
+    fun noteEffect(note: String, websiteId: String?) = Endpoint("notes/${escaped(note)}/effect", item("websiteId", websiteId), read = NoteEffect::read)
+
+    /** What's wrong with the website, and whether it's up. */
+    fun health(websiteId: String?) = Endpoint("analytics/health", item("websiteId", websiteId), read = HealthReport::read)
+
+    fun speed(scope: Scope, device: DeviceKind? = null) =
+        Endpoint("analytics/speed", scope.unfiltered.parameters + item("device", device?.code), read = SpeedReport::read)
+
+    fun installs(scope: Scope, by: InstallGroup = InstallGroup.CAMPAIGN) =
+        Endpoint("analytics/installs", scope.unfiltered.parameters + item("group", by.code), read = InstallReport::read)
+
+    fun forms(websiteId: String?) = Endpoint("forms", item("websiteId", websiteId)) { Rows.read(it, FormSummary::read) }
+
+    fun formResults(id: String, scope: Scope) = Endpoint("forms/${escaped(id)}/results", scope.unfiltered.parameters, read = FormResults::read)
+
+    /** What single people answered. A server refuses it to people who may not read that. */
+    fun formAnswers(id: String, websiteId: String?, writtenOnly: Boolean = false, before: String? = null) = Endpoint(
+        "forms/${escaped(id)}/answers", item("websiteId", websiteId) + item("written", if (writtenOnly) "1" else null) + item("before", before), isWhole = true,
+        read = FormAnswers::read,
+    )
+
+    /** A/B tests and feature flags. Servers before 0.6.0 only have them in the dashboard, and answer 404. */
+    fun tests(websiteId: String?) = Endpoint("tests", item("websiteId", websiteId), isWhole = true, read = WebsiteTests::read)
+
+    fun test(key: String, websiteId: String?) = Endpoint("tests/${escaped(key)}", item("websiteId", websiteId), isWhole = true, read = TestDetail::read)
 
     /** What was sent with a goal. Older servers only have it in the dashboard, and answer 404. */
     fun goalProperties(goal: String, scope: Scope) = Endpoint("goals/${escaped(goal)}/properties", scope.parameters) { Rows.read(it, GoalProperty::read) }
@@ -88,10 +159,10 @@ object Endpoints {
         Endpoint("analytics/search-keywords", scope.unfiltered.parameters + item("sort", sort.code) + item("limit", "$limit")) { Rows.read(it, Keyword::read) }
 
     /** Requests of AI crawlers and search engines, for websites whose server reports them. */
-    fun crawlers(scope: Scope, category: CrawlerCategory? = null) =
-        Endpoint("analytics/crawlers", scope.unfiltered.parameters + item("category", category?.code), CrawlerReport::read)
+    fun crawlers(scope: Scope, category: CrawlerCategory? = null, pagesBy: AiPage.Sort? = null) =
+        Endpoint("analytics/crawlers", scope.unfiltered.parameters + item("category", category?.code) + item("page_sort", pagesBy?.code), read = CrawlerReport::read)
 
     /** Posts that mention the website, and what they brought. */
     fun social(scope: Scope, platform: SocialPost.Platform? = null) =
-        Endpoint("analytics/social", scope.unfiltered.parameters + item("platform", platform?.code), SocialReport::read)
+        Endpoint("analytics/social", scope.unfiltered.parameters + item("platform", platform?.code), read = SocialReport::read)
 }

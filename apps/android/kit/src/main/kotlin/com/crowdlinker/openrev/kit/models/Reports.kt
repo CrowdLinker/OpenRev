@@ -32,14 +32,14 @@ class Report<out T>(
     }
 
     companion object {
-        fun <T> read(json: JsonElement, data: (JsonElement) -> T): Report<T> {
+        fun <T> read(json: JsonElement, isWhole: Boolean = false, data: (JsonElement) -> T): Report<T> {
             val all = json.asObject()
             val body = all["data"] ?: throw UnreadableAnswer("No data")
             val bounds = all.child("previous_range")
             val from = bounds?.time("from")
             val to = bounds?.time("to")
             return Report(
-                data = data(body),
+                data = data(if (isWhole) all else body),
                 // The overview has it among its figures, the other reports next to them.
                 currency = all.text("currency") ?: (body as? JsonObject)?.text("currency"),
                 range = all.child("range")?.let { attempt { RangeInfo.read(it) } },

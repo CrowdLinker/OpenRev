@@ -10,6 +10,9 @@ sealed class ConnectionProblem : Exception() {
 
     /** A sign-in page of something in front of OpenRev answered. */
     data class BehindSignIn(val host: String) : ConnectionProblem()
+
+    /** It was meant to be plain http, and there's no answer over https. */
+    data class NeedsHttps(val host: String) : ConnectionProblem()
     data class TooOld(val version: String, val needed: String) : ConnectionProblem()
     data class Unreachable(val host: String) : ConnectionProblem()
     data object Offline : ConnectionProblem()

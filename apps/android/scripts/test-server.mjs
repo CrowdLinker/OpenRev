@@ -155,6 +155,121 @@ function insert({ table, row }) {
   statement.run(...Object.values(row));
 }
 
+// A website with something in every report that the demo's visits don't fill: costs, failed payments, sales without a source,
+// problems, outages, speed, installs and forms. Its customers are some of the demo's.
+function fillWorks() {
+  const id = "test-works";
+  const hour = 3_600_000;
+  const day = 24 * hour;
+  const date = (ago) => new Date(now - ago * day).toISOString().slice(0, 10);
+  const settings = { speed: true, siteCheck: true, uptime: true, errors: true, forms: { live: [] } };
+  insert({ table: "sites", row: { ...site(id, "Every Report", "USD"), timezone: "UTC", settings: JSON.stringify(settings) } });
+  const mine = (row) => ({ ...row, site_id: id, id: `works-${row.id}` });
+  const customers = db.prepare("SELECT * FROM payments WHERE site_id = 'demo-lumen' AND type = 'new' AND visitor_id IS NOT NULL AND ts < ? ORDER BY ts DESC LIMIT 60").all(now - 5 * day);
+  customers.forEach((sale, i) => {
+    const visitor = `works-${sale.visitor_id}`;
+    insert({ table: "visitors", row: { ...db.prepare("SELECT * FROM visitors WHERE site_id = 'demo-lumen' AND id = ?").get(sale.visitor_id), site_id: id, id: visitor } });
+    for (const visit of db.prepare("SELECT * FROM sessions WHERE site_id = 'demo-lumen' AND visitor_id = ?").all(sale.visitor_id)) {
+      insert({ table: "sessions", row: { ...mine(visit), visitor_id: visitor } });
+    }
+    // Every sixth has no source: a third of them sold elsewhere.
+    const lost = i % 6 === 0;
+    for (const p of db.prepare("SELECT * FROM payments WHERE site_id = 'demo-lumen' AND customer_id = ?").all(sale.customer_id)) {
+      const session = (key) => (lost || !p[key] ? null : `works-${p[key]}`);
+      insert({
+        table: "payments",
+        row: {
+          ...mine(p), transaction_id: `works-${p.transaction_id}`, visitor_id: lost ? null : visitor, customer_id: `works-${p.customer_id}`, subscription_id: `works-${p.subscription_id}`,
+          first_session_id: session("first_session_id"), last_session_id: session("last_session_id"), touch_session_id: session("touch_session_id"),
+          match_method: lost ? null : "visitor_id", match_reason: !lost ? null : i % 18 === 0 ? "outside_website" : "no_visitor_id",
+        },
+      });
+    }
+    if (i < 9) {
+      const visit = db.prepare("SELECT * FROM sessions WHERE site_id = ? AND visitor_id = ? ORDER BY started_at LIMIT 1").get(id, visitor);
+      const failed = now - (i + 1) * day;
+      insert({
+        table: "failed_payments",
+        row: {
+          id: `failed-${i}`, site_id: id, integration_id: "stripe", provider: "stripe", payment_id: `in_${i}`, kind: i % 3 ? "renewal" : "first", status: i % 2 ? "open" : "paid", counts: 1, amount: 4900,
+          currency: "USD", value: 4900, value_currency: "USD", reason: i === 8 ? null : i % 4 ? "insufficient_funds" : "expired", attempts: 2, first_failed_at: failed, last_failed_at: failed + hour,
+          customer_id: `works-${sale.customer_id}`, visitor_id: visitor, first_session_id: visit?.id ?? null, last_session_id: visit?.id ?? null, touch_session_id: visit?.id ?? null,
+        },
+      });
+      insert({
+        table: "installs",
+        row: {
+          site_id: id, id: `install-${i}`, visitor_id: visitor, ts: now - 40 * day, app_id: "com.example.app", os: i % 2 ? "Android" : "iOS", kind: i === 8 ? "reinstall" : "install",
+          ...(i % 3 ? { basis: "referrer", source: "Google", ad_platform: "google", campaign_id: "77", campaign: "Brand", interaction: i % 2 ? "click" : "view" } : { basis: "none" }),
+        },
+      });
+      const response = `response-${i}`;
+      insert({
+        table: "form_responses",
+        row: {
+          id: response, site_id: id, form_id: "form-heard", version: 1, visitor_id: visitor, session_id: visit?.id ?? "none", ts: now - i * hour, completed: i % 4 ? 1 : 0, has_text: i % 2, request_id: response,
+          path: "/welcome", source: visit?.source ?? null, channel: visit?.channel ?? null,
+        },
+      });
+      const answer = (question_id, row) => insert({ table: "form_answers", row: { response_id: response, question_id, n: 0, site_id: id, form_id: "form-heard", ...row } });
+      answer("heard", { choice: ["google", "friend", "other"][i % 3], text: i % 3 === 2 ? "A podcast" : null });
+      answer("likely", { score: 10 - i });
+      if (i % 2) answer("why", { text: "It was quick to set up" });
+    }
+  });
+  insert({
+    table: "ad_postbacks",
+    row: { site_id: id, id: "postback", sequence: 0, ts: now - 9 * day, kind: "skan", app_store_id: "1", network: "v9wttpbfk9.skadnetwork", source_identifier: "5239", conversion: "download", interaction: "click" },
+  });
+  for (const [i, [channel, source, campaign, cost]] of [["Paid Search", "Google", null, 90_000], ["Paid Social", "Facebook", "spring", 40_000], ["Email", "Newsletter", null, 5_000]].entries()) {
+    insert({
+      table: "costs",
+      row: { id: `cost-${i}`, site_id: id, cost_key: `cost-${i}`, day_from: date(80), day_to: date(2), amount: cost, currency: "USD", cost, cost_currency: "USD", channel, source, campaign, name: `${source} ads`, clicks: 400, impressions: 9000, origin: "manual", created_at: now, updated_at: now },
+    });
+  }
+  const problem = (kind, target, started, more) =>
+    insert({ table: "health_problems", row: { site_id: id, kind, target, started_at: now - started * hour, level: "medium", visits: 40, revenue: 0, detail: "{}", ...more } });
+  problem("not_found", "/old-pricing", 50, { level: "high", visits: 212, revenue: 48_000, detail: JSON.stringify({ status: 404, looked_at: 50, from: [{ source: "Google", visits: 40 }] }) });
+  problem("slow_page", "/pricing", 90, { detail: JSON.stringify({ metric: "lcp", p75: 5400 }) });
+  problem("payments_untraced", "", 70, { detail: JSON.stringify({ payments: 9, all_payments: 50, provider: "stripe", reason: "no_visitor_id" }) });
+  problem("script_error", "abc", 30, { detail: JSON.stringify({ type: "error", message: "x is not a function", file: "/app.js", line: 12, visitors: 31, pages: [{ page: "/checkout", visitors: 31 }], browsers: [{ browser: "Safari", loads: 40 }] }) });
+  problem("page_quiet", "/careers", 200, { level: "low", ignored: 1, detail: JSON.stringify({ usual_pageviews: 20 }) });
+  problem("page_error", "/search", 300, { ended_at: now - 100 * hour, detail: JSON.stringify({ status: 500 }) });
+  insert({ table: "health_runs", row: { site_id: id, kind: "data", ran_at: now, result: JSON.stringify({ at: now, last_pageview: now - 60_000, views: 9000, known: 8000 }) } });
+  insert({ table: "health_runs", row: { site_id: id, kind: "check", ran_at: now, result: JSON.stringify({ at: now - hour, full: now - hour, pages: [{ path: "/", at: now - hour }, { path: "/pricing", at: now - hour }] }) } });
+  // The last look was a moment ago, so the next one, which would find that there's no such website, isn't due while tests run.
+  for (const look of ["uptime", "site-check"]) insert({ table: "jobs", row: { name: `${look}:${id}.example`, last_run_at: now + day } });
+  insert({ table: "health_runs", row: { site_id: id, kind: "uptime", ran_at: now, result: JSON.stringify({ at: now, saw: "up", known: now, visits: true }) } });
+  for (let i = 0; i < 40; i++) insert({ table: "uptime_days", row: { site_id: id, day: date(i), up_ms: day - (i === 12 ? 45 * 60_000 : 0) - (i ? 0 : 20 * hour), down_ms: i === 12 ? 45 * 60_000 : 0 } });
+  insert({ table: "uptime_outages", row: { site_id: id, started_at: now - 12 * day, ended_at: now - 12 * day + 45 * 60_000, reason: "502", sure: 1 } });
+  insert({ table: "uptime_outages", row: { site_id: id, started_at: now - 60 * day, ended_at: now - 60 * day + 8 * 60_000, reason: "unreachable", sure: 0 } });
+  for (let i = 0; i < 20; i++) {
+    const ts = Math.floor((now - i * day) / day) * day;
+    for (const [dim, value] of [["page", "/"], ["page", "/pricing"], ["country", "DE"], ["country", "US"], ["browser", "Chrome"], ["browser", "Safari"]]) {
+      for (const device of ["mobile", "desktop"]) {
+        const slow = value === "/pricing" || device === "mobile" ? 9 : 3;
+        insert({ table: "speed_stats", row: { site_id: id, dim, ts, value, device, l2: 8, [`l${slow}`]: 6, i1: 9, i8: slow === 9 ? 5 : 0, c1: 14, f2: 14, t3: 14 } });
+      }
+    }
+  }
+  const question = (key, type, title, more) => ({ id: key, type, title, hint: "", optional: false, options: [], other: false, shuffle: false, low: "", high: "", source: false, ...more });
+  const config = {
+    questions: [
+      question("heard", "one", "How did you hear about us?", { options: [{ id: "google", label: "Google" }, { id: "friend", label: "A friend" }], other: true, source: true }),
+      question("likely", "score", "How likely are you to recommend us?"),
+      question("why", "long", "Why?", { optional: true }),
+    ],
+    words: { next: "Next", send: "Send", skip: "Skip", close: "Close", other: "Other", thanks: "Thank you!" },
+    look: { shape: "card", side: "right", theme: "auto", color: "#4f46e5", credit: false },
+    when: { on: "sale", seconds: 2, percent: 50, selector: "", pages: [] },
+    include: [], exclude: [], repeat: "until",
+  };
+  insert({ table: "forms", row: { id: "form-heard", site_id: id, name: "After the purchase", status: "live", version: 1, config: JSON.stringify(config), gone: JSON.stringify({ questions: [], options: {} }), created_at: now - 20 * day, updated_at: now - 20 * day } });
+  insert({ table: "form_days", row: { site_id: id, day: date(0), form_id: "form-heard", shown: 31, responses: 9 } });
+  insert({ table: "notes", row: { id: "works-note", site_id: id, ts: now - 30 * day, text: "New pricing page", created_at: now } });
+  insert({ table: "notes", row: { id: "works-fresh", site_id: id, ts: now - hour, text: "New colours", created_at: now } });
+}
+
 const later = [];
 db.exec("BEGIN");
 const now = Date.now();
@@ -188,6 +303,7 @@ for (let day = 0; day < 60; day++) {
   const payment = { id: `huge-${day}`, site_id: "test-huge", provider: "api", transaction_id: `huge-${day}`, type: "new", amount: 987_654_321_012, currency: "JPY" };
   insert({ table: "payments", row: { ...payment, revenue: 987_654_321_012, revenue_currency: "JPY", ts: Math.min(ts + 3_600_000, now), created_at: now } });
 }
+fillWorks();
 for (const { id } of db.prepare("SELECT id FROM sites").all()) {
   insert({ table: "site_members", row: { site_id: id, user_id: ownerID, role: "owner", can_see_revenue: 1, created_at: now } });
 }
@@ -231,6 +347,8 @@ function addVisits() {
 const invite = await call("/api/sites/demo-lumen/invites", { cookie: owner.cookie, body: { email: "viewer@example.com", role: "viewer" } });
 const inviteToken = new URL(invite.json.url).pathname.split("/").pop();
 const viewer = await call("/api/auth/signup", { body: { email: "viewer@example.com", password: "test-password", name: "Vic Viewer", invite: inviteToken } });
+// They also see the website with every report, without its money.
+insert({ table: "site_members", row: { site_id: "test-works", user_id: viewer.json.user.id, role: "viewer", can_see_revenue: 0, created_at: now } });
 // Someone who was taken out of their only website.
 const left = await call("/api/sites/demo-lumen/invites", { cookie: owner.cookie, body: { email: "former@example.com", role: "viewer" } });
 const former = await call("/api/auth/signup", {

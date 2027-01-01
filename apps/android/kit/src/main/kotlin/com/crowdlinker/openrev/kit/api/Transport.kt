@@ -40,9 +40,9 @@ fun interface Transport {
  */
 class NetworkTransport(private val timeoutSeconds: Int = 60, private val isOnline: () -> Boolean = { online() }) : Transport {
     override suspend fun send(request: Request): Response {
-        // Android allows plain http to any host or to named ones, not to "the local network". So the app itself makes sure.
+        // The app's network_security_config says the same. This also holds where there's none.
         val url = runCatching { URL(request.url) }.getOrNull()
-        if (url == null || (url.protocol != "https" && !ServerAddress.isLocal(url.host))) throw NoAnswer(NoAnswer.Reason.UNREACHABLE)
+        if (url == null || (url.protocol != "https" && !ServerAddress.isThisDevice(url.host))) throw NoAnswer(NoAnswer.Reason.UNREACHABLE)
         val exchange = Exchange(request)
         // Not a child of the caller's: a thread that waits for a connection can't be stopped, and nobody should wait for it.
         val answer = background.async { runCatching { exchange.run() } }

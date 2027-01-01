@@ -38,7 +38,47 @@ enum class CrawlerCategory(val code: String) {
     SEARCH_ENGINE("search"),
 }
 
-data class CrawlerReport(val summary: Summary, val timeseries: List<Point>, val crawlers: List<Crawler>, val pages: List<Page>) {
+/** A page that AI reads, and the people who came to it from an assistant. */
+data class AiPage(
+    val path: String,
+    /** Requests from AI crawlers. Search engines don't count. */
+    val reads: Long,
+    val training: Long,
+    val search: Long,
+    val assistant: Long,
+    /** People who came from an AI assistant and began their visit here. */
+    val visitors: Long,
+    val visits: Long,
+    /** Null for people who can't see revenue. */
+    val customers: Long?,
+    val revenue: Double?,
+) {
+    enum class Sort(val code: String) { READS("reads"), VISITORS("visitors"), REVENUE("revenue") }
+
+    companion object {
+        fun read(c: JsonObject) = AiPage(
+            c.text("path") ?: "/", c.count("reads") ?: 0, c.count("ai_training") ?: 0, c.count("ai_search") ?: 0, c.count("ai_user") ?: 0, c.count("visitors") ?: 0,
+            c.count("sessions") ?: 0, c.count("customers"), c.number("revenue"),
+        )
+    }
+}
+
+data class CrawlerReport(
+    val summary: Summary,
+    val timeseries: List<Point>,
+    val crawlers: List<Crawler>,
+    val pages: List<Page>,
+    /** Null on servers that don't tell. */
+    val aiPages: AiPages?,
+) {
+    data class AiPages(
+        val items: List<AiPage>,
+        /** With those that aren't in `items`. */
+        val count: Long,
+        /** The day the numbers begin on, when that's later than the period. */
+        val from: String?,
+    )
+
     /** Requests of each kind. */
     data class Hits(val training: Long, val search: Long, val assistant: Long, val searchEngine: Long) {
         operator fun get(category: CrawlerCategory): Long = when (category) {
@@ -92,6 +132,7 @@ data class CrawlerReport(val summary: Summary, val timeseries: List<Point>, val 
                     )
                 },
                 all.list("pages") { Page(it.text("path") ?: "/", it.count("hits") ?: 0, it.texts("crawlers")) },
+                all.child("ai_pages")?.let { p -> p.list("rows", AiPage::read).let { AiPages(it, p.count("total") ?: it.size.toLong(), p.text("from")) } },
             )
         }
     }

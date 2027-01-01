@@ -40,7 +40,8 @@ class Connector(private val transport: Transport = NetworkTransport(12)) {
                 if (known == null || known is ConnectionProblem.Unreachable || (known is ConnectionProblem.NotOpenRev && found is ConnectionProblem.BehindSignIn)) problem = found
             }
         }
-        throw problem ?: ConnectionProblem.BadAddress
+        val why = problem ?: ConnectionProblem.BadAddress
+        throw if (why is ConnectionProblem.Unreachable && ServerAddress.isPlain(input) && !ServerAddress.candidates(input).first().isPlain) ConnectionProblem.NeedsHttps(why.host) else why
     }
 
     private suspend fun check(address: ServerAddress, redirects: Int = 0): ServerInfo {
@@ -84,7 +85,7 @@ class Connector(private val transport: Transport = NetworkTransport(12)) {
             else -> segments.add(segment)
         }
         val path = segments.joinToString("") { "/$it" }
-        if (!path.endsWith("/api/health") || !(parts.scheme == "https" || ServerAddress.isLocal(parts.host))) return null
+        if (!path.endsWith("/api/health") || !(parts.scheme == "https" || ServerAddress.isThisDevice(parts.host))) return null
         return ServerAddress.of(parts.scheme, parts.host, parts.port, path.removeSuffix("/api/health"))
     }
 

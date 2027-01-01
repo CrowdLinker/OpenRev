@@ -5,6 +5,7 @@ import com.crowdlinker.openrev.kit.Script.Failure
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.fail
@@ -124,6 +125,17 @@ class ClientTests {
             listOf(Failure(NoAnswer.Reason.OFFLINE)) to ConnectionProblem.Offline, listOf(Failure(NoAnswer.Reason.BAD_CERTIFICATE)) to ConnectionProblem.BadCertificate(host),
             emptyList<Script.Step>() to ConnectionProblem.Unreachable(host),
         )) expect(problem) { Connector(Script(*steps.toTypedArray())).find(host) }
+    }
+
+    /** An OpenRev at home without a certificate: "doesn't answer" would send people looking for the wrong thing. */
+    @Test fun saysThatItNeedsHttps() = test {
+        for (input in listOf("http://nas:3000", "nas:3000", "http://stats.example.com")) {
+            val script = Script(Script.Failure(NoAnswer.Reason.UNREACHABLE))
+            expect(ConnectionProblem.NeedsHttps(input.removePrefix("http://")), input) { Connector(script).find(input) }
+            assertTrue(script.requests.all { it.url.startsWith("https://") })
+        }
+        expect(ConnectionProblem.Unreachable("stats.example.com")) { Connector(Script(Script.Failure(NoAnswer.Reason.UNREACHABLE))).find("stats.example.com") }
+        expect(ConnectionProblem.BadCertificate("nas")) { Connector(Script(Script.Failure(NoAnswer.Reason.BAD_CERTIFICATE))).find("http://nas") }
     }
 
     @Test fun saysWhenAnOpenRevIsOlderThanCodes() = test {

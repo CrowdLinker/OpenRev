@@ -48,7 +48,7 @@ data class ServerAddress(val url: String) {
     val displayName: String
         get() = parts?.run { runCatching { IDN.toUnicode(host) }.getOrDefault(host) + (port?.let { ":$it" } ?: "") + unescaped(path) } ?: url
 
-    val isLocal: Boolean get() = isLocal(parts?.host.orEmpty())
+    val isPlain: Boolean get() = parts?.scheme == "http"
 
     /** `path` is escaped already. */
     fun appending(path: String, query: List<Pair<String, String>> = emptyList()): String =
@@ -88,14 +88,13 @@ data class ServerAddress(val url: String) {
             if ('@' in rest.substringBefore('#').substringBefore('?').substringBefore('/')) throw ConnectionProblem.BadAddress
             val parts = WebAddress.of("https://$rest") ?: throw ConnectionProblem.BadAddress
             val host = parts.host.lowercase()
-            val local = isLocal(host)
-            if (!(local || '.' in host)) throw ConnectionProblem.BadAddress
+            if (!(isLocal(host) || '.' in host)) throw ConnectionProblem.BadAddress
 
-            // A key must never cross the internet unencrypted, so plain http is only for people's own networks.
-            val schemes = when (typedScheme) {
-                "http" -> listOf(if (local) "http" else "https")
-                "https" -> listOf("https")
-                else -> if (local) listOf("http", "https") else listOf("https")
+            // A key and what it opens never cross a network unencrypted, also not one at home.
+            val schemes = when {
+                !isThisDevice(host) || typedScheme == "https" -> listOf("https")
+                typedScheme == "http" -> listOf("http")
+                else -> listOf("http", "https")
             }
             val segments = parts.path.split('/').filter { it.isNotEmpty() }.take(6)
             val found = schemes.flatMap { scheme ->
@@ -105,7 +104,20 @@ data class ServerAddress(val url: String) {
             return found
         }
 
-        /** Addresses that stay on the network the phone is on. The app sends plain http only to these. */
+        /** Whether someone meant plain http: they typed it, or the address is on their own network, where many have no certificate. */
+        fun isPlain(input: String): Boolean {
+            val text = input.trim()
+            if (text.startsWith("http://", ignoreCase = true)) return true
+            return "://" !in text && WebAddress.of("https://$text")?.let { isLocal(it.host) } == true
+        }
+
+        /** The device the app runs on: what goes there never leaves it. The app sends plain http only to this. */
+        fun isThisDevice(host: String): Boolean {
+            val name = host.trim('[', ']').lowercase()
+            return name == "localhost" || name == "::1" || (isLocal(name) && name.startsWith("127."))
+        }
+
+        /** Addresses that stay on the network the phone is on. */
         fun isLocal(host: String): Boolean {
             val name = host.trim('[', ']').lowercase()
             if (name.isEmpty()) return false

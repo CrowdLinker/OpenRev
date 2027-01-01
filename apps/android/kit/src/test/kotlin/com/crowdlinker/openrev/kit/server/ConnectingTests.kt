@@ -63,7 +63,7 @@ class ConnectingTests {
     @Test
     fun listsWebsites() = runBlocking {
         val websites = connector.websites(server.address(), server.ownerToken)
-        assertEquals(setOf("demo-lumen", "demo-fable", "test-empty", "test-huge"), websites.map { it.id }.toSet())
+        assertEquals(setOf("demo-lumen", "demo-fable", "test-empty", "test-huge", "test-works"), websites.map { it.id }.toSet())
         assertEquals("JPY", websites.first { it.id == "test-huge" }.currency)
         assertEquals(listOf("demo-lumen"), connector.websites(server.address(), server.websiteKey).map { it.id })
         assertEquals(ConnectionProblem.TokenRefused, fails<ConnectionProblem> { connector.websites(server.address(), "ort_" + "a".repeat(48)) })
@@ -75,7 +75,7 @@ class ConnectingTests {
         val address = server.address("/workspace")
         val token = connector.pair(address, code, "Test phone")
         val client = Client(address, token)
-        assertEquals(4, client.load(Endpoints.websites()).value.items.size)
+        assertEquals(5, client.load(Endpoints.websites()).value.items.size)
         fails<ConnectionProblem> { connector.pair(address, code, "Another phone") }
         client.signOut()
         assertEquals(LoadProblem.SignedOut, fails<LoadProblem> { client.load(Endpoints.websites()) })
@@ -201,7 +201,7 @@ class ConnectingTests {
 
     @Test
     fun slowServerAnswers() = runBlocking {
-        val took = measureTime { assertEquals(4, server.client(path = "/slow").load(Endpoints.websites()).value.items.size) }
+        val took = measureTime { assertEquals(5, server.client(path = "/slow").load(Endpoints.websites()).value.items.size) }
         assertTrue("$took", took > 3.5.seconds)
     }
 

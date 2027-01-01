@@ -66,17 +66,27 @@ class Client(
         Loaded(report, asked)
     }
 
+    /** Changes something on the server, and answers what it is now. What was saved of it is forgotten. */
+    @Throws(LoadProblem::class)
+    suspend fun <T> change(change: Change<T>): T = withContext(Dispatchers.Default) {
+        val data = send(change.method, "api/v1/" + change.path, change.query, change.body?.toString()?.encodeToByteArray())
+        // It's done by now, also when the answer can't be read.
+        cache?.remove(key(Endpoints.tests(change.query.firstOrNull { it.first == "websiteId" }?.second)))
+        parse(data)?.let { json -> attempt { Report.read(json, data = change.read).data } } ?: throw LoadProblem.Unreadable
+    }
+
     /** Deletes this client's token on the server. Only for tokens the app got by pairing, which nothing else uses. */
     suspend fun signOut() {
         send("DELETE", "api/v1/pair")
     }
 
-    private fun <T> report(endpoint: Endpoint<T>, data: ByteArray): Report<T>? = parse(data)?.let { json -> attempt { Report.read(json, endpoint.read) } }
+    private fun <T> report(endpoint: Endpoint<T>, data: ByteArray): Report<T>? = parse(data)?.let { json -> attempt { Report.read(json, endpoint.isWhole, endpoint.read) } }
 
     private fun key(endpoint: Endpoint<*>) = ResponseCache.Key(cacheId, endpoint.toString())
 
-    private suspend fun send(method: String, path: String, query: List<Pair<String, String>> = emptyList()): ByteArray {
-        val request = Request(address.appending(path, query), method, mapOf("Authorization" to "Bearer $token", "Accept" to "application/json"))
+    private suspend fun send(method: String, path: String, query: List<Pair<String, String>> = emptyList(), body: ByteArray? = null): ByteArray {
+        val headers = mapOf("Authorization" to "Bearer $token", "Accept" to "application/json") + if (body == null) emptyMap() else mapOf("Content-Type" to "application/json")
+        val request = Request(address.appending(path, query), method, headers, body)
         var attempt = 0
         while (true) {
             val response = try {

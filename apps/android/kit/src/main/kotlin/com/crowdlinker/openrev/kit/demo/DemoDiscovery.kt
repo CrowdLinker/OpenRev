@@ -1,5 +1,6 @@
 package com.crowdlinker.openrev.kit.demo
 
+import com.crowdlinker.openrev.kit.AiPage
 import com.crowdlinker.openrev.kit.Granularity
 import com.crowdlinker.openrev.kit.day
 import com.crowdlinker.openrev.kit.rounded
@@ -228,7 +229,7 @@ internal fun DemoReports.searchKeywords(sort: String, limit: Int): List<Json> {
 }
 
 /** Requests are counted by day, so they cover every day the range touches. The visits from AI are those of the range. */
-internal fun DemoReports.crawlers(category: String?): Json {
+internal fun DemoReports.crawlers(category: String?, pageSort: String?, limit: Int): Json {
     class Bot(var hits: Int = 0, val pages: MutableSet<String> = mutableSetOf(), var last: Long = 0)
     class Page(var hits: Int = 0, val bots: MutableSet<String> = mutableSetOf())
 
@@ -284,7 +285,39 @@ internal fun DemoReports.crawlers(category: String?): Json {
         },
         "pages" to pages.entries.sortedWith(compareByDescending<Map.Entry<String, Page>> { it.value.hits }.thenBy { it.key }).take(50)
             .map { (path, page) -> mapOf("path" to path, "hits" to page.hits, "crawlers" to page.bots.sorted()) },
+        "ai_pages" to aiPages(outside.days(whole.from, whole.to).flatMap(outside::crawls), pageSort, limit),
     )
+}
+
+/** What AI read on each page, and what the visits that assistants sent to it brought. The category doesn't narrow it. */
+private fun DemoReports.aiPages(crawls: List<DemoOutside.Crawl>, sort: String?, limit: Int): Json {
+    class Page(val reads: HashMap<String, Int> = HashMap(), val visitors: BitSet = BitSet(), var visits: Int = 0, val buyers: BitSet = BitSet(), var revenue: Double = 0.0)
+
+    val pages = HashMap<String, Page>()
+    fun landing(visit: DemoWorld.Visit): Page? =
+        if (catalog.sources[visit.source].channel == "AI") pages.getOrPut(catalog.pages[visit.entryPage].path) { Page() } else null
+    for (crawl in crawls) if (crawl.crawler.category != "search") pages.getOrPut(crawl.path) { Page() }.reads.merge(crawl.crawler.category, crawl.hits, Int::plus)
+    everything.eachVisit(range.from, range.to) { _, visit ->
+        val page = landing(visit) ?: return@eachVisit
+        page.visitors.set(visit.visitor)
+        page.visits += 1
+    }
+    everything.eachSale(range.from, range.to) { sale ->
+        val page = (if (sale.touchVisit >= 0) landing(world.visits[sale.touchVisit]) else null) ?: return@eachSale
+        page.revenue += sale.revenue
+        if (sale.kind == DemoWorld.Sale.Kind.NEW && sale.visitor != null) page.buyers.set(sale.visitor)
+    }
+    val rows = pages.map { (path, page) ->
+        mapOf(
+            "path" to path, "reads" to page.reads.values.sum(), "ai_training" to (page.reads["ai_training"] ?: 0), "ai_search" to (page.reads["ai_search"] ?: 0),
+            "ai_user" to (page.reads["ai_user"] ?: 0), "visitors" to page.visitors.cardinality(), "sessions" to page.visits, "customers" to page.buyers.cardinality(),
+            "revenue" to page.revenue,
+        )
+    }
+    val by = if (AiPage.Sort.entries.any { it.code == sort }) sort else AiPage.Sort.READS.code
+    fun number(key: String?): (Map<String, Any>) -> Double = { (it.getValue(key!!) as Number).toDouble() }
+    val order = compareByDescending(number(by)).thenByDescending(number("reads")).thenByDescending(number("visitors")).thenBy { it.getValue("path") as String }
+    return mapOf("rows" to rows.sortedWith(order).take(limit), "total" to rows.size, "sort" to by, "from" to null)
 }
 
 /**

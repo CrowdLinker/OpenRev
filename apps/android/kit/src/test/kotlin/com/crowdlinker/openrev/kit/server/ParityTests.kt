@@ -6,6 +6,7 @@ import com.crowdlinker.openrev.kit.Client
 import com.crowdlinker.openrev.kit.CrawlerCategory
 import com.crowdlinker.openrev.kit.Endpoint
 import com.crowdlinker.openrev.kit.Endpoints
+import com.crowdlinker.openrev.kit.AiPage
 import com.crowdlinker.openrev.kit.Filter
 import com.crowdlinker.openrev.kit.Granularity
 import com.crowdlinker.openrev.kit.KeywordSort
@@ -210,6 +211,7 @@ class ParityTests {
             for (sort in KeywordSort.entries) compare(Endpoints.searchKeywords(scope, sort), sorted = true)
             compare(Endpoints.searchKeywords(scope, limit = 3))
             for (category in listOf(null) + CrawlerCategory.entries) compare(Endpoints.crawlers(scope, category), sorted = true)
+            for (order in AiPage.Sort.entries) compare(Endpoints.crawlers(scope, pagesBy = order), sorted = true)
             for (platform in listOf(null) + SocialPost.Platform.entries) compare(Endpoints.social(scope, platform))
             compare(Endpoints.notes(scope))
             for (filters in filters) compare(Endpoints.goalProperties("signup", scope(period, filters)), sorted = true)

@@ -21,7 +21,7 @@ fun test(work: suspend CoroutineScope.() -> Unit) = runBlocking { work() }
 
 fun json(text: String): JsonElement = Json.parseToJsonElement(text)
 fun item(text: String): JsonObject = json(text) as JsonObject
-fun overview(text: String): Report<Metrics> = Report.read(json(text), Metrics::read)
+fun overview(text: String): Report<Metrics> = Report.read(json(text), data = Metrics::read)
 
 fun date(text: String): LocalDate = checkNotNull(day(text)) { text }
 fun seconds(time: Double): Instant = Instant.ofEpochMilli((time * 1000).toLong())
