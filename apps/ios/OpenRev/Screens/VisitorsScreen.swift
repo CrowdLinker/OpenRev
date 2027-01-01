@@ -177,7 +177,7 @@ struct ActivityRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(activity.what).font(.subheadline.weight(activity.color == .secondary ? .regular : .semibold))
                     .foregroundStyle(activity.color == .secondary ? .primary : activity.color).lineLimit(1).truncationMode(.middle)
-                Text([activity.who, activity.origin.source].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                Text([activity.who, activity.origin.sourceName].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
             Text(Formats.past(activity.date), format: .relative(presentation: .numeric, unitsStyle: .narrow)).font(.footnote).foregroundStyle(.secondary).monospacedDigit().layoutPriority(1)
@@ -208,7 +208,7 @@ struct LiveRow: View {
                         .accessibilityLabel(Text("Likely to buy: \(share)"))
                     }
                 }
-                Text([session.page, session.origin.source].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                Text([session.page, session.origin.sourceName].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
             Text(Formats.flag(session.origin.country)).accessibilityLabel(Text(formats.country(session.origin.country) ?? ""))
@@ -224,7 +224,7 @@ struct VisitorRow: View {
     @Environment(\.currency) private var currency
 
     private var details: String {
-        [visitor.origin.source ?? String(localized: "Direct / None"), formats.place(city: visitor.origin.city, country: visitor.origin.country)]
+        [visitor.origin.sourceName ?? String(localized: "Direct / None"), formats.place(city: visitor.origin.city, country: visitor.origin.country)]
             .compactMap { $0 }.joined(separator: " · ")
     }
 

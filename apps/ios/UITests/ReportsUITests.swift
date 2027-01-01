@@ -86,7 +86,7 @@ final class ReportsUITests: AppTestCase {
         go(to: "revenue")
         scroll(to: element("all-payments"))
         for _ in 0..<3 { app.swipeUp() }
-        XCTAssertFalse(app.staticTexts["Customer value"].exists)
+        XCTAssertFalse(app.staticTexts["Customer lifetime value"].exists)
     }
 
     func testFollowsAPersonAndAFunnel() throws {
@@ -105,7 +105,7 @@ final class ReportsUITests: AppTestCase {
         wait(text(containing: "Paid"), 70)
         shot("visitor")
 
-        go(to: "reports")
+        go(to: "funnels")
         let funnel = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Homepage to paid'")).firstMatch
         scroll(to: funnel).tap()
         wait(text(containing: "first step"), 70)
@@ -261,34 +261,21 @@ final class ReportsUITests: AppTestCase {
         XCTAssertFalse(element("problem").exists)
     }
 
-    /// Searches, posts and crawlers are at the end of the reports, and gone while filtering, which they can't be.
+    /// Searches, posts and crawlers have screens of their own, and can't be filtered.
     func testHowTheWebsiteIsFound() throws {
         try open(as: key("OWNER_TOKEN"))
-        go(to: "reports")
-        wait(element("chart"), 70)
-        wait(text(containing: "Launched on Product Hunt"), 70)
-        shot("notes")
-        for _ in 0..<12 where !element("all-keywords").exists { app.swipeUp() }
-        settled(scroll(to: element("all-keywords")))
-        shot("discovery")
-        element("all-keywords").tap()
+        go(to: "searches")
         wait(text(containing: "stripe analytics dashboard"), 70)
         XCTAssertFalse(element("filter").exists)
         shot("keywords")
-        back()
-        XCTAssertTrue(app.navigationBars["Google searches"].waitForNonExistence(timeout: 10))
 
-        settled(scroll(to: element("all-social"))).tap()
+        go(to: "social")
         wait(text(containing: "which of my blog posts"), 70)
         shot("social")
         app.buttons["Hacker News"].firstMatch.tap()
         XCTAssertTrue(text(containing: "which of my blog posts").waitForNonExistence(timeout: 10))
-        back()
-        // Not to the searches, which were left before.
-        wait(element("reports"))
-        XCTAssertFalse(app.navigationBars["Google searches"].exists)
 
-        settled(scroll(to: element("all-crawlers"))).tap()
+        go(to: "crawlers")
         wait(element("crawler-chart"), 70)
         wait(text(containing: "GPTBot"), 70)
         shot("crawlers")
@@ -310,8 +297,7 @@ final class ReportsUITests: AppTestCase {
         settled(wait(goal, 70)).tap()
         wait(text(containing: "placement"), 70)
         shot("goal")
-        for _ in 0..<12 { app.swipeUp() }
-        XCTAssertFalse(element("all-keywords").exists)
+        XCTAssertFalse(element("problem").exists)
     }
 
     /// A piece of a value filters too, and what it matches shows before it's used.
@@ -346,7 +332,7 @@ final class ReportsUITests: AppTestCase {
         shot("countries")
         go(to: "revenue")
         wait(element("revenue"), 70)
-        scroll(to: text(containing: "Recurring revenue by"))
+        scroll(to: text(containing: "MRR by acquisition"))
         wait(text(containing: "subscribers"), 70)
         shot("recurring-by")
         go(to: "visitors")

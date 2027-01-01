@@ -3,9 +3,17 @@ import Observation
 import OpenRevKit
 import SwiftUI
 
+/// A tab, or a screen behind "More". Where there's a sidebar it lists the latter too, and "More" isn't there.
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
-    case today, reports, revenue, visitors
+    case today, reports, revenue, visitors, more
+    case health, speed
+    case tests, funnels, forms
+    case searches, social, crawlers
     var id: String { rawValue }
+
+    static let tabs: [AppSection] = [.today, .reports, .revenue, .visitors, .more]
+    /// Behind "More".
+    var isPlace: Bool { !Self.tabs.contains(self) }
 
     var title: LocalizedStringResource {
         switch self {
@@ -13,6 +21,15 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .reports: "Reports"
         case .revenue: "Revenue"
         case .visitors: "Visitors"
+        case .more: "More"
+        case .health: "Health"
+        case .speed: "Speed"
+        case .tests: "Tests"
+        case .funnels: "Funnels"
+        case .forms: "Forms"
+        case .searches: "Searches"
+        case .social: "Social"
+        case .crawlers: "Crawlers"
         }
     }
 
@@ -22,6 +39,37 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .reports: "chart.bar.xaxis"
         case .revenue: "banknote"
         case .visitors: "person.2"
+        case .more: "ellipsis.circle"
+        case .health: "stethoscope"
+        case .speed: "gauge.with.needle"
+        case .tests: "flask"
+        case .funnels: "line.3.horizontal.decrease"
+        case .forms: "list.clipboard"
+        case .searches: "magnifyingglass"
+        case .social: "bubble.left.and.bubble.right"
+        case .crawlers: "sparkles"
+        }
+    }
+}
+
+/// The headings of what's behind "More".
+enum PlaceGroup: String, CaseIterable, Identifiable {
+    case website, visitors, found
+    var id: String { rawValue }
+
+    var title: LocalizedStringResource {
+        switch self {
+        case .website: "Your website"
+        case .visitors: "What visitors do"
+        case .found: "How they find you"
+        }
+    }
+
+    var places: [AppSection] {
+        switch self {
+        case .website: [.health, .speed]
+        case .visitors: [.tests, .funnels, .forms]
+        case .found: [.searches, .social, .crawlers]
         }
     }
 }
@@ -34,7 +82,15 @@ enum Route: Hashable {
     case funnel(Funnel, [Filter])
     case payments([Filter])
     case visitor(id: String, name: String)
-    case keywords, social, crawlers
+    /// A screen behind "More".
+    case place(AppSection)
+    /// Everything that needs somebody.
+    case attention
+    case test(key: String, name: String)
+    case form(id: String, name: String)
+    case profit, retention, failedPayments, traced
+    case aiPages
+    case noteEffect(OpenRevKit.Note)
 }
 
 /// The period and filters of a stack of screens.

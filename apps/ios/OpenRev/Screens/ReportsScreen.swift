@@ -19,21 +19,16 @@ struct ReportsScreen: View {
     @State private var metric: Metric = .visitors
     @State private var selection: Int?
     @State private var notes = Reading<Rows<OpenRevKit.Note>>()
-    @State private var keywords = Reading<Rows<Keyword>>()
-    @State private var social = Reading<SocialReport>()
-    @State private var crawlers = Reading<CrawlerReport>()
-    /// Few websites have the reports at the end, and few people scroll there: they're only asked for then.
+    @State private var timing = Reading<TimingReport>()
+    @State private var installs = Reading<InstallReport>()
+    @State private var installGroup: InstallGroup = .campaign
+    /// The reports at the end are only asked for when someone scrolls there.
     @State private var isAtEnd = false
 
     private var showsMoney: Bool { app.seesRevenue(site) }
     private var scope: Scope { site.scope(settings.period, settings.filters(with: filters)) }
     private func currency<Value: Decodable & Sendable>(_ reading: Reading<Value>) -> String { reading.currency ?? site.currency }
     private var metrics: [Metric] { Metric.allCases.filter { (showsMoney || !$0.isMoney) && ($0 != .goal || overview.value?.kpi != nil) } }
-    /// Searches, posts and crawlers can't be filtered, so they aren't there with a filter on.
-    private var showsDiscovery: Bool { isAtEnd && scope.filters.isEmpty }
-    private var keywordsEndpoint: Endpoint<Rows<Keyword>>? { showsDiscovery ? .searchKeywords(scope, limit: 5) : nil }
-    private var socialEndpoint: Endpoint<SocialReport>? { showsDiscovery ? .social(scope) : nil }
-    private var crawlersEndpoint: Endpoint<CrawlerReport>? { showsDiscovery ? .crawlers(scope) : nil }
     /// The goal these reports are about.
     private var goal: Filter? {
         let goals = scope.filters.filter { $0.dimension == .goal }
@@ -56,9 +51,13 @@ struct ReportsScreen: View {
                         BreakdownCard(title: "Pages", dimensions: [.page, .entryPage, .exitPage], filters: filters)
                         BreakdownCard(title: "Places", dimensions: [.country, .region, .city], filters: filters)
                         BreakdownCard(title: "Devices", dimensions: [.device, .browser, .os], filters: filters)
-                        BreakdownCard(title: "Goals", dimensions: [.goal], filters: filters)
-                        FunnelsCard(filters: filters).onNear { isAtEnd = true }
-                        discovery
+                        BreakdownCard(title: "Goals", dimensions: [.goal], filters: filters).onNear { isAtEnd = true }
+                        // The server doesn't filter this one.
+                        if scope.filters.isEmpty, installs.value?.isEmpty == false { InstallsCard(reading: installs, group: $installGroup) }
+                        if !timing.isUnknown {
+                            NewAndReturningCard(reading: timing)
+                            HoursCard(reading: timing)
+                        }
                     }
                 }
             }
@@ -70,9 +69,8 @@ struct ReportsScreen: View {
         .reading(overview, .overview(scope))
         .reading(series, .timeseries(scope, by: settings.granularity))
         .reading(notes, .notes(scope))
-        .reading(keywords, keywordsEndpoint)
-        .reading(social, socialEndpoint)
-        .reading(crawlers, crawlersEndpoint)
+        .reading(timing, isAtEnd ? .timing(scope) : nil)
+        .reading(installs, isAtEnd && scope.filters.isEmpty ? .installs(scope, by: installGroup) : nil)
         .onChange(of: overview.value) { _, value in if let value { app.learned(value, about: site) } }
         .onChange(of: overview.value?.kpi == nil) { _, isMissing in if isMissing, overview.value != nil, metric == .goal { metric = .visitors } }
         .onChange(of: series.value?.items) { selection = nil }
@@ -162,45 +160,6 @@ struct ReportsScreen: View {
         Set((notes.value?.items ?? []).compactMap { points.index(of: $0.date, until: series.loaded?.report.range?.to) })
     }
 
-    // MARK: How it's found
-
-    /// The server also answers websites that have none of this, with nothing in it. They don't get to see empty cards.
-    @ViewBuilder private var discovery: some View {
-        if scope.filters.isEmpty {
-            if let rows = keywords.value?.items, !rows.isEmpty {
-                Card("Google searches") {
-                    VStack(spacing: 14) { ForEach(rows.prefix(5)) { KeywordRow(keyword: $0, showsMoney: showsMoney) } }
-                        .environment(\.currency, keywords.currency).outdated(keywords.isOutdated)
-                } accessory: {
-                    NavigationLink("See all", value: Route.keywords).font(.subheadline).accessibilityIdentifier("all-keywords")
-                }
-            }
-            if let report = social.value, !report.isEmpty {
-                Card("Posts") {
-                    VStack(spacing: 14) {
-                        ForEach((report.posts.isEmpty ? report.profiles : report.posts).prefix(2)) { SocialPostRow(post: $0, isProfile: report.posts.isEmpty, showsMoney: showsMoney) }
-                    }
-                    .environment(\.currency, social.currency).outdated(social.isOutdated)
-                } accessory: {
-                    NavigationLink("See all", value: Route.social).font(.subheadline).accessibilityIdentifier("all-social")
-                }
-            }
-            if let report = crawlers.value, report.summary.hits > 0 {
-                Card("AI and crawlers") {
-                    Facts(facts(report.summary)).outdated(crawlers.isOutdated)
-                } accessory: {
-                    NavigationLink("See all", value: Route.crawlers).font(.subheadline).accessibilityIdentifier("all-crawlers")
-                }
-            }
-        }
-    }
-
-    private func facts(_ summary: CrawlerReport.Summary) -> [Fact] {
-        var facts = CrawlerCategory.allCases.map { Fact($0.title, formats.count(summary.byCategory[$0])) }
-        facts.append(Fact("Visitors from AI", formats.count(summary.visitorsFromAI)))
-        return facts
-    }
-
     private func unfinished(_ points: [OpenRevKit.Point]) -> Int? {
         guard let range = series.loaded?.report.range, range.to > .now else { return nil }
         return points.lastIndex { $0.start <= .now }
@@ -236,6 +195,7 @@ struct BreakdownCard: View {
     let title: LocalizedStringResource
     let dimensions: [ReportDimension]
     let filters: [Filter]
+    var sort: BreakdownSort = .visitors
 
     @Environment(\.site) private var site
     @Environment(AppModel.self) private var app
@@ -260,7 +220,7 @@ struct BreakdownCard: View {
                     EmptyNote(dimension == .goal ? "No goals in this period." : "Nothing in this period.")
                 } else {
                     if dimension == .country { CountryMap(rows: rows.items) }
-                    BreakdownRows(dimension: dimension, rows: Array(rows.items.prefix(7)), filters: filters, showsMoney: app.seesRevenue(site))
+                    BreakdownRows(dimension: dimension, rows: Array(rows.items.prefix(7)), filters: filters, sort: sort, showsMoney: app.seesRevenue(site))
                 }
             }
         } accessory: {
@@ -268,43 +228,6 @@ struct BreakdownCard: View {
                 .accessibilityIdentifier("all-\(dimensions[0].rawValue)")
         }
         .onNear { isNear = true }
-        .reading(reading, isNear ? .breakdown(dimension, site.scope(settings.period, settings.filters(with: filters)), limit: dimension == .country ? 300 : 8) : nil)
-    }
-}
-
-struct FunnelsCard: View {
-    let filters: [Filter]
-    @Environment(\.site) private var site
-    @Environment(\.formats) private var formats
-    @State private var funnels = Reading<Rows<Funnel>>()
-    @State private var isNear = false
-
-    var body: some View {
-        Card("Funnels") {
-            CardContent(reading: funnels, height: 120) { rows in
-                if rows.items.isEmpty {
-                    EmptyNote("Funnels you make in the dashboard show up here.")
-                } else {
-                    VStack(spacing: 14) {
-                        ForEach(rows.items) { funnel in
-                            NavigationLink(value: Route.funnel(funnel, filters)) {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(funnel.name).font(.subheadline.weight(.medium))
-                                        Text("\(funnel.steps.count) steps").font(.footnote).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                                }
-                                .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-        }
-        .onNear { isNear = true }
-        .reading(funnels, isNear ? .funnels(websiteID: site.websiteID) : nil)
+        .reading(reading, isNear ? .breakdown(dimension, site.scope(settings.period, settings.filters(with: filters)), sort: sort, limit: dimension == .country ? 300 : 8) : nil)
     }
 }

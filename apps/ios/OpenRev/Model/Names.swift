@@ -32,6 +32,15 @@ extension Payment {
     }
 }
 
+extension Origin {
+    /// `Google · ad`: paid visits must never look like free ones. Nil without a source, and for a channel's own name.
+    var sourceName: String? { source.map { SourceName.of($0, channel: channel) } }
+}
+
+enum SourceName {
+    static func of(_ source: String, channel: String?) -> String { Channels.isAd(channel) ? String(localized: "\(source) · ad") : source }
+}
+
 extension Granularity {
     var title: LocalizedStringResource {
         switch self {

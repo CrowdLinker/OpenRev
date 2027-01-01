@@ -265,7 +265,7 @@ struct PaymentRow: View {
         case .refund: parts.append(String(localized: "Refund"))
         case .new: parts.append(payment.summary ?? String(localized: "New sale"))
         }
-        if let source = payment.origin.source ?? payment.origin.channel { parts.append(String(localized: "from \(source)")) }
+        if let source = payment.origin.sourceName ?? payment.origin.channel { parts.append(String(localized: "from \(source)")) }
         return parts.joined(separator: " · ")
     }
 

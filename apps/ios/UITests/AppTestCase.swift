@@ -63,7 +63,13 @@ class AppTestCase: XCTestCase {
             let row = element("section-\(section)")
             // In portrait and narrow windows the sidebar hides.
             if !row.waitForExistence(timeout: 5) { app.navigationBars.buttons["ToggleSidebar"].firstMatch.tap() }
-            wait(row).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            scroll(to: row).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        } else if !["today", "reports", "revenue", "visitors", "more"].contains(section) {
+            // Behind "More", which may still show one of its screens: a second tap leaves that.
+            wait(app.tabBars.buttons["More"]).tap()
+            let place = element("place-\(section)")
+            if !place.waitForExistence(timeout: 5) { app.tabBars.buttons["More"].tap() }
+            settled(scroll(to: place)).tap()
         } else {
             wait(app.tabBars.buttons[section.capitalized]).tap()
         }

@@ -87,7 +87,7 @@ struct VisitorScreen: View {
         let last = profile.sessions.first?.origin
         var rows: [(String, String)] = []
         func add(_ title: LocalizedStringResource, _ value: String?) { if let value, !value.isEmpty { rows.append((String(localized: title), value)) } }
-        add("First came from", first.map { $0.source ?? $0.channel ?? String(localized: "Direct / None") })
+        add("First came from", first.map { $0.sourceName ?? $0.channel ?? String(localized: "Direct / None") })
         add("Campaign", first?.campaign)
         add("First visit", visitor.firstSeen.map { formats.dateAndTime($0, in: site.timeZone) })
         add("Last seen", visitor.lastSeen.map { formats.dateAndTime(Formats.past($0), in: site.timeZone) })
@@ -188,7 +188,7 @@ struct VisitorScreen: View {
                             if let origin = visit.origin {
                                 Text(
                                     [
-                                        String(localized: "from \(origin.source ?? origin.channel ?? String(localized: "Direct / None"))"), origin.device.map(DeviceName.of),
+                                        String(localized: "from \(origin.sourceName ?? origin.channel ?? String(localized: "Direct / None"))"), origin.device.map(DeviceName.of),
                                         visit.duration > 0 ? formats.duration(visit.duration) : nil,
                                     ].compactMap { $0 }.joined(separator: " · ")
                                 )

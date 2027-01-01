@@ -17,6 +17,11 @@ struct RevenueScreen: View {
     @State private var payments = Reading<Rows<Payment>>()
     @State private var lifetime = Reading<Rows<LifetimeValueRow>>()
     @State private var recurringBy = Reading<Rows<MRRGroupRow>>()
+    @State private var profit = Reading<ProfitReport>()
+    @State private var retention = Reading<RetentionReport>()
+    @State private var traced = Reading<TracedReport>()
+    @State private var failed = Reading<FailedPaymentsReport>()
+    @State private var isAtEnd = false
     @State private var group: AcquisitionGroup = .channel
     @State private var recurringGroup: AcquisitionGroup = .channel
     @State private var selection: Int?
@@ -33,11 +38,18 @@ struct RevenueScreen: View {
                 } else {
                     Columns(minimum: 440.0.clamped(to: width == .regular ? 440 : 280)) {
                         revenue
+                        if !profit.isUnknown { ProfitCard(reading: profit) }
                         recurring
-                        if hasSubscriptions { recurringSources }
-                        latest
+                        if hasSubscriptions {
+                            recurringSources
+                            if !retention.isUnknown { RetentionCard(reading: retention) }
+                        }
+                        BreakdownCard(title: "Revenue by source", dimensions: [.source, .channel, .campaign], filters: [], sort: .revenue).onNear { isAtEnd = true }
                         // The server doesn't filter this one, and it would look as if it did.
                         if settings.filters.isEmpty { value }
+                        if !traced.isUnknown { TracedCard(reading: traced) }
+                        if !failed.isUnknown { FailedPaymentsCard(reading: failed) }
+                        latest
                     }
                 }
             }
@@ -49,6 +61,10 @@ struct RevenueScreen: View {
         .reading(series, .timeseries(scope, by: settings.granularity))
         .reading(mrr, .mrr(scope))
         .reading(recurringBy, hasSubscriptions ? .mrrBreakdown(scope, by: recurringGroup) : nil)
+        .reading(profit, .profit(scope, by: .channel, limit: 1))
+        .reading(retention, hasSubscriptions ? .retention(site.scope(.allTime, settings.filters), by: .channel) : nil)
+        .reading(traced, isAtEnd ? .traced(site.scope(settings.period)) : nil)
+        .reading(failed, isAtEnd ? .failedPayments(scope, by: .channel) : nil)
         .reading(payments, .payments(scope, limit: 6))
         .reading(lifetime, settings.filters.isEmpty ? .lifetimeValue(scope, by: group) : nil)
         .onChange(of: overview.value) { _, value in if let value { app.learned(value, about: site) } }
@@ -139,7 +155,7 @@ struct RevenueScreen: View {
 
     /// Where the subscribers came from.
     private var recurringSources: some View {
-        Card("Recurring revenue by") {
+        Card("MRR by acquisition") {
             Picker("By", selection: $recurringGroup) { ForEach(AcquisitionGroup.allCases) { Text($0.title).tag($0) } }
                 .pickerStyle(.segmented).labelsHidden()
             CardContent(reading: recurringBy, height: 260) { rows in
@@ -188,7 +204,7 @@ struct RevenueScreen: View {
     }
 
     private var value: some View {
-        Card("Customer value") {
+        Card("Customer lifetime value") {
             Picker("By", selection: $group) { ForEach(AcquisitionGroup.allCases) { Text($0.title).tag($0) } }
                 .pickerStyle(.segmented).labelsHidden()
             CardContent(reading: lifetime, height: 260) { rows in

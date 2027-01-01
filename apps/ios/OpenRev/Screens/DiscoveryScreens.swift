@@ -58,7 +58,13 @@ struct KeywordsScreen: View {
                     CardContent(reading: reading, height: 480) { rows in
                         let shown = rows.items.filter { search.isEmpty || $0.query.localizedStandardContains(search) }
                         if shown.isEmpty {
-                            EmptyNote(search.isEmpty ? "No searches in this period." : "Nothing matches.")
+                            if search.isEmpty {
+                                EmptyReport(
+                                    title: "No searches in this period", symbol: AppSection.searches.symbol,
+                                    text: String(localized: "They come from Google Search Console, once it's connected to your website in the dashboard."))
+                            } else {
+                                EmptyNote("Nothing matches.")
+                            }
                         } else {
                             // Not lazy: see the journey in VisitorScreen.
                             VStack(spacing: 14) { ForEach(shown.prefix(length)) { KeywordRow(keyword: $0, showsMoney: showsMoney) } }
@@ -78,7 +84,7 @@ struct KeywordsScreen: View {
             .pageLayout()
         }
         .background(Color.page)
-        .navigationTitle("Google searches")
+        .navigationTitle("Searches")
         .searchable(text: $search, prompt: Text("Find in this list"))
         .refreshable { await window.pulled() }
         .toolbar {
@@ -202,7 +208,7 @@ struct SocialScreen: View {
                         summary(report.summary)
                         let posts = report.posts.filter { platform == nil || $0.platform == platform }
                         if posts.isEmpty {
-                            EmptyNote("No posts in this period.")
+                            EmptyReport(title: "No posts in this period", symbol: AppSection.social.symbol, text: String(localized: "Posts on X and Hacker News that link to your website show up here."))
                         } else {
                             ForEach(posts) { post in
                                 Divider()
@@ -227,7 +233,7 @@ struct SocialScreen: View {
             .pageLayout()
         }
         .background(Color.page)
-        .navigationTitle("Posts")
+        .navigationTitle("Social")
         .refreshable { await window.pulled() }
         .reading(reading, .social(site.scope(settings.period)))
         .accessibilityIdentifier("social")
@@ -266,14 +272,27 @@ struct CrawlersScreen: View {
                 StatusBanner(reading: reading)
                 Card {
                     CardContent(reading: reading, height: 420) { report in
-                        chart(report)
-                        kinds(report.summary)
+                        if report.summary.hits == 0 {
+                            EmptyReport(
+                                title: "No crawlers in this period", symbol: AppSection.crawlers.symbol,
+                                text: String(localized: "Crawlers don't run the tracking script, so your server has to report them. The dashboard has the few lines it needs."))
+                        } else {
+                            chart(report)
+                            kinds(report.summary)
+                        }
                     }
                 }
                 if let report = reading.value {
                     Card("Visits from AI") {
                         Facts(fromAI(report.summary))
                         Text("People who came from an answer of ChatGPT, Claude, Perplexity and others.").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let pages = report.aiPages, !pages.rows.isEmpty {
+                        Card("What AI reads, and what it brings you") {
+                            Lined(items: Array(pages.rows.prefix(5))) { AIPageRow(page: $0, showsReads: report.summary.hits > 0, currency: reading.currency ?? site.currency) }
+                        } accessory: {
+                            NavigationLink("See all", value: Route.aiPages).font(.subheadline).accessibilityIdentifier("all-ai-pages")
+                        }
                     }
                     Columns {
                         if !report.crawlers.isEmpty {
@@ -318,7 +337,7 @@ struct CrawlersScreen: View {
             .pageLayout()
         }
         .background(Color.page)
-        .navigationTitle("AI and crawlers")
+        .navigationTitle("Crawlers")
         .refreshable { await window.pulled() }
         .reading(reading, .crawlers(site.scope(settings.period), category: category))
         .onChange(of: reading.value?.timeseries) { selection = nil }
@@ -393,6 +412,95 @@ struct CrawlersScreen: View {
         var facts = [Fact("Visitors", formats.count(summary.visitorsFromAI)), Fact("Visits", formats.count(summary.visitsFromAI))]
         if app.seesRevenue(site), let revenue = summary.revenueFromAI { facts.append(Fact("Revenue", formats.money(revenue, reading.currency ?? site.currency))) }
         return facts
+    }
+}
+
+/// A page: how often AI read it, and who came from AI to it.
+struct AIPageRow: View {
+    let page: CrawlerReport.AIPage
+    let showsReads: Bool
+    let currency: String
+    @Environment(\.site) private var site
+    @Environment(\.formats) private var formats
+    @Environment(AppModel.self) private var app
+
+    private var details: [String] {
+        var parts = [page.visitors == 1 ? String(localized: "1 visitor from AI") : String(localized: "\(formats.count(page.visitors)) visitors from AI")]
+        if app.seesRevenue(site), let customers = page.customers, customers > 0 { parts.append(String(localized: "\(formats.count(customers)) bought")) }
+        return parts
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(page.path).font(.subheadline).truncationMode(.middle).lineLimit(1)
+                FactsLine(facts: details).font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 1) {
+                if showsReads { Text(page.reads == 1 ? "Read once" : "Read \(formats.count(page.reads)) times").font(.subheadline.weight(.medium)) }
+                if app.seesRevenue(site), let revenue = page.revenue, revenue > 0 { Text(formats.money(revenue, currency)).font(.footnote.weight(.medium)).foregroundStyle(Color.money) }
+            }
+            .monospacedDigit().lineLimit(1).layoutPriority(1)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct AIPagesScreen: View {
+    @Environment(\.site) private var site
+    @Environment(\.formats) private var formats
+    @Environment(AppModel.self) private var app
+    @Environment(ReportSettings.self) private var settings
+    @State private var reading = Reading<CrawlerReport>()
+    @State private var sort: AIPageSort = .reads
+    @State private var unvisited = false
+
+    private var explanation: String {
+        app.seesRevenue(site)
+            ? String(localized: "Each row is a page: how often AI read it, how many visitors AI assistants sent to it, how many of them bought, and the revenue.")
+            : String(localized: "Each row is a page: how often AI read it, and how many visitors AI assistants sent to it.")
+    }
+
+    var body: some View {
+        ReportPage(reading: reading, title: "Read by AI", explanation: explanation) {
+            Picker("Show", selection: $unvisited) {
+                Text("All pages").tag(false)
+                Text("Read, no visitors").tag(true)
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 420)
+            Card {
+                CardContent(reading: reading, height: 480) { report in
+                    let rows = report.aiPages?.rows ?? []
+                    if rows.isEmpty {
+                        EmptyReport(title: unvisited ? "AI sent visitors to every page it read" : "No pages in this period", text: "")
+                    } else {
+                        Lined(items: rows) { AIPageRow(page: $0, showsReads: report.summary.hits > 0, currency: reading.currency ?? site.currency) }
+                        if let total = report.aiPages?.total, total > rows.count { Hint(String(localized: "The first \(rows.count) of \(formats.count(total, compact: false)) pages.")) }
+                    }
+                }
+            }
+            if let from = reading.value?.aiPages?.from {
+                Hint(String(localized: "Counted from \(formats.bucket(from, .day, long: true)) on. Daily totals of the days before don't say which page a visitor from AI started on."))
+                    .padding(.horizontal, 4)
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Picker("Order", selection: $sort) {
+                        Text("Most read").tag(AIPageSort.reads)
+                        Text("Most visitors").tag(AIPageSort.visitors)
+                        if app.seesRevenue(site) { Text("Most revenue").tag(AIPageSort.revenue) }
+                    }
+                } label: {
+                    Label("Order", systemImage: "arrow.up.arrow.down")
+                }
+                .accessibilityIdentifier("order")
+            }
+        }
+        .reading(reading, .aiPages(site.scope(settings.period), sort: sort, unvisited: unvisited, limit: 100))
+        .accessibilityIdentifier("ai-pages")
     }
 }
 
@@ -472,7 +580,7 @@ struct NotesList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(notes.reversed().prefix(showsAll ? 200 : 3)) { note in
-                if let url = note.url { Link(destination: url) { row(note, isLink: true) }.buttonStyle(.plain) } else { row(note, isLink: false) }
+                NavigationLink(value: Route.noteEffect(note)) { row(note) }.buttonStyle(.plain).accessibilityHint(Text("Shows what changed after it")).accessibilityIdentifier("note")
             }
             if notes.count > 3 { Button(showsAll ? "Show fewer" : "Show all \(notes.count)") { withAnimation { showsAll.toggle() } }.font(.footnote) }
         }
@@ -480,13 +588,13 @@ struct NotesList: View {
         .accessibilityIdentifier("notes")
     }
 
-    private func row(_ note: OpenRevKit.Note, isLink: Bool) -> some View {
+    private func row(_ note: OpenRevKit.Note) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "flag.fill").imageScale(.small).foregroundStyle(.orange).accessibilityHidden(true)
             Text(formats.shortDay(note.date, in: site.timeZone)).foregroundStyle(.secondary).fixedSize()
             Text(note.text).lineLimit(3).multilineTextAlignment(.leading)
-            if isLink { Image(systemName: "arrow.up.right").imageScale(.small).foregroundStyle(.tertiary).accessibilityHidden(true) }
             Spacer(minLength: 0)
+            Image(systemName: "chevron.forward").imageScale(.small).foregroundStyle(.tertiary).accessibilityHidden(true)
         }
         .font(.footnote)
         .contentShape(.rect)

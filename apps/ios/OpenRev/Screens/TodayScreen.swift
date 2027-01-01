@@ -32,6 +32,7 @@ struct TodayScreen: View {
                 if let problem = overview.problem, overview.value == nil {
                     ProblemView(problem: problem).containerRelativeFrame(.vertical) { height, _ in height * 0.7 }
                 } else {
+                    AttentionCard()
                     hero
                     Columns {
                         if showsMoney { sales }

@@ -4,7 +4,6 @@ import SwiftUI
 /// One window: tabs on a phone or in a narrow window, a sidebar where there's room.
 struct RootView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.horizontalSizeClass) private var width
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var phase
     @State private var window = WindowModel()
@@ -17,7 +16,7 @@ struct RootView: View {
         @Bindable var window = window
         Group {
             if let site {
-                Group { if width == .compact { PhoneLayout() } else { PadLayout() } }
+                SiteLayout()
                     // Nothing of one website may stay on screen under another's name.
                     .environment(\.site, site)
                     .id(site.id)
@@ -90,42 +89,75 @@ extension RootView {
     }
 
     private func leaveMissingSection() {
-        if let site, !sections(app, site).contains(window.section) { window.section = .today }
+        if let site, window.section == .revenue, !app.seesRevenue(site) { window.section = .today }
     }
 }
 
-private func sections(_ app: AppModel, _ site: Site) -> [AppSection] { AppSection.allCases.filter { $0 != .revenue || app.seesRevenue(site) } }
+private func sections(_ app: AppModel, _ site: Site) -> [AppSection] { AppSection.tabs.filter { $0 != .revenue || app.seesRevenue(site) } }
+
+/// One website's screens, and what all of them know about it.
+struct SiteLayout: View {
+    @Environment(WindowModel.self) private var window
+    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.site) private var site
+    @State private var watch = Watch()
+
+    var body: some View {
+        Group { if width == .compact { PhoneLayout() } else { PadLayout() } }
+            .environment(watch)
+            .reading(watch.health, .health(websiteID: site.websiteID), every: .seconds(300))
+            .reading(watch.tests, .tests(websiteID: site.websiteID), every: .seconds(300))
+            .reading(watch.forms, .forms(websiteID: site.websiteID))
+            // An older server doesn't have every screen.
+            .onChange(of: watch.missing) { _, missing in if missing.contains(window.section) { window.section = .today } }
+    }
+}
 
 struct PhoneLayout: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
+    @Environment(Watch.self) private var watch
     @Environment(\.site) private var site
 
     var body: some View {
-        @Bindable var window = window
-        TabView(selection: $window.section) {
+        TabView(selection: Binding { window.section.isPlace ? .more : window.section } set: { window.section = $0 }) {
             ForEach(sections(app, site)) { section in
                 SectionStack(section: section)
                     .tabItem { Label { Text(section.title) } icon: { Image(systemName: section.symbol) } }
                     .tag(section)
             }
         }
+        .onAppear(perform: moveBehindMore)
+        .onChange(of: window.section, moveBehindMore)
+    }
+
+    /// A window that got narrow shows the sidebar's screen in the tab it's behind.
+    private func moveBehindMore() {
+        let place = window.section
+        guard place.isPlace else { return }
+        window.paths[.more] = [.place(place)] + (window.paths[place] ?? [])
+        window.paths[place] = []
+        window.section = .more
     }
 }
 
 struct PadLayout: View {
     @Environment(AppModel.self) private var app
     @Environment(WindowModel.self) private var window
+    @Environment(Watch.self) private var watch
     @Environment(\.site) private var site
+
+    private func row(_ section: AppSection) -> some View {
+        Label { Text(section.title) } icon: { Image(systemName: section.symbol) }.tag(section)
+            .accessibilityIdentifier("section-\(section.rawValue)")
+    }
 
     var body: some View {
         NavigationSplitView {
             List(selection: Binding<AppSection?> { window.section } set: { if let new = $0 { window.section = new } }) {
-                Section {
-                    ForEach(sections(app, site)) { section in
-                        Label { Text(section.title) } icon: { Image(systemName: section.symbol) }.tag(section)
-                            .accessibilityIdentifier("section-\(section.rawValue)")
-                    }
+                Section { ForEach(sections(app, site).filter { $0 != .more }) { row($0) } }
+                ForEach(PlaceGroup.allCases) { group in
+                    Section { ForEach(watch.places(in: group)) { row($0).badge(watch.badge($0)) } } header: { Text(group.title) }
                 }
                 Section("Websites") {
                     ForEach(app.sites) { item in
@@ -152,13 +184,27 @@ struct PadLayout: View {
         } detail: {
             // One branch each, so every section keeps its own screens.
             switch window.section {
-            case .today: SectionStack(section: .today)
+            case .today, .more: SectionStack(section: .today)
             case .reports: SectionStack(section: .reports)
             case .revenue: SectionStack(section: .revenue)
             case .visitors: SectionStack(section: .visitors)
+            default: SectionStack(section: window.section).id(window.section)
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .onAppear(perform: moveToSidebar)
+        .onChange(of: window.section, moveToSidebar)
+    }
+
+    /// A window that got wide has the screens behind "More" in its sidebar.
+    private func moveToSidebar() {
+        guard window.section == .more else { return }
+        var path = window.paths[.more] ?? []
+        window.paths[.more] = []
+        guard case .place(let place)? = path.first else { return window.section = watch.places(in: .website).first ?? .today }
+        path.removeFirst()
+        window.paths[place] = path
+        window.section = place
     }
 }
 
@@ -180,7 +226,7 @@ struct SectionStack: View {
                 .navigationTitle(width == .compact ? site.website.name : String(localized: section.title))
                 .navigationBarTitleDisplayMode(width == .compact ? .inline : .automatic)
                 .toolbar { if width == .compact { siteMenu } }
-                .modifier(PeriodControls(isShown: section != .today, hasChart: section == .reports || section == .revenue))
+                .modifier(PeriodControls(isShown: [.reports, .revenue, .visitors].contains(section), hasChart: section == .reports || section == .revenue))
                 .navigationDestination(for: Route.self) { route in
                     // A split view shows these outside the stack, without what the stack was given.
                     destination(route)
@@ -212,6 +258,8 @@ struct SectionStack: View {
         case .reports: ReportsScreen()
         case .revenue: RevenueScreen()
         case .visitors: VisitorsScreen()
+        case .more: MoreScreen()
+        default: PlaceScreen(place: section)
         }
     }
 
@@ -224,9 +272,16 @@ struct SectionStack: View {
         case .funnel(let funnel, let filters): FunnelScreen(funnel: funnel, filters: filters).modifier(PeriodControls(route: filters)).navigationBarTitleDisplayMode(.inline)
         case .payments(let filters): PaymentsScreen(filters: filters, isFromToday: section == .today).modifier(PeriodControls(isShown: section != .today, route: filters)).navigationBarTitleDisplayMode(.inline)
         case .visitor(let id, let name): VisitorScreen(id: id, name: name)
-        case .keywords: KeywordsScreen().modifier(PeriodControls(hasFilters: false)).navigationBarTitleDisplayMode(.inline)
-        case .social: SocialScreen().modifier(PeriodControls(hasFilters: false)).navigationBarTitleDisplayMode(.inline)
-        case .crawlers: CrawlersScreen().modifier(PeriodControls(hasFilters: false)).navigationBarTitleDisplayMode(.inline)
+        case .place(let place): PlaceScreen(place: place).navigationBarTitleDisplayMode(.inline)
+        case .attention: AttentionScreen().navigationBarTitleDisplayMode(.inline)
+        case .test(let key, let name): TestScreen(key: key, name: name).navigationBarTitleDisplayMode(.inline)
+        case .form(let id, let name): FormScreen(id: id, name: name).navigationBarTitleDisplayMode(.inline)
+        case .profit: ProfitScreen().modifier(PeriodControls()).navigationBarTitleDisplayMode(.inline)
+        case .retention: RetentionScreen().navigationBarTitleDisplayMode(.inline)
+        case .failedPayments: FailedPaymentsScreen().modifier(PeriodControls()).navigationBarTitleDisplayMode(.inline)
+        case .traced: TracedScreen().modifier(PeriodControls(hasFilters: false)).navigationBarTitleDisplayMode(.inline)
+        case .aiPages: AIPagesScreen().modifier(PeriodControls(hasFilters: false)).navigationBarTitleDisplayMode(.inline)
+        case .noteEffect(let note): NoteEffectScreen(note: note).navigationBarTitleDisplayMode(.inline)
         }
     }
 

@@ -1,8 +1,10 @@
 # OpenRev for iPhone and iPad
 
-A native app for your OpenRev. It answers "how is today going, and where did that sale come from" in a few seconds, and has the dashboard's reports a tap further.
+A native app for your OpenRev. It answers "how is today going, and where did that sale come from" in a few seconds, and has the dashboard's reports a tap further: revenue and profit, whether customers stay, A/B tests, forms, speed and the health of your website.
 
-It needs iOS 17 or later and an OpenRev 0.2.0 or later. Scanning a code to sign in needs a server with `POST /api/v1/pair`; older ones work with an address and a token. Without a server, choose the demo.
+It changes two things only, each after a question: it stops a test, and turns a feature flag on or off. That takes an owner or admin of the website, who ticked "May stop tests and turn flags on or off" when pairing the device. Everything else is set up in the dashboard.
+
+It needs iOS 17 or later and an OpenRev 0.2.0 or later. Scanning a code to sign in needs a server with `POST /api/v1/pair`; older ones work with an address and a token. A screen that your server is too old for isn't listed. Without a server, choose the demo.
 
 ## Run it
 

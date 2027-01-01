@@ -32,6 +32,13 @@ public struct Origin: Decodable, Sendable, Hashable {
         browser = c.text(.browser)
         os = c.text(.os)
     }
+
+    public var isAd: Bool { Channels.isAd(channel) }
+}
+
+public enum Channels {
+    /// The channels whose visits were paid for. The same as in the dashboard.
+    public static func isAd(_ channel: String?) -> Bool { ["Paid Search", "Paid Social", "Paid Other", "Display"].contains(channel ?? "") }
 }
 
 public struct Visitor: Decodable, Sendable, Hashable, Identifiable {

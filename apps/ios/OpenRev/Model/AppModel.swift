@@ -11,7 +11,11 @@ import WidgetKit
     /// Websites whose revenue this person can't see. Learned from answers, and kept so screens don't jump at the next start.
     private(set) var withoutRevenue: Set<String>
 
+    /// Decided tests whose result someone has looked at here. Today tells of the others.
+    private(set) var openedTests: Set<String>
+
     private let defaults: UserDefaults
+    private static let openedTestsKey = "openedTests"
     private static let withoutRevenueKey = "withoutRevenue"
 
     /// The website a new window starts with. iOS restores the windows it knows, but not always.
@@ -24,6 +28,7 @@ import WidgetKit
         self.store = store
         self.defaults = defaults
         withoutRevenue = Set(defaults.stringArray(forKey: Self.withoutRevenueKey) ?? [])
+        openedTests = Set(defaults.stringArray(forKey: Self.openedTestsKey) ?? [])
         store.forgetKeysOfAnEarlierInstallation()
         accounts = store.load()
         listSites()
@@ -125,6 +130,12 @@ import WidgetKit
             changed()
             if answer.isComplete { await store.forgetAnswers(of: missing, in: account) }
         }
+    }
+
+    func opened(_ test: SiteTest) {
+        guard test.isNews(), !openedTests.contains(test.id) else { return }
+        openedTests.insert(test.id)
+        defaults.set(Array(openedTests), forKey: Self.openedTestsKey)
     }
 
     // MARK: Revenue

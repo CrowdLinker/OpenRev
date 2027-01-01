@@ -46,7 +46,7 @@ MADE FOR IPAD TOO
 A sidebar with all your websites, reports side by side, keyboard shortcuts, and several windows at once.
 
 CONNECT IN A MINUTE
-Scan the code your OpenRev shows under Account, or type its address and a token. The app only shows your reports: it never changes them.
+Scan the code your OpenRev shows under Account, or type its address and a token. The app shows your reports. The only things it can change are A/B tests and feature flags: owners and admins can stop a test, or turn a flag on and off.
 
 ALL YOUR WEBSITES
 Connect more than one OpenRev and switch between websites with a tap. Every website keeps its own currency and time zone.
