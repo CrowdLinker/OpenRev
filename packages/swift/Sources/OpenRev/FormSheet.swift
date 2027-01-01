@@ -232,6 +232,7 @@ private struct FormQuestion: View {
                 }
                 .buttonStyle(NextStyle())
                 .disabled(answer == nil)
+                .compositingGroup() // the button pales as one, not its text on top of that
                 .opacity(answer == nil ? 0.45 : 1)
             }
             .buttonStyle(.plain)
