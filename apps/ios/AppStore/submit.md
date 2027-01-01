@@ -108,7 +108,7 @@ Apple needs some time for each. Then point at a video and choose its **poster fr
 
 To make them again, for a new look: change [film](film) and push, download what the workflow "iOS videos" filmed, and run `node apps/ios/scripts/store-previews.mjs` with its folder.
 
-**Header and Search Results**, optional, and only shown by iOS and iPadOS 27: [`header.png`](header.png), 5244 × 2950, as the universal picture for both places. Look at App Store Connect's preview before you save, because Apple crops it. It can be added or changed without a new version.
+**Header and Search Results**, its own tab beside **App Previews and Screenshots**. Optional, and only shown by iOS and iPadOS 27. The same picture goes into both places: [`header.png`](header.png), 5244 × 2950. Look at App Store Connect's preview before you save, because Apple crops it. It can be added or changed without a new version.
 
 `node apps/ios/scripts/store-header.mjs` makes it from the large iPhone's pictures.
 
