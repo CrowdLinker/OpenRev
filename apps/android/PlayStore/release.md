@@ -24,7 +24,9 @@ You need a computer with a terminal and Java. `keytool -help` tells whether it's
 
 ## 2. Give it to GitHub, once
 
-In the repository: **Settings**, **Environments**, **New environment**, `google-play`.
+Do this in the repository that the app is released from.
+
+There: **Settings**, **Environments**, **New environment**, `google-play`.
 
 1. **Required reviewers**: tick it and add yourself, so each signing waits for your OK.
 2. **Deployment branches and tags**: Selected branches and tags, add `android-app` and `main`.
