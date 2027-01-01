@@ -526,6 +526,7 @@ owners and admins, and viewers if the website's settings let them. Every other k
 
 The answers don't say a visitor's name or email address. One in a page's address reads `[email]`, as on share links. But recordings and
 pictures show the page as it was, so a name in its text is there too, unless you [hide it](../features/session-replay.md#what-is-hidden).
+The list of pages from `/heatmaps` shows their addresses as they are, also an email address in one, as you need the exact `path` to ask for a page.
 Answers say `Cache-Control: no-store`: please keep nothing.
 
 ### `GET /recordings`
@@ -564,7 +565,7 @@ nobody looked at the page on one, the device with the most page views. `data` ha
 The picture of a page, compressed with gzip.
 
 Parts and pictures are made in visitors' browsers, and anyone can send a made-up one. Never show one as a page. The apps use the
-same player as the dashboard, which takes out everything that could run.
+[same player](player.md) as the dashboard, which takes out everything that could run.
 
 ## Crawlers
 
