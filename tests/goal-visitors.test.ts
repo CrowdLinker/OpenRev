@@ -30,8 +30,8 @@ async function fill(db: Database, now: number, visits: Visit[], settings = "{}")
   for (const [visitor, country, ...events] of visits) {
     const session = `visit-${++n}`;
     const at = (days: number) => Math.round(now - days * DAY);
-    await db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel, country, pageviews) VALUES (?, ?, ?, ?, ?, 'Direct', ?, 1)", [
-      session, ID, visitor, at(events[0][0]), at(events.at(-1)![0]), country,
+    await db.run("INSERT INTO sessions (id, site_id, visitor_id, started_at, last_seen_at, channel, country, pageviews, goals) VALUES (?, ?, ?, ?, ?, 'Direct', ?, 1, ?)", [
+      session, ID, visitor, at(events[0][0]), at(events.at(-1)![0]), country, events.filter(([, what]) => !what.startsWith("/")).length,
     ]);
     for (const [days, what] of events) {
       const page = what.startsWith("/");

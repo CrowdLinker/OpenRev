@@ -217,7 +217,7 @@ export async function retentionReport(db: Database, q: StatsQuery, group: Retent
 
   // A campaign can be filtered by its tag or by its name at the ad platform, as in Profit.
   const { own, others } = splitFilters(q.filters);
-  const f = sessionFilterSql(others);
+  const f = sessionFilterSql(db, others);
   const accounts = await adAccounts(db, q.site.id);
   const { named } = adNaming(accounts, accounts.length ? await adNames(db, q.site.id) : new Map());
   type Visit = { id: string; channel: string | null; source: string | null; campaign: string | null; meta: string | null; ad_platform: AdPlatform | null; campaign_id: string | null };

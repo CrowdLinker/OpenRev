@@ -111,7 +111,7 @@ export function valueCondition(column: string, f: Filter): SqlPart {
 }
 
 /** WHERE fragment applying filters to a sessions alias. */
-export function sessionFilterSql(filters: Filter[], alias = "s"): SqlPart {
+export function sessionFilterSql(db: Database, filters: Filter[], alias = "s"): SqlPart {
   const parts: string[] = [];
   const params: SqlValue[] = [];
   for (const f of filters) {
@@ -125,7 +125,10 @@ export function sessionFilterSql(filters: Filter[], alias = "s"): SqlPart {
       const positive: Filter = { ...f, op: f.op === "is_not" ? "is" : f.op === "not_contains" ? "contains" : f.op };
       const c = valueCondition(column, positive);
       const negate = f.op === "is_not" || f.op === "not_contains";
-      parts.push(`${negate ? "NOT " : ""}EXISTS (SELECT 1 FROM events fe WHERE fe.session_id = ${alias}.id AND fe.type = '${type}' AND ${c.sql})`);
+      // Most visits reach no goal, and say so themselves: then SQLite needn't look at their events. PostgreSQL joins the
+      // two tables instead, and this would mislead its planner: on a big website, the funnel took four times as long.
+      const some = f.dim === "goal" && db.dialect === "sqlite" ? `${alias}.goals > 0 AND ` : "";
+      parts.push(`${negate ? "NOT " : ""}EXISTS (SELECT 1 FROM events fe WHERE ${some}fe.session_id = ${alias}.id AND fe.type = '${type}' AND ${c.sql})`);
       params.push(...c.params);
     }
   }
@@ -231,7 +234,7 @@ export interface OverviewMetrics {
 }
 
 async function overviewFor(db: Database, q: StatsQuery, from: number, to: number): Promise<OverviewMetrics> {
-  const f = sessionFilterSql(q.filters);
+  const f = sessionFilterSql(db, q.filters);
   const hasFilters = q.filters.length > 0;
   const attr = attributionColumn(q.site, q.attribution);
   // Days whose raw rows are gone, or too many to read, come from the daily totals.
@@ -360,7 +363,7 @@ export async function timeseries(db: Database, q: StatsQuery, interval?: Interva
   // With filters the chart starts where the raw rows do: zeros before that would read as days without visits.
   if (q.filters.length) q = rawWindow(q);
   const plan = planBuckets(q.site.timezone, q.range.from, q.range.to, interval);
-  const f = sessionFilterSql(q.filters);
+  const f = sessionFilterSql(db, q.filters);
   const attr = attributionColumn(q.site, q.attribution);
   const hasFilters = q.filters.length > 0;
 
@@ -459,7 +462,7 @@ export interface ChannelPoint {
 export async function channelTimeseries(db: Database, q: StatsQuery, interval: Exclude<Interval, "hour"> = "day"): Promise<ChannelPoint[]> {
   if (q.filters.length) q = rawWindow(q);
   const plan = planBuckets(q.site.timezone, q.range.from, q.range.to, interval);
-  const f = sessionFilterSql(q.filters);
+  const f = sessionFilterSql(db, q.filters);
   const split = q.filters.length ? null : splitRange(q.site, q.range.from, q.range.to);
   const range = [q.site.id, q.range.from, q.range.to];
   const lists = await Promise.all([
@@ -547,6 +550,18 @@ function withoutEmailRows(rows: BreakdownRow[]): BreakdownRow[] {
   return [...merged.values()];
 }
 
+/** A visit can begin a little after its first page, or end a little before its last: when the database was busy, pages can be stored out of order. */
+const LATE = 60 * 60 * 1000;
+
+/**
+ * Whether the page report takes the visits that fit the filters first, and then their pages. That reads far less than
+ * looking up the visit of every page. Two cases are better off the other way round: a filter that picks pages, which
+ * leaves few to look up, and a short range long ago, as this goes through all visits since the range began. PostgreSQL
+ * finds the best order by itself.
+ */
+const visitsFirst = (db: Database, { filters, range }: StatsQuery, now = Date.now()) =>
+  db.dialect === "sqlite" && filters.length > 0 && !filters.some((f) => f.dim === "page" && (f.op === "is" || f.op === "contains")) && now - range.from <= 10 * (range.to - range.from);
+
 /** How long before the goal a page may have been seen. */
 const BEFORE_GOAL = 30 * 24 * 60 * 60 * 1000;
 /** More pages than any list shows. A website can have an address of its own for each visitor. */
@@ -570,7 +585,7 @@ export function goalOfPages(q: StatsQuery, dim: Dimension): string | null {
  * in which they reached it, and `pages` only picks the rows.
  */
 function peopleBeforeGoal(db: Database, q: StatsQuery, goal: string, pages: SqlPart) {
-  const f = sessionFilterSql(q.filters.filter((x) => x.dim in SESSION_DIMENSIONS));
+  const f = sessionFilterSql(db, q.filters.filter((x) => x.dim in SESSION_DIMENSIONS));
   // CROSS JOIN and COALESCE make SQLite take the people first, and then each one's pages by their own index. Without
   // them it reads every event of the website, which is too much for D1.
   return db.all<{ value: string; people: number }>(
@@ -599,7 +614,7 @@ export async function breakdown(
   const limit = clampInt(opts.limit, 10, 1, 1000);
   if (q.filters.length) q = rawWindow(q);
   const split = q.filters.length ? null : splitRange(q.site, q.range.from, q.range.to);
-  const f = sessionFilterSql(q.filters);
+  const f = sessionFilterSql(db, q.filters);
   const attr = attributionColumn(q.site, q.attribution);
   const base = [q.site.id, q.range.from, q.range.to];
   // Without revenue, payments aren't read at all: no rows that only payments brought in, no ordering by revenue.
@@ -700,14 +715,26 @@ export async function breakdown(
       ? pageFilter.map((x) => valueCondition("e.path", x)).reduce((acc, c) => ({ sql: acc.sql + " AND " + c.sql, params: [...acc.params, ...c.params] }), { sql: "", params: [] as SqlValue[] })
       : { sql: "", params: [] as SqlValue[] };
     const needsJoin = q.filters.length > 0;
+    // CROSS JOIN, `+ 0`, `|| ''` and COALESCE keep SQLite on the order and the indexes that are meant here.
+    const seen = visitsFirst(db, q)
+      ? {
+          from: `sessions s CROSS JOIN events e
+       WHERE s.site_id = ? AND s.last_seen_at >= ? AND s.started_at + 0 < ?${f.sql}
+         AND e.session_id = s.id AND e.site_id || '' = ? AND COALESCE(e.type, '') = 'pageview' AND e.ts + 0 >= ? AND e.ts + 0 < ?`,
+          params: [q.site.id, q.range.from - LATE, q.range.to + LATE, ...f.params, ...base],
+        }
+      : {
+          from: `events e ${needsJoin ? "JOIN sessions s ON s.id = e.session_id" : ""}
+       WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ? AND e.ts < ?${needsJoin ? f.sql : ""}`,
+          params: [...base, ...(needsJoin ? f.params : [])],
+        };
     const visitors = split ? await valueTotals(db, q.site, split, dim) : await db.all<Record<string, unknown>>(
       `SELECT e.path AS value, COUNT(DISTINCT e.visitor_id) AS visitors, COUNT(*) AS pageviews
-       FROM events e ${needsJoin ? "JOIN sessions s ON s.id = e.session_id" : ""}
-       WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ? AND e.ts < ?${needsJoin ? f.sql : ""}${pf.sql}
+       FROM ${seen.from}${pf.sql}
        GROUP BY e.path
        ORDER BY visitors DESC
        LIMIT 1000`,
-      [...base, ...(needsJoin ? f.params : []), ...pf.params],
+      [...seen.params, ...pf.params],
     );
     for (const v of visitors) {
       const r = get(String(v.value ?? ""));
@@ -745,10 +772,10 @@ export async function breakdown(
     const goal = opts.goalVisitors ? goalOfPages(q, dim) : null;
     if (goal !== null) {
       // A page that they only saw in an earlier visit has no row yet.
-      const seen = await peopleBeforeGoal(db, q, goal, pf);
-      for (const v of seen) get(String(v.value ?? "")).goal_visitors = n(v.people);
+      const before = await peopleBeforeGoal(db, q, goal, pf);
+      for (const v of before) get(String(v.value ?? "")).goal_visitors = n(v.people);
       // Past the limit, nobody knows whether it's none or a few.
-      if (seen.length < GOAL_PAGES) for (const r of rows.values()) r.goal_visitors ??= 0;
+      if (before.length < GOAL_PAGES) for (const r of rows.values()) r.goal_visitors ??= 0;
     }
   } else {
     // goal / outbound: events by name
@@ -777,7 +804,9 @@ export async function breakdown(
       // Payments by visitors who completed each goal in the range, each payment once per goal. Starting from the
       // range's payments and looking up each payer's goals (events_visitor) keeps this cheap: joining a subquery of
       // distinct (goal, visitor) pairs instead made SQLite read every payment in the range once per pair, which on
-      // D1 is enough to overload the database.
+      // D1 is enough to overload the database. CROSS JOIN and COALESCE keep it that way with filters too.
+      // PostgreSQL finds that order by itself, and COALESCE would only hide the type from its indexes.
+      const type = db.dialect === "sqlite" ? "COALESCE(e.type, '')" : "e.type";
       const revenue = await db.all<Record<string, unknown>>(
         `SELECT x.name AS value, SUM(x.revenue) AS revenue, SUM(x.is_payment) AS payments, SUM(x.is_new) AS new_payments, SUM(x.is_new * x.revenue) AS new_revenue, COUNT(DISTINCT x.paying) AS customers
          FROM (
@@ -785,12 +814,13 @@ export async function breakdown(
                   CASE WHEN p.type <> 'refund' THEN 1 ELSE 0 END AS is_payment, CASE WHEN p.type = 'new' THEN 1 ELSE 0 END AS is_new,
                   ${PAYING} AS paying
            FROM payments p
-           JOIN events e ON e.site_id = p.site_id AND e.visitor_id = p.visitor_id AND e.type = 'goal' AND e.ts >= ? AND e.ts < ?
+           CROSS JOIN events e
            ${needsJoin ? "JOIN sessions s ON s.id = e.session_id" : ""}
-           WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ? AND p.visitor_id IS NOT NULL${needsJoin ? f.sql : ""}
+           WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ? AND p.visitor_id IS NOT NULL
+             AND e.site_id = p.site_id AND e.visitor_id = p.visitor_id AND ${type} = 'goal' AND e.ts >= ? AND e.ts < ?${needsJoin ? f.sql : ""}
          ) x
          GROUP BY x.name`,
-        [q.range.from, q.range.to, ...base, ...(needsJoin ? f.params : [])],
+        [...base, q.range.from, q.range.to, ...(needsJoin ? f.params : [])],
       );
       for (const v of revenue) {
         const r = get(String(v.value ?? ""));
@@ -870,7 +900,7 @@ export async function goalProperties(db: Database, q: StatsQuery, goal: string) 
     const split = splitRange(q.site, q.range.from, q.range.to);
     if (split) return goalPropertyTotals(db, q.site, split, goal);
   }
-  const f = sessionFilterSql(q.filters);
+  const f = sessionFilterSql(db, q.filters);
   const rows = await db.all<{ props: string | null; visitor_id: string }>(
     `SELECT e.props, e.visitor_id FROM events e JOIN sessions s ON s.id = e.session_id
      WHERE e.site_id = ? AND e.type = 'goal' AND e.name = ? AND e.ts >= ? AND e.ts < ?${f.sql}
@@ -1073,7 +1103,7 @@ export async function listVisitors(
   const offset = clampInt(opts.offset, 0, 0, 1_000_000);
   // Customers keep all their visits. Of other visitors, only some old visits are left.
   if (!(opts.customersOnly && includesRevenue(q))) q = rawWindow(q);
-  const f = sessionFilterSql(q.filters);
+  const f = sessionFilterSql(db, q.filters);
   const extraParams: SqlValue[] = [];
   let extra = "";
   if (opts.search) {
@@ -1193,12 +1223,12 @@ function stepCondition(step: FunnelStep, alias: string): SqlPart {
  * One CTE per step (s0, s1...) with the visitors who reached it and when. Without revenue, the funnel stops before its
  * first payment step: that step counts customers, and every later step only visitors who paid.
  */
-export function funnelVisitors(q: StatsQuery, steps: FunnelStep[]): { steps: FunnelStep[]; ctes: string[]; params: SqlValue[] } {
+export function funnelVisitors(db: Database, q: StatsQuery, steps: FunnelStep[]): { steps: FunnelStep[]; ctes: string[]; params: SqlValue[] } {
   steps = steps.slice(0, 10);
   const withRevenue = includesRevenue(q);
   if (!withRevenue && steps.some((s) => s.type === "payment")) steps = steps.slice(0, steps.findIndex((s) => s.type === "payment"));
   q = rawWindow(q);
-  const f = sessionFilterSql(q.filters);
+  const f = sessionFilterSql(db, q.filters);
   const ctes: string[] = [];
   const params: SqlValue[] = [];
   steps.forEach((step, i) => {
@@ -1233,7 +1263,7 @@ export function funnelVisitors(q: StatsQuery, steps: FunnelStep[]): { steps: Fun
 /** Visitors at each step, and what they paid. */
 export async function funnelResults(db: Database, q: StatsQuery, all: FunnelStep[]) {
   q = rawWindow(q);
-  const { steps, ctes, params } = funnelVisitors(q, all);
+  const { steps, ctes, params } = funnelVisitors(db, q, all);
   if (!steps.length) return [];
   const withRevenue = includesRevenue(q);
   const selects = steps
@@ -1268,7 +1298,7 @@ export async function listPayments(db: Database, q: StatsQuery, opts: { limit?: 
   const limit = clampInt(opts.limit, 50, 1, 200);
   const offset = clampInt(opts.offset, 0, 0, 1_000_000);
   const attr = attributionColumn(q.site, q.attribution);
-  const f = sessionFilterSql(q.filters);
+  const f = sessionFilterSql(db, q.filters);
   const rows = await db.all<Record<string, unknown>>(
     `SELECT p.*, s.id AS visit_id, s.source, s.channel, s.referrer_domain, s.country, s.city, s.device, s.utm_campaign, v.name AS visitor_name, v.image AS visitor_image
      FROM payments p
@@ -1285,7 +1315,7 @@ export async function listPayments(db: Database, q: StatsQuery, opts: { limit?: 
 /** Customers acquired in the range, grouped by first-touch source, with lifetime value to date. Filters apply to that first session. */
 export async function customerLtv(db: Database, q: StatsQuery, groupBy: "source" | "channel" | "country" | "utm_campaign" = "source") {
   const col = groupBy === "channel" ? "s.channel" : groupBy === "country" ? "s.country" : groupBy === "utm_campaign" ? "s.utm_campaign" : "s.source";
-  const f = sessionFilterSql(q.filters);
+  const f = sessionFilterSql(db, q.filters);
   const rows = await db.all<Record<string, unknown>>(
     `WITH c AS (
        SELECT COALESCE(p.visitor_id, p.customer_id, p.email, p.id) AS ck,

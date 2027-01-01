@@ -263,7 +263,7 @@ export async function profitReport(db: Database, q: StatsQuery, group: ProfitGro
   // The same way for costs and payments.
   const { own, others } = splitFilters(q.filters);
   const unmatched = [...new Set(others.map((x) => x.dim as string))];
-  const f = sessionFilterSql(others);
+  const f = sessionFilterSql(db, others);
   const join = others.length ? "JOIN" : "LEFT JOIN";
   const span = costSpan(q.site.timezone, q.range, now);
   const accounts = await adAccounts(db, q.site.id);

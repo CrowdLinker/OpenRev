@@ -77,12 +77,12 @@ export async function failedReport(db: Database, q: StatsQuery, group: FailedGro
   if (!includesRevenue(q)) throw new Error("This report is only for viewers who see revenue");
   const now = opts.now ?? Date.now();
   const attr = attributionColumn(q.site, q.attribution);
-  const f = sessionFilterSql(q.filters);
+  const f = sessionFilterSql(db, q.filters);
   const column = group;
   const sites: SqlValue[] = [q.site.id, handSiteId(q.site.id)];
 
   // The visit can be gone: the row then still says where it came from, also to these filters. The others need the visit.
-  const ofVisit = sessionFilterSql(q.filters.filter((x) => !(x.dim in GROUPS)));
+  const ofVisit = sessionFilterSql(db, q.filters.filter((x) => !(x.dim in GROUPS)));
   const ofRow = q.filters.filter((x) => x.dim in GROUPS).map((x) => valueCondition(`(CASE WHEN s.id IS NOT NULL THEN s.${x.dim} ELSE x.${GROUPS[x.dim as FailedGroup]} END)`, x));
   const from = `FROM failed_payments x LEFT JOIN sessions s ON s.id = x.${attr} AND s.site_id = x.site_id
      WHERE x.site_id = ? AND x.first_failed_at >= ? AND x.first_failed_at < ? AND x.first_failed_at <= ? AND x.counts = 1${ofVisit.sql}${ofRow.map((c) => ` AND ${c.sql}`).join("")}`;
