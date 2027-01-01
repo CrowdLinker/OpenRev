@@ -56,6 +56,7 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`the phone
     });
     await context.route(/^https?:/, async (route) => {
       requests.push({ url: route.request().url(), headers: await route.request().allHeaders() });
+      if (route.request().url().endsWith("broken.png")) return route.fulfill({ status: 404 });
       await route.fulfill({ status: 200, contentType: "image/svg+xml", headers: { "Set-Cookie": "seen=1" }, body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>' });
     });
     // No address, as an app loads it: nothing it does can be on the same origin as anything.
@@ -144,18 +145,28 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`the phone
           tag("img", { src: "https://shop.example.com/a.png", onload: "top.hacked = 1", crossorigin: "use-credentials", referrerpolicy: "unsafe-url" }),
           tag("img", { src: "https://stats.example.com/api/v1/recordings" }),
           tag("img", { src: "http://shop.example.com/plain.png" }),
+          tag("script", { src: "https://evil.example.com/x.js" }),
+          tag("img", { src: "https://shop.example.com/broken.png", onerror: "top.hacked = 1" }),
+          tag("svg", { onload: "top.hacked = 1" }),
           tag("iframe", { src: "https://evil.example.com/", srcdoc: "<script>top.hacked = 1</script>" }),
-          tag("a", { href: "javascript:top.hacked = 1", id: "link" }, text("Click")),
-          tag("form", { action: "https://evil.example.com/" }, tag("input", { autofocus: "" })),
+          tag("object", { data: "https://evil.example.com/" }),
+          tag("a", { href: "javascript:top.hacked = 1", id: "link", target: "_top", style: "position:absolute;inset:0" }, text("Click")),
+          tag("form", { action: "https://evil.example.com/", id: "form" }, tag("input", { autofocus: "", name: "a" }), tag("button", { type: "submit", formaction: "https://evil.example.com/" }, text("Send"))),
           tag("div", { style: "background: url(https://cdn.example.com/b.png); width: 50px; height: 50px" }),
           tag("meta", { "http-equiv": "refresh", content: "0;url=https://evil.example.com/" }),
         ),
       ),
     );
     await page.waitForSelector(".time");
-    await vi.waitFor(() => expect(requests.map((r) => r.url).sort()).toEqual(["https://cdn.example.com/b.png", "https://shop.example.com/a.png"]));
+    await vi.waitFor(() => expect(requests.map((r) => r.url).sort()).toEqual(["https://cdn.example.com/b.png", "https://shop.example.com/a.png", "https://shop.example.com/broken.png"]));
+    // Links go nowhere, a form isn't sent, and a tap on the page only stops and starts the player.
+    await frame().evaluate(() => {
+      for (const el of document.querySelectorAll<HTMLElement>("a, button")) el.click();
+      document.querySelector("form")!.submit();
+    });
+    await page.tap(".stage", { position: { x: 195, y: 200 } });
     await page.waitForTimeout(500);
-    expect(requests).toHaveLength(2);
+    expect(requests).toHaveLength(3);
     for (const { headers } of requests) expect([headers.referer, headers.cookie, headers.origin]).toEqual([undefined, undefined, undefined]);
     expect(told.map((t) => t.type)).toEqual(["ready", "file"]);
     expect(await page.evaluate(() => "hacked" in window)).toBe(false);
@@ -182,6 +193,14 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`the phone
         const frame = doc.createElement("iframe");
         frame.src = "https://evil.example.com/";
         doc.body.append(frame);
+        const link = doc.createElement("a");
+        link.href = "javascript:top.hacked = 1";
+        doc.body.append(link);
+        link.click();
+        const form = doc.createElement("form");
+        form.action = "https://evil.example.com/";
+        doc.body.append(form);
+        form.submit();
       }
     });
     const calls = await page.evaluate(async () => {

@@ -19,14 +19,16 @@ A recording is made in a visitor's browser, and anyone can send a made-up one. S
 - **Nothing in a recording runs.** Only known elements and attributes are drawn, in a frame without scripts. The file's own
   policy allows one script, its own, and no connections.
 - **One thing does leave the phone:** recorded pages take pictures, styles and fonts from your website and from others that it
-  uses, such as a font service. Those servers see the phone's IP address. They don't see which page or app asks, and get no cookies
-  from it. Only `https` addresses are loaded, and none of your own OpenRev. Say this in the app's privacy policy.
+  uses, such as a font service. Those servers see the phone's IP address and what kind of device it is, as when somebody opens the
+  website. The page sends them no referrer and no cookies. Only `https` addresses are loaded, and none of your own OpenRev. Say this
+  in the app's privacy policy.
 
 ## What the app's web view has to do
 
 - Load the file without a base address, so that the page has nothing in common with any website.
 - Take messages only from the main frame.
 - Refuse every navigation and every new window after the first load.
+- On Android, turn off the `X-Requested-With` header: some versions of the web view tell every server the app's name in it.
 - Allow no cookies, no storage and no access to files, and store nothing of a recording on the phone.
 
 It needs Chrome 90 (Android System WebView) or Safari 16.4 (iOS 16.4). An older one never gets to `ready`: when that doesn't come
