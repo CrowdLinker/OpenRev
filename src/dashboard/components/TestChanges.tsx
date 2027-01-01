@@ -55,7 +55,9 @@ export function TestChanges({ test, report, line, path, canEdit }: { test: TestI
   const { changes, checked } = test.config;
   const draft = test.status === "draft";
   if (test.kind !== "test" || (!changes && !(draft && canEdit))) return null;
-  const visits = report ? report.late + report.versions.reduce((sum, v) => sum + v.visitors, 0) : 0;
+  const late = report?.late ?? 0;
+  // Late ones are visits. Where the versions count visitors, a share of the two would be wrong.
+  const visits = report?.counts === "visits" ? late + report.versions.reduce((sum, v) => sum + v.visitors, 0) : 0;
   return (
     <Card className="space-y-4 p-5">
       <div>
@@ -70,9 +72,10 @@ export function TestChanges({ test, report, line, path, canEdit }: { test: TestI
           {draft && <p className="text-sm text-zinc-500">{checked === null ? "Nobody has looked at it in both sizes yet. Open the page, then choose Phone and Laptop at the bottom. After that, the test can start." : "Someone has looked at it on the page, in the size of a phone and of a laptop. The test can start."}</p>}
         </div>
       )}
-      {changes && visits > 0 && (
+      {/* When there are many, the result says so itself. */}
+      {changes && late > 0 && !report!.late_many && (
         <p className="text-sm text-zinc-500">
-          In {pct(report!.late / visits, 1)} of the visits ({num(report!.late, false)}), the versions came too late, so they saw the original and don't count.
+          In {num(late, false)} {late === 1 ? "visit" : "visits"}{visits ? ` (${pct(late / visits, 1)})` : ""}, the versions came too late. They showed the original and don't count.
         </p>
       )}
       {!draft && test.status !== "ended" && canEdit && (

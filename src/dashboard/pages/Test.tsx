@@ -35,7 +35,12 @@ export function TestPage({ id }: { id: string }) {
   useEffect(() => {
     const look = () => document.visibilityState === "visible" && reload();
     document.addEventListener("visibilitychange", look);
-    return () => document.removeEventListener("visibilitychange", look);
+    // With two windows side by side, this one was visible all the time.
+    window.addEventListener("focus", look);
+    return () => {
+      document.removeEventListener("visibilitychange", look);
+      window.removeEventListener("focus", look);
+    };
   }, [reload]);
   // What's in the dialog must be what they've read, so it closes when the test has changed.
   const version = data?.test.updated_at;

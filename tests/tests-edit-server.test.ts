@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
 import { buildSync } from "esbuild";
-import { chromium } from "playwright-core";
+import { chromium, type Browser } from "playwright-core";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import { createSession, SESSION_COOKIE } from "../src/server/services/auth";
@@ -37,8 +37,9 @@ describe.skipIf(!CHROME && !process.env.CI)("a test without a developer", () => 
     });
     await new Promise<void>((resolve) => shop.listen(0, "localhost", resolve));
     const page = `http://localhost:${(shop.address() as AddressInfo).port}/pricing`;
-    const browser = await chromium.launch({ executablePath: CHROME, args: ["--no-sandbox"] });
+    let browser: Browser | undefined;
     try {
+      browser = await chromium.launch({ executablePath: CHROME, args: ["--no-sandbox"] });
       const call = async (method: string, path = "", body?: unknown) => {
         const res = await fetch(`${base}/api/sites/site/tests${path}`, { method, headers: { Origin: base, Cookie: cookie, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
         const json = (await res.json()) as any;
@@ -87,7 +88,7 @@ describe.skipIf(!CHROME && !process.env.CI)("a test without a developer", () => 
       expect(new Set(saw).size).toBe(2);
       expect((await call("GET", `/${id}`)).test.wrong).toBe(0);
     } finally {
-      await browser.close();
+      await browser?.close();
       shop.close();
       openrev.close();
       await db.close?.();
