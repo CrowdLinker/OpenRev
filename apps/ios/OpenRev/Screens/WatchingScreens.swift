@@ -305,7 +305,7 @@ struct HeatmapsScreen: View {
             } else {
                 if !all.isOn { Hint(String(localized: "Heatmaps are off now, so nothing new is measured. An owner or admin can turn them on in OpenRev under Settings → Session replay.")) }
                 Lined(items: all.pages) { page in
-                    LinkRow(route: .heatmap(path: page.path)) {
+                    LinkRow(route: .heatmap(page)) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: page.path).font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
                             Text(page.isFew ? "\(formats.count(page.views)) page views. Too few to rely on." : "\(formats.count(page.views)) page views").font(.footnote).foregroundStyle(.secondary)
@@ -320,7 +320,7 @@ struct HeatmapsScreen: View {
 
 /// One page's heatmap. Phones first, as that's what this is: pages look different on a computer.
 struct HeatmapScreen: View {
-    let path: String
+    let page: HeatmapPages.Page
     @Environment(\.site) private var site
     @Environment(\.formats) private var formats
     @Environment(WindowModel.self) private var window
@@ -356,7 +356,7 @@ struct HeatmapScreen: View {
                 WatchedView(watched: shown == trigger ? watched : nil, problem: problem).id(trigger)
             }
         }
-        .navigationTitle(Text(verbatim: path))
+        .navigationTitle(Text(verbatim: page.path))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -383,7 +383,7 @@ struct HeatmapScreen: View {
             guard shown != asked else { return }
             problem = nil
             do {
-                let found = try await site.client.watch(heatmap: path, device: asked.device, asked.scope)
+                let found = try await site.client.watch(heatmap: page, device: asked.device, asked.scope)
                 guard !Task.isCancelled else { return }
                 (watched, shown) = (found, asked)
             } catch { if let found = error as? LoadProblem, !Task.isCancelled { problem = found } }

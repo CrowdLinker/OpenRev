@@ -17,7 +17,7 @@ struct WatchingServerTests {
             return ""
         }
         #expect(await refusal { _ = try await client.load(.recordings(scope)) }.count > 20)
-        #expect(await refusal { _ = try await client.watch(heatmap: "/", device: .mobile, scope) }.count > 20)
+        #expect(await refusal { _ = try await client.watch(heatmap: JSONDecoder().decode(HeatmapPages.Page.self, from: Data(#"{"path":"/"}"#.utf8)), device: .mobile, scope) }.count > 20)
         #expect(await refusal { _ = try await client.watch(recording: "any", websiteID: "demo-lumen") }.count > 20)
     }
 

@@ -342,7 +342,7 @@ struct SectionStack: View {
         case .noteEffect(let note): NoteEffectScreen(note: note).navigationBarTitleDisplayMode(.inline)
         case .recordings(let visitor, let name): RecordingsScreen(visitor: visitor, name: name).navigationBarTitleDisplayMode(.inline)
         case .recording(let id, let name): RecordingScreen(id: id, name: name)
-        case .heatmap(let path): HeatmapScreen(path: path)
+        case .heatmap(let page): HeatmapScreen(page: page)
         // Each page its own, when one leads to the next.
         case .section(let path, let title): SectionScreen(path: path, title: title).id(path).navigationBarTitleDisplayMode(.inline)
         }

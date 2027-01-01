@@ -104,7 +104,7 @@ enum Route: Hashable {
     /// One visitor's.
     case recordings(visitor: String, name: String)
     case recording(id: String, name: String)
-    case heatmap(path: String)
+    case heatmap(HeatmapPages.Page)
     /// A page of a section that the server brings along.
     case section(SectionPath, title: String)
 }

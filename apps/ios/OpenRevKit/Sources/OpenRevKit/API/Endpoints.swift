@@ -223,8 +223,9 @@ extension Endpoint {
         .init("recordings/\(segment(id))", item("websiteId", websiteID), isKept: false)
     }
 
-    static func heatmap(_ path: String, device: VisitDevice?, _ scope: Scope) -> Endpoint where Value == WatchedHeatmap {
-        .init("heatmaps/page", scope.unfiltered.parameters + item("path", path) + item("device", device?.rawValue), isKept: false)
+    /// By the page's id, or by its path when the server sent none. Never by both.
+    static func heatmap(_ page: HeatmapPages.Page, device: VisitDevice?, _ scope: Scope) -> Endpoint where Value == WatchedHeatmap {
+        .init("heatmaps/page", scope.unfiltered.parameters + item("page", page.key) + item("path", page.key == nil ? page.path : nil) + item("device", device?.rawValue), isKept: false)
     }
 
     /// A name as one part of a path.

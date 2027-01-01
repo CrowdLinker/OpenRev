@@ -52,21 +52,39 @@ struct WatchingTests {
         #expect(!String(describing: input).contains(DemoTransport.token))
     }
 
+    private func page(_ path: String, id: String? = nil) throws -> HeatmapPages.Page {
+        try JSONDecoder().decode(HeatmapPages.Page.self, from: JSONSerialization.data(withJSONObject: ["path": path, "id": id as Any? ?? NSNull(), "page_views": 61]))
+    }
+
+    /// Newer servers name a page by an id, as email addresses in paths are hidden. Older ones only know the path.
+    @Test func asksForAHeatmapByItsID() throws {
+        func asked(_ page: HeatmapPages.Page) -> [String: String] {
+            Dictionary(Endpoint<WatchedHeatmap>.heatmap(page, device: .mobile, scope()).query.compactMap { item in item.value.map { (item.name, $0) } }) { $1 }
+        }
+        let (one, two) = (try page("/unsubscribe/[email]", id: "aZ-_1"), try page("/unsubscribe/[email]", id: "bY-_2"))
+        #expect(one.id != two.id && one.path == two.path)
+        #expect(asked(one)["page"] == "aZ-_1" && asked(one)["path"] == nil && asked(one)["device"] == "mobile")
+        for id in [nil, ""] {
+            let old = try page("/pricing", id: id)
+            #expect(old.id == "/pricing" && asked(old)["path"] == "/pricing" && asked(old)["page"] == nil)
+        }
+    }
+
     @Test func heatmaps() async throws {
         let pages = try await client.load(.heatmapPages(scope())).value
         #expect(pages.isOn && pages.pages.map(\.path) == ["/", "/pricing", "/features"])
         for page in pages.pages {
-            let map = try await client.watch(heatmap: page.path, device: .mobile, scope())
+            let map = try await client.watch(heatmap: page, device: .mobile, scope())
             #expect(map.device == .mobile && map.views.values.reduce(0, +) == page.views)
             #expect(await map.file("picture")?.isEmpty == false)
             #expect(await map.file("1") == nil)
         }
-        #expect(try await client.watch(heatmap: "/", device: .desktop, scope()).device == .desktop)
+        #expect(try await client.watch(heatmap: try page("/"), device: .desktop, scope()).device == .desktop)
         // Nobody looked at it there.
-        let none = try await client.watch(heatmap: "/features", device: .desktop, scope())
+        let none = try await client.watch(heatmap: try page("/features"), device: .desktop, scope())
         #expect(none.device == .desktop && none.views[.desktop] == 0 && none.views[.mobile] == 410)
         #expect(await none.file("picture") == nil)
-        await #expect(throws: LoadProblem.self) { try await client.watch(heatmap: "/../recordings", device: nil, scope()) }
+        await #expect(throws: LoadProblem.self) { try await client.watch(heatmap: try page("/../recordings"), device: nil, scope()) }
     }
 
     @Test func turnedOff() async throws {
@@ -88,7 +106,7 @@ struct WatchingTests {
         _ = try await client.load(.heatmapPages(scope()))
         let watched = try await client.watch(recording: "demo-recording-1", websiteID: "demo-lumen")
         _ = await watched.file("1")
-        _ = await (try client.watch(heatmap: "/", device: .mobile, scope())).file("picture")
+        _ = await (try client.watch(heatmap: try page("/"), device: .mobile, scope())).file("picture")
         _ = try? await client.load(.sections(websiteID: "demo-lumen"))
         #expect(files().isEmpty)
         #expect(await client.saved(.recordings(scope())) == nil)

@@ -86,14 +86,18 @@ public struct Recording: Decodable, Sendable, Hashable, Identifiable {
 /// The pages that have a heatmap.
 public struct HeatmapPages: Decodable, Sendable, Hashable {
     public struct Page: Decodable, Sendable, Hashable, Identifiable {
+        /// What people read. An email address in it is `[email]`, so two pages can have the same.
         public let path: String
+        /// What newer servers want to be asked with. Nil with OpenRev 0.6.0 and in the demo: then it's the path.
+        let key: String?
         public let views: Int
         /// Too few page views to rely on.
         public let isFew: Bool
-        public var id: String { path }
+        public var id: String { key ?? path }
 
         enum CodingKeys: String, CodingKey {
             case path
+            case key = "id"
             case views = "page_views"
             case isFew = "few"
         }
@@ -101,6 +105,7 @@ public struct HeatmapPages: Decodable, Sendable, Hashable {
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             path = try c.decode(String.self, forKey: .path)
+            key = c.text(.key).flatMap { $0.isEmpty ? nil : $0 }
             views = c.count(.views) ?? 0
             isFew = c.flag(.isFew)
         }
@@ -186,8 +191,8 @@ extension Client {
     }
 
     /// Without a device, the server takes phones, or where there are more page views.
-    public func watch(heatmap path: String, device: VisitDevice?, _ scope: Scope) async throws -> Watched {
-        let (data, _) = try await answer(to: .heatmap(path, device: device, scope))
+    public func watch(heatmap page: HeatmapPages.Page, device: VisitDevice?, _ scope: Scope) async throws -> Watched {
+        let (data, _) = try await answer(to: .heatmap(page, device: device, scope))
         guard let report = try? Self.decode(Report<WatchedHeatmap>.self, data) else { throw LoadProblem.unreadable }
         let map = report.data
         let views = Dictionary(uniqueKeysWithValues: VisitDevice.allCases.map { ($0, map.devices?[$0.rawValue] ?? 0) })
