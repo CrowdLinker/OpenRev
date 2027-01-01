@@ -506,7 +506,7 @@ These are for OpenRev's phone apps. They only work with the token of a phone tha
 while the box **May watch recordings and see heatmaps** was ticked. Its user must also be allowed to watch in the dashboard:
 owners and admins, and viewers if the website's settings let them. Every other key gets `403`, also one you made by hand.
 
-Nothing here has the name or email address of a visitor. Answers say `Cache-Control: no-store`: please keep nothing.
+Nothing here has the name or email address of a visitor. One in a page's address reads `[email]`, as on share links. Answers say `Cache-Control: no-store`: please keep nothing.
 
 ### `GET /recordings`
 

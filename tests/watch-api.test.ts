@@ -185,6 +185,14 @@ describe.each(DB)("recordings and heatmaps on a phone (%s)", (_name, makeDb) => 
       expect(headers.get("cache-control")).toBe("no-store");
     }
     expect((await call(phone.ann, "/recordings/nothing")).status).toBe(404);
+    // Nor in a page's address, a goal or a link.
+    await recorded("c", 1, { page: "/unsubscribe/anna@example.org" });
+    for (const [i, type, name] of [[1, "goal", "anna@example.org"], [2, "outbound", "mailto:anna%40example.org"]] as const) {
+      await db.run("INSERT INTO events (id, site_id, session_id, visitor_id, ts, type, name, path) VALUES (?, 'one', 's-c', 'v-c', ?, ?, ?, '/')", [`more-${i}`, NOW - HOUR + i, type, name]);
+    }
+    const [listed, opened] = [await call(phone.ann, "/recordings?visitor=v-c"), await call(phone.ann, "/recordings/c")];
+    expect([listed.json.data[0].entry_page, opened.json.data.recording.entry_page, ...opened.json.data.events.map((e: Json) => e.path)]).toEqual([...Array(3).fill("/unsubscribe/[email]"), "/", "/"]);
+    for (const { text } of [listed, opened]) expect(text).not.toMatch(/anna|example\.org/);
   });
 
   it("tells nobody who paid who can't see revenue", async () => {
