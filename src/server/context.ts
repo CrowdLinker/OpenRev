@@ -15,7 +15,7 @@ import type { ArchiveStore } from "./services/archive";
 import type { ReplayStorage } from "./services/replay";
 import type { Role, Site } from "./services/sites";
 
-export const VERSION = "0.5.0";
+export const VERSION = "0.6.0";
 
 export interface AppConfig extends BasePathConfig {
   /** Secret used to encrypt provider credentials. Falls back to a generated value stored in the database. */

@@ -14,6 +14,34 @@ Database migrations run automatically when the new version starts (or on the fir
 
 ## Upgrade notes
 
+### Upgrading to 0.6.0: A/B tests and feature flags
+
+[Tests and flags](../features/tests.md) are new, and nothing on your website changes until you start one. If you want to
+use them:
+
+- **A test that changes the page in the browser** needs one more piece of code in the page's head. The test's page shows it.
+- **The script through your own domain:** let through
+  [the files and addresses for tests](../tracking/proxy.md#files-and-addresses-for-optional-features), and keep the files' names.
+- **What others can see:** your website needs to know which tests are on, so their key, pages and changes are public while
+  they run. The goal, your notes and the numbers aren't ([more](../features/tests.md#what-visitors-and-others-can-see)).
+- **Without cookies,** a version holds for one visit, and visits are counted instead of visitors.
+
+### Upgrading to 0.6.0: assistants and the API
+
+- **Assistants can run tests** if you allow it, within limits that you set. Assistants you connected before can't. To
+  change that, disconnect the assistant and connect it again ([more](../guides/assistants.md#let-an-assistant-run-ab-tests)).
+- **Errors on pages:** an assistant without the box for names and emails still sees which pages have errors, but no longer
+  the errors' texts. A text can have a name in it.
+- **`payments` includes renewals,** as before. For new sales only, there's now `new_payments` and `new_revenue`.
+- **Busy websites on Cloudflare:** reports through the API and for assistants now take turns. When one can't begin within
+  20 seconds, the answer is `503` with `Retry-After`. A script of yours should then wait that long and ask again.
+
+### Upgrading to 0.6.0: alerts
+
+- **Names in messages** (a source, a page, a person) are plain text on every channel, and never links. Invisible spaces
+  keep apps from making a link of them, and whoever copies a name copies those too.
+- **Your own webhook:** this also goes for `title` and `text`. Use `data` in your program: it has exactly what was sent.
+
 ### Upgrading to 0.5.0: numbers that change
 
 **Tabs that stay open:** someone who comes back to an open tab after more than 30 minutes in the background now begins a
