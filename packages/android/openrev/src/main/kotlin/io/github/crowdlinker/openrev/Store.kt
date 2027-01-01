@@ -64,6 +64,7 @@ internal class SavedState(var visitorId: String, val createdAt: Long) {
 internal class Store(folder: () -> File) {
     private val folder by lazy(LazyThreadSafetyMode.NONE, folder)
     private val state get() = File(folder, "state.json")
+    private val tests get() = File(folder, "tests.json")
     private val events get() = File(folder, "events")
 
     fun prepare() {
@@ -83,6 +84,11 @@ internal class Store(folder: () -> File) {
     }
 
     fun save(value: SavedState) = write(state, value.toJson().toString())
+
+    /** What OpenRev last said about its A/B tests and flags. Names nobody. */
+    fun loadTests(): String? = quietly { if (tests.exists()) tests.readText() else null }
+
+    fun saveTests(answer: String) = write(tests, answer)
 
     fun loadEvents(): List<Pair<String, JSONObject>> {
         val names = quietly { events.list() } ?: return emptyList()

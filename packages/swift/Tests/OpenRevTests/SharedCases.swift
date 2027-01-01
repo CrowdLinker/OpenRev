@@ -3,7 +3,7 @@ import XCTest
 
 @testable import OpenRev
 
-/// Runs packages/sdk-cases/cases.json, as the React Native and Kotlin SDKs do.
+/// Runs packages/sdk-cases/cases.json, and tests.json for A/B tests and flags, as the React Native and Kotlin SDKs do.
 final class SharedCases: XCTestCase {
     func testSharedCases() throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../sdk-cases/cases.json").standardized
@@ -17,8 +17,29 @@ final class SharedCases: XCTestCase {
         print("Ran \(cases.count) shared cases")
     }
 
+    func testSharedCasesOfTests() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../sdk-cases/tests.json").standardized
+        let all = try XCTUnwrap(try JSONDecoder().decode(JSON.self, from: Data(contentsOf: file)).fields)
+        let places = try XCTUnwrap(all["places"]?.items).compactMap(\.fields)
+        XCTAssertGreaterThan(places.count, 20)
+        for one in places {
+            let (key, unit) = (one["key"]!.text!, one["unit"]!.text!)
+            XCTAssertEqual(Double(LiveTest.murmur3("\(key):\(unit)")), one["hash"]?.number, "\(key):\(unit)")
+            XCTAssertEqual(Double(LiveTest.place(key, unit)), one["place"]?.number, "\(key):\(unit)")
+        }
+        let cases = try XCTUnwrap(all["cases"]?.items).compactMap(\.fields)
+        XCTAssertGreaterThan(cases.count, 15)
+        for one in cases { try check(one, one["name"]?.text ?? "?") }
+    }
+
     private func check(_ one: [String: JSON], _ name: String) throws {
-        let events = run(try XCTUnwrap(one["steps"]?.items))
+        let server = run(try XCTUnwrap(one["steps"]?.items), name)
+        let events = server.events
+        if let asked = one["asked"]?.number { XCTAssertEqual(Double(server.asked), asked, name) }
+        if one["versionOf"] != nil, let last = events.last {
+            let version = LiveTest.place("pricing-headline", last["sessionId"]!.text!) < 5000 ? "original" : "new"
+            XCTAssertEqual(last["tests"], .object(["pricing-headline": .string(version)]), name)
+        }
         for event in events {
             XCTAssertTrue(Self.isUUID(event["id"]?.text), "\(name): the id is a UUID")
         }
@@ -49,7 +70,7 @@ final class SharedCases: XCTestCase {
         }
     }
 
-    private func run(_ steps: [JSON]) -> [[String: JSON]] {
+    private func run(_ steps: [JSON], _ name: String) -> FakeServer {
         let app = FakeApp()
         for step in steps.compactMap(\.items) {
             let call = step[0].text!
@@ -58,6 +79,16 @@ final class SharedCases: XCTestCase {
             if call == "poison" { app.server.poison = value.text!; app.server.poisonStatus = step.count > 2 ? Int(step[2].number!) : 500; continue }
             if call == "restart" { app.kill(); continue }
             if call == "launchURL" { app.launch(url: value.text!); continue }
+            if call == "tests" {
+                let tests = value.items!.map { test -> JSON in
+                    guard var fields = test.fields, let end = fields["endsIn"]?.number else { return test }
+                    fields["until"] = .int(Int(app.time.now + end))
+                    return .object(fields)
+                }
+                app.server.set(tests: tests, visits: step.count > 2)
+                continue
+            }
+            if call == "draft" { app.server.set(draft: step[2], secret: value.text!); continue }
             if app.client == nil { app.launch() }
             switch call {
             case "wait": app.wait(value.number!)
@@ -79,13 +110,21 @@ final class SharedCases: XCTestCase {
             case "optOut": app.client.setOptOut(value == .bool(true))
             case "link": app.client.handleURL(value.text!)
             case "installReferrer": app.client.setInstallReferrer(value.text!)
+            case "testsReady":
+                let ready = expectation(description: "\(name): ready")
+                app.client.testsReady(1000) { ready.fulfill() }
+                app.wait(1000)
+                wait(for: [ready], timeout: 5)
+            case "on": XCTAssertEqual(.bool(app.client.isOn(value.text!)), step[2], "\(name): on \(value.text!)")
+            case "version": XCTAssertEqual(app.client.version(value.text!), step[2].text, "\(name): version \(value.text!)")
+            case "seen": app.client.seen(value.text!)
             case "background": app.client.background()
             case "foreground": app.client.foreground()
             default: XCTFail("Unknown step \(call)")
             }
             app.settle()
         }
-        return app.server.events
+        return app.server
     }
 
     static func isUUID(_ text: String?) -> Bool {

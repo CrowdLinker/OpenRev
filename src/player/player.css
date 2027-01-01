@@ -1,0 +1,77 @@
+:root { color-scheme: light; --back: #fff; --stage: #f4f4f5; --text: #18181b; --soft: #52525b; --line: #e4e4e7; --pick: #18181b; --picked: #fff; --brand: #5b4cf5; }
+:root[data-theme="dark"] { color-scheme: dark; --back: #18181b; --stage: #09090b; --text: #f4f4f5; --soft: #a1a1aa; --line: #3f3f46; --pick: #fff; --picked: #18181b; --brand: #8a78ff; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; overflow: hidden; background: var(--back); color: var(--text); font: 15px/1.4 -apple-system, system-ui, Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
+body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+main { height: 100%; display: flex; flex-direction: column; }
+button, input { font: inherit; color: inherit; touch-action: manipulation; }
+button { border: 0; background: none; padding: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.message { margin: auto; padding: 24px; text-align: center; }
+.message h1 { margin: 0 0 4px; font-size: 17px; }
+.message p { margin: 0; color: var(--soft); }
+.note { margin: 0; padding: 8px 16px; font-size: 13px; color: var(--soft); }
+
+.stage { flex: 1 1 0; min-height: 120px; display: flex; overflow: auto; background: var(--stage); touch-action: pan-x pan-y; overscroll-behavior: contain; scrollbar-width: none; }
+.stage::-webkit-scrollbar { display: none; }
+.room { flex: 1 1 0; min-height: 120px; display: flex; flex-direction: column; justify-content: center; background: var(--stage); touch-action: pan-x pan-y; }
+.room .stage { flex: none; min-height: 0; }
+.sheet { flex: none; margin: auto; overflow: clip; background: #fff; position: relative; }
+.page { transform-origin: 0 0; pointer-events: none; }
+.page iframe { border: 0; }
+.held { position: sticky; top: 0; left: 0; overflow: hidden; }
+.held .replayer-mouse { display: none; }
+.layer { position: absolute; inset: 0; background: rgba(255, 255, 255, 0.4); pointer-events: none; }
+.layer canvas { position: absolute; inset: 0; }
+.band { position: absolute; left: 0; right: 0; }
+.band.new { border-top: 1px dashed rgba(63, 63, 70, 0.6); }
+.band span { display: inline-block; margin: 4px 8px; padding: 2px 8px; border-radius: 6px; background: #fff; color: #18181b; font-size: 13px; font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); }
+
+.controls { flex: none; padding: 8px 16px; display: grid; gap: 8px; border-top: 1px solid var(--line); }
+.row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.line { position: relative; height: 44px; }
+.bar { position: absolute; left: 14px; right: 14px; top: 18px; height: 8px; border-radius: 4px; background: var(--line); }
+.done { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--brand); }
+.quiet { position: absolute; top: 0; bottom: 0; background: rgba(161, 161, 170, 0.45); }
+.dot { position: absolute; top: -3px; width: 6px; height: 14px; margin-left: -3px; border-radius: 3px; border: 1px solid var(--back); background: #a1a1aa; }
+.sign { flex: none; width: 10px; height: 10px; margin-top: 6px; border-radius: 5px; background: #a1a1aa; }
+[data-kind="goal"] { background: #6d5afb; }
+[data-kind="error"] { background: #ef4444; }
+[data-kind="rage"] { background: #f59e0b; }
+[data-kind="dead"] { background: #fcd34d; }
+[data-kind="sale"] { background: #10b981; }
+.range { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; background: none; appearance: none; -webkit-appearance: none; touch-action: none; }
+.range::-webkit-slider-runnable-track { background: none; }
+.range::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; border-radius: 14px; border: 3px solid var(--back); background: var(--brand); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); }
+.play, .round { flex: none; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 28px; background: var(--brand); }
+.play svg { width: 32px; height: 32px; fill: var(--back); }
+.round { width: 48px; height: 48px; background: var(--stage); font-weight: 600; }
+.round svg { width: 24px; height: 24px; fill: currentColor; }
+.time { flex: 1; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--soft); }
+.choice { display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; border-radius: 12px; background: var(--stage); }
+.choice button { flex: 1 0 auto; min-width: 44px; height: 44px; padding: 0 9px; border-radius: 12px; font-weight: 600; white-space: nowrap; color: var(--soft); }
+.choice button[aria-pressed="true"] { background: var(--pick); color: var(--picked); }
+.skip { flex: 1 0 auto; display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.skip input { width: 22px; height: 22px; margin: 0; accent-color: var(--brand); }
+.wide { min-height: 44px; padding: 0 16px; margin-left: auto; border-radius: 12px; background: var(--stage); font-weight: 600; }
+.tip { margin: 0; min-height: 21px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list { flex: 0 1 32%; overflow-y: auto; margin: 0; padding: 0 8px 8px; list-style: none; }
+.moment { display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 44px; padding: 11px 8px; text-align: left; }
+.moment.later { color: var(--soft); }
+.at { flex: none; min-width: 44px; font-variant-numeric: tabular-nums; color: var(--soft); }
+.what, .path { min-width: 0; overflow-wrap: anywhere; }
+.path { font-family: ui-monospace, Menlo, monospace; font-size: 13px; line-height: 21px; }
+
+@media (orientation: landscape) and (max-height: 500px) {
+  /* On its side and below an app's header, a phone has about 220 points left: the rows go beside each other. */
+  .stage, .room { min-height: 60px; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; padding: 4px 16px; gap: 4px 16px; }
+  .controls > * { flex: 1 1 auto; }
+  .controls > .line, .controls > .tip { flex-basis: 100%; }
+  .line { height: 32px; }
+  .bar { top: 12px; }
+  .play { width: 48px; height: 48px; }
+  .skip { flex-grow: 0; }
+  .note { padding: 2px 16px; }
+}

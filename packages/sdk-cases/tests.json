@@ -1,0 +1,306 @@
+{
+  "places": [
+    { "key": "pricing-headline", "unit": "3f0c6a52-8d1e-4b7a-9c55-0e2f7a1b4d90", "hash": 353650748, "place": 823 },
+    { "key": "pricing-headline", "unit": "a1b2c3d4-0000-4000-8000-000000000004", "hash": 3094414202, "place": 7204 },
+    { "key": "pricing-headline", "unit": "a1b2c3d4-0000-4000-8000-000000000005", "hash": 2168843147, "place": 5049 },
+    { "key": "new-checkout", "unit": "3f0c6a52-8d1e-4b7a-9c55-0e2f7a1b4d90", "hash": 2098529574, "place": 4886 },
+    { "key": "a", "unit": "12345678", "hash": 1141383149, "place": 2657 },
+    { "key": "a", "unit": "123456789", "hash": 2163076441, "place": 5036 },
+    { "key": "a", "unit": "ABC_def-12", "hash": 4107909402, "place": 9564 },
+    { "key": "a", "unit": "ABC_def-123", "hash": 847418915, "place": 1973 },
+    { "key": "paywall", "unit": "visitor1", "hash": 3696459643, "place": 8606 },
+    { "key": "paywall", "unit": "visitor-22", "hash": 1507842044, "place": 3510 },
+    { "key": "paywall", "unit": "visitor_333", "hash": 2326482402, "place": 5416 },
+    { "key": "paywall", "unit": "ZZZZZZZZ", "hash": 2348399256, "place": 5467 },
+    { "key": "paywall", "unit": "00000000-0000-4000-8000-000000000000", "hash": 369843004, "place": 861 },
+    { "key": "paywall", "unit": "ffffffff-ffff-4fff-bfff-ffffffffffff", "hash": 1312848213, "place": 3056 },
+    { "key": "paywall", "unit": "9b2d7c1e-4f60-4a83-b1d5-6e8f90a1b2c3", "hash": 1283357233, "place": 2988 },
+    { "key": "paywall", "unit": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "hash": 195969861, "place": 456 },
+    { "key": "a-very-long-key-that-has-forty-character", "unit": "visitor1", "hash": 1513060261, "place": 3522 },
+    { "key": "a-very-long-key-that-has-forty-character", "unit": "visitor-22", "hash": 3619553524, "place": 8427 },
+    { "key": "a-very-long-key-that-has-forty-character", "unit": "visitor_333", "hash": 3439806637, "place": 8008 },
+    { "key": "a-very-long-key-that-has-forty-character", "unit": "ZZZZZZZZ", "hash": 3880483864, "place": 9034 },
+    { "key": "a-very-long-key-that-has-forty-character", "unit": "00000000-0000-4000-8000-000000000000", "hash": 1775688862, "place": 4134 },
+    { "key": "a-very-long-key-that-has-forty-character", "unit": "ffffffff-ffff-4fff-bfff-ffffffffffff", "hash": 1338478185, "place": 3116 },
+    { "key": "a-very-long-key-that-has-forty-character", "unit": "9b2d7c1e-4f60-4a83-b1d5-6e8f90a1b2c3", "hash": 3115605823, "place": 7254 },
+    { "key": "a-very-long-key-that-has-forty-character", "unit": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "hash": 2179056262, "place": 5073 }
+  ],
+  "cases": [
+    {
+      "name": "shows a test's version and counts it after the first screen",
+      "steps": [
+        ["tests", [{ "key": "pricing-headline", "kind": "test", "versions": [["original", 5000], ["new", 5000]], "otherwise": "original" }]],
+        ["launchURL", "https://example.com/?_or_vid=a1b2c3d4-0000-4000-8000-000000000004"],
+        ["testsReady"],
+        ["version", "pricing-headline", "new"],
+        ["on", "pricing-headline", true],
+        ["seen", "pricing-headline"],
+        ["wait", 1500],
+        ["screen", "Paywall"],
+        ["seen", "pricing-headline"],
+        ["track", "subscribed"],
+        ["seen", "pricing-headline"]
+      ],
+      "expect": ["v1 s1 pageview /Paywall", ["v1 s1 tests /Paywall", { "tests": { "pricing-headline": "new" }, "ago": 1500 }], "v1 s1 goal /Paywall"]
+    },
+    {
+      "name": "the original counts too",
+      "steps": [
+        ["tests", [{ "key": "pricing-headline", "kind": "test", "versions": [["original", 5000], ["new", 5000]], "otherwise": "original" }]],
+        ["launchURL", "https://example.com/?_or_vid=3f0c6a52-8d1e-4b7a-9c55-0e2f7a1b4d90"],
+        ["testsReady"],
+        ["screen", "Paywall"],
+        ["version", "pricing-headline", "original"],
+        ["on", "pricing-headline", false],
+        ["seen", "pricing-headline"],
+        ["wait", 0]
+      ],
+      "expect": ["v1 s1 pageview /Paywall", ["v1 s1 tests /Paywall", { "tests": { "pricing-headline": "original" } }]]
+    },
+    {
+      "name": "a flag follows its share, its end for everyone, and the next answer",
+      "steps": [
+        ["tests", [{ "key": "new-checkout", "kind": "flag", "versions": [["on", 4886], ["off", 5114]], "otherwise": "off" }]],
+        ["launchURL", "https://example.com/?_or_vid=3f0c6a52-8d1e-4b7a-9c55-0e2f7a1b4d90"],
+        ["testsReady"],
+        ["screen", "Home"],
+        ["on", "new-checkout", false],
+        ["tests", [{ "key": "new-checkout", "kind": "flag", "versions": [["on", 4887], ["off", 5113]], "otherwise": "off" }]],
+        ["on", "new-checkout", false],
+        ["wait", 120000],
+        ["on", "new-checkout", true],
+        ["version", "new-checkout", "on"],
+        ["seen", "new-checkout"],
+        ["tests", []],
+        ["wait", 120000],
+        ["on", "new-checkout", false]
+      ],
+      "expect": ["v1 s1 pageview /Home"]
+    },
+    {
+      "name": "a test doesn't change while the app is open, and may after half an hour away",
+      "steps": [
+        ["tests", []],
+        ["launchURL", "https://example.com/?_or_vid=a1b2c3d4-0000-4000-8000-000000000004"],
+        ["testsReady"],
+        ["screen", "Paywall"],
+        ["version", "pricing-headline", "original"],
+        ["tests", [{ "key": "pricing-headline", "kind": "test", "versions": [["original", 5000], ["new", 5000]], "otherwise": "original" }]],
+        ["wait", 120000],
+        ["version", "pricing-headline", "original"],
+        ["seen", "pricing-headline"],
+        ["background"],
+        ["wait", 1800000],
+        ["foreground"],
+        ["version", "pricing-headline", "new"],
+        ["tests", []],
+        ["wait", 120000],
+        ["version", "pricing-headline", "new"],
+        ["seen", "pricing-headline"],
+        ["screen", "Home"]
+      ],
+      "expect": ["v1 s1 pageview /Paywall", "v1 s1 engagement /Paywall", "v1 s2 pageview /Home"]
+    },
+    {
+      "name": "a test that's stopped keeps its version for the visit, and nobody new counts",
+      "steps": [
+        ["tests", [
+          { "key": "pricing-headline", "kind": "test", "versions": [["original", 5000], ["new", 5000]], "otherwise": "original" },
+          { "key": "kept-open", "kind": "test", "versions": [["original", 0], ["new", 10000]], "otherwise": "original", "endsIn": 60000 }
+        ]],
+        ["launchURL", "https://example.com/?_or_vid=a1b2c3d4-0000-4000-8000-000000000004"],
+        ["testsReady"],
+        ["screen", "Paywall"],
+        ["version", "pricing-headline", "new"],
+        ["version", "kept-open", "new"],
+        ["tests", []],
+        ["wait", 120000],
+        ["version", "pricing-headline", "new"],
+        ["version", "kept-open", "new"],
+        ["seen", "pricing-headline"],
+        ["restart"],
+        ["testsReady"],
+        ["version", "pricing-headline", "original"],
+        ["version", "kept-open", "original"]
+      ],
+      "expect": ["v1 s1 pageview /Paywall"]
+    },
+    {
+      "name": "a test that was seen offline is told later, once, with how long ago it was",
+      "steps": [
+        ["tests", [{ "key": "pricing-headline", "kind": "test", "versions": [["original", 5000], ["new", 5000]], "otherwise": "original" }]],
+        ["launchURL", "https://example.com/?_or_vid=a1b2c3d4-0000-4000-8000-000000000004"],
+        ["testsReady"],
+        ["screen", "Paywall"],
+        ["network", "offline"],
+        ["seen", "pricing-headline"],
+        ["seen", "pricing-headline"],
+        ["wait", 600000],
+        ["network", "ok"],
+        ["track", "back"]
+      ],
+      "expect": ["v1 s1 pageview /Paywall", ["v1 s1 tests /Paywall", { "tests": { "pricing-headline": "new" }, "ago": 600000 }], "v1 s1 goal /Paywall"]
+    },
+    {
+      "name": "doesn't tell of a test that somebody saw before a link said who they are",
+      "steps": [
+        ["tests", [{ "key": "pricing-headline", "kind": "test", "versions": [["original", 5000], ["new", 5000]], "otherwise": "original" }]],
+        ["testsReady"],
+        ["seen", "pricing-headline"],
+        ["link", "https://example.com/?_or_vid=visitor-22"],
+        ["wait", 0],
+        ["screen", "Paywall"]
+      ],
+      "expect": ["visitor-22 s1 pageview /Paywall"]
+    },
+    {
+      "name": "the last answer is there at the next launch, also without a network",
+      "steps": [
+        ["tests", [
+          { "key": "pricing-headline", "kind": "test", "versions": [["original", 5000], ["new", 5000]], "otherwise": "original", "endsIn": 3600000 },
+          { "key": "new-checkout", "kind": "flag", "versions": [["on", 10000], ["off", 0]], "otherwise": "off" }
+        ]],
+        ["launchURL", "https://example.com/?_or_vid=a1b2c3d4-0000-4000-8000-000000000004"],
+        ["testsReady"],
+        ["screen", "Home"],
+        ["network", "offline"],
+        ["restart"],
+        ["testsReady"],
+        ["version", "pricing-headline", "new"],
+        ["on", "new-checkout", true],
+        ["restart"],
+        ["wait", 3600000],
+        ["restart"],
+        ["testsReady"],
+        ["version", "pricing-headline", "original"],
+        ["on", "new-checkout", true]
+      ],
+      "expect": ["v1 s1 pageview /Home"]
+    },
+    {
+      "name": "without an answer it's the original, for as long as the app is open",
+      "steps": [
+        ["network", "offline"],
+        ["launchURL", "https://example.com/?_or_vid=a1b2c3d4-0000-4000-8000-000000000004"],
+        ["testsReady"],
+        ["version", "pricing-headline", "original"],
+        ["on", "new-checkout", false],
+        ["tests", [
+          { "key": "pricing-headline", "kind": "test", "versions": [["original", 5000], ["new", 5000]], "otherwise": "original" },
+          { "key": "new-checkout", "kind": "flag", "versions": [["on", 10000], ["off", 0]], "otherwise": "off" }
+        ]],
+        ["network", "ok"],
+        ["wait", 30000],
+        ["version", "pricing-headline", "original"],
+        ["on", "new-checkout", true],
+        ["screen", "Paywall"],
+        ["seen", "pricing-headline"],
+        ["wait", 0]
+      ],
+      "expect": ["v1 s1 pageview /Paywall"]
+    },
+    {
+      "name": "a Wi-Fi's sign-in page isn't an answer",
+      "steps": [["network", "html"], ["testsReady"], ["version", "pricing-headline", "original"], ["on", "new-checkout", false]],
+      "expect": []
+    },
+    {
+      "name": "somebody who opted out gets the original and doesn't count, but a flag for everyone is on",
+      "steps": [
+        ["tests", [
+          { "key": "pricing-headline", "kind": "test", "versions": [["original", 5000], ["new", 5000]], "otherwise": "original" },
+          { "key": "new-checkout", "kind": "flag", "versions": [["on", 10000], ["off", 0]], "otherwise": "off" },
+          { "key": "half", "kind": "flag", "versions": [["on", 9999], ["off", 1]], "otherwise": "off" }
+        ]],
+        ["launchURL", "https://example.com/?_or_vid=a1b2c3d4-0000-4000-8000-000000000004"],
+        ["optOut", true],
+        ["testsReady"],
+        ["screen", "Paywall"],
+        ["version", "pricing-headline", "original"],
+        ["on", "new-checkout", true],
+        ["on", "half", false],
+        ["seen", "pricing-headline"],
+        ["optOut", false],
+        ["seen", "pricing-headline"],
+        ["screen", "Home"]
+      ],
+      "expect": ["v1 s1 pageview /Home"]
+    },
+    {
+      "name": "what changes a web page, or what the SDK doesn't know, is the original",
+      "steps": [
+        ["tests", [
+          { "key": "pricing-headline", "kind": "test", "versions": [["original", 0], ["new", 10000]], "otherwise": "original", "changes": { "parts": [] } },
+          { "key": "other", "kind": "test", "versions": [["original", 0], ["new", 10000]], "otherwise": "original", "needs": ["something-new"] },
+          { "key": "kept", "kind": "test", "versions": [["original", 0], ["new", 10000]], "otherwise": "original" },
+          { "key": "broken" },
+          null
+        ]],
+        ["launchURL", "https://example.com/?_or_vid=a1b2c3d4-0000-4000-8000-000000000004"],
+        ["testsReady"],
+        ["screen", "Paywall"],
+        ["version", "pricing-headline", "original"],
+        ["version", "other", "original"],
+        ["version", "kept", "new"],
+        ["version", "broken", "original"],
+        ["version", "Not a key", "original"],
+        ["seen", "pricing-headline"],
+        ["seen", "kept"],
+        ["seen", "broken"],
+        ["wait", 0]
+      ],
+      "expect": ["v1 s1 pageview /Paywall"]
+    },
+    {
+      "name": "a link shows a version without counting it, until the app is closed",
+      "steps": [
+        ["tests", [{ "key": "pricing-headline", "kind": "test", "versions": [["original", 5000], ["new", 5000]], "otherwise": "original" }]],
+        ["launchURL", "https://example.com/?_or_vid=a1b2c3d4-0000-4000-8000-000000000004"],
+        ["testsReady"],
+        ["screen", "Paywall"],
+        ["link", "myapp://open?openrev_test=pricing-headline:original"],
+        ["version", "pricing-headline", "original"],
+        ["seen", "pricing-headline"],
+        ["link", "myapp://open?openrev_test=pricing-headline:purple"],
+        ["version", "pricing-headline", "new"],
+        ["restart"],
+        ["testsReady"],
+        ["version", "pricing-headline", "new"]
+      ],
+      "expect": ["v1 s1 pageview /Paywall"]
+    },
+    {
+      "name": "a draft needs the secret of its link",
+      "steps": [
+        ["tests", []],
+        ["draft", "abcdefghijklmnop", { "key": "secret-plan", "kind": "test", "versions": [["original", 5000], ["new", 5000]], "otherwise": "original" }],
+        ["launchURL", "myapp://open?openrev_test=secret-plan:new:abcdefghijklmnop"],
+        ["testsReady"],
+        ["version", "secret-plan", "new"],
+        ["restart"],
+        ["launchURL", "myapp://open?openrev_test=secret-plan:new:ponmlkjihgfedcba"],
+        ["testsReady"],
+        ["version", "secret-plan", "original"]
+      ],
+      "expect": []
+    },
+    {
+      "name": "on a website without cookies, a version holds for the visit",
+      "steps": [
+        ["tests", [{ "key": "pricing-headline", "kind": "test", "versions": [["original", 5000], ["new", 5000]], "otherwise": "original" }], "visits"],
+        ["testsReady"],
+        ["screen", "Paywall"],
+        ["seen", "pricing-headline"],
+        ["wait", 0]
+      ],
+      "expect": ["v1 s1 pageview /Paywall", "v1 s1 tests /Paywall"],
+      "versionOf": "session"
+    },
+    {
+      "name": "an app that doesn't use tests never asks for them",
+      "steps": [["screen", "Home"], ["wait", 600000], ["background"], ["foreground"]],
+      "expect": ["v1 s1 pageview /Home", "v1 s1 engagement /Home"],
+      "asked": 0
+    }
+  ]
+}

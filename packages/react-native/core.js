@@ -1,12 +1,13 @@
 // OpenRev for mobile apps: the platform-agnostic client. index.js wires it to React Native; tests use it directly.
 // The Swift and Kotlin SDKs behave the same: packages/sdk-cases/cases.json is run against all three.
+import { createTests } from "./tests.js";
 
 // The same as package.json (a test checks): React Native bundles can't read the package file at run time.
-export const VERSION = "0.3.2";
+export const VERSION = "0.4.0";
 const SESSION_TIMEOUT = 30 * 60_000;
 /** A link can hand its visitor id to an install this young, as cross-domain links do for new browsers. */
 const ADOPT_WINDOW = 24 * 3_600_000;
-const KEYS = { visitor: "openrev:visitor", session: "openrev:session", optOut: "openrev:opt_out", referrer: "openrev:install_referrer", install: "openrev:install", queue: "openrev:queue" };
+const KEYS = { visitor: "openrev:visitor", session: "openrev:session", optOut: "openrev:opt_out", referrer: "openrev:install_referrer", install: "openrev:install", queue: "openrev:queue", tests: "openrev:tests" };
 /** How long a new install's first events wait for Google Play's referrer. */
 const REFERRER_WAIT = 5000;
 /** Google Play's referrers are shorter; Meta's encrypted ones are the longest. */
@@ -14,6 +15,7 @@ const MAX_REFERRER = 8000;
 /** Events kept while they can't be sent: the first ones. */
 const MAX_QUEUED = 50;
 const REQUEST_TIMEOUT = 30_000;
+const TESTS_TIMEOUT = 10_000;
 /** Waits before sending again what couldn't be sent. */
 const RETRY_DELAYS = [10_000, 20_000, 40_000, 60_000];
 // The link parameters OpenRev reads: where someone came from, and beside that the ids of an ad. An id alone says nothing,
@@ -125,6 +127,8 @@ export function createClient(options) {
   let sending = null;
   let retryTimer = null;
   let failedRounds = 0; // rounds in a row that left something in the queue
+  let begun = null; // the id of the visit that OpenRev knows, from a screen or a goal
+  let seen = []; // tests that were shown before that: { tests, unit, at }
   const failures = new Map(); // event id → rounds in which the server failed on it, but took others
 
   let writes = Promise.resolve();
@@ -242,6 +246,7 @@ export function createClient(options) {
     applyLink(paramsOf(text), "the install referrer");
   }
 
+  let known = false; // who the visitor is
   const ready = (async () => {
     visitor = await readJson(storage, KEYS.visitor);
     if (!visitor || !ID.test(visitor.id)) {
@@ -266,12 +271,65 @@ export function createClient(options) {
     // The link that opened the app comes before the first screen, so that screen already carries it.
     try {
       const url = await options.initialURL;
-      if (url) applyLink(queryOf(url), "the opening link");
+      if (url) openLink(url, "the opening link");
     } catch {
       /* no initial URL */
     }
+    known = true;
   })();
   reportSoon();
+
+  const tests = createTests({
+    ask: askTests,
+    unit: testUnit,
+    report(key, version, unit) {
+      seen.push({ tests: { [key]: version }, unit, at: now() });
+      if (begun === sessionId()) void tellSeen();
+    },
+    ready,
+    load: () => readJson(storage, KEYS.tests),
+    save: (value) => save(KEYS.tests, value),
+    now,
+    log,
+  });
+
+  function testUnit(visits) {
+    return known && !optedOut ? (visits ? sessionId() : visitor.id) : null;
+  }
+
+  function openLink(url, from) {
+    const params = queryOf(url);
+    applyLink(params, from);
+    tests.preview(params.openrev_test);
+  }
+
+  /** The running tests and flags. Asks for the website, and names nobody. */
+  async function askTests(query) {
+    let timer;
+    try {
+      const res = await Promise.race([
+        fetchFn(`${base}/api/tests/${encodeURIComponent(websiteId)}${query}`, { headers: { "User-Agent": `openrev-react-native/${VERSION}` } }),
+        new Promise((_, reject) => (timer = setTimeout(() => reject(new Error("no answer in time")), TESTS_TIMEOUT))),
+      ]);
+      return res.ok ? await res.json() : null;
+    } catch (err) {
+      log("no tests from the server:", err?.message ?? err);
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** OpenRev counts who saw a test only in a visit it knows, so these come after its first screen or goal. */
+  function tellSeen() {
+    const waiting = seen;
+    seen = [];
+    for (const { tests, unit, at } of waiting) {
+      // A link may have said since who the visitor is, and they get a version of their own.
+      if (unit === visitor.id || unit === session?.id) record("tests", { tests, seenAt: at });
+    }
+    return flushSoon();
+  }
 
   function sessionId() {
     const t = now();
@@ -292,7 +350,8 @@ export function createClient(options) {
       const res = await fetchFn(endpoint, {
         method: "POST",
         headers: { "Content-Type": "text/plain", "User-Agent": `openrev-react-native/${VERSION}` },
-        body: JSON.stringify(event),
+        // How long ago, by the phone's own clock: the server's may differ, and the event may have waited for a network.
+        body: JSON.stringify(event.seenAt ? { ...event, seenAt: undefined, ago: Math.max(0, now() - event.seenAt) } : event),
         signal: controller?.signal,
       });
       return { status: res.status, body: await res.json().catch(() => null) };
@@ -427,6 +486,10 @@ export function createClient(options) {
     log(type, event.href, fields.name ?? "");
     queue.push(event);
     saveQueue();
+    if (type === "pageview" || type === "goal") {
+      begun = sid;
+      if (seen.length) void tellSeen();
+    }
   }
 
   return {
@@ -459,7 +522,7 @@ export function createClient(options) {
     /** A deep link (universal link, app link or custom scheme): its visitor id and campaign parameters. */
     async handleURL(url) {
       await ready;
-      applyLink(queryOf(url), "a link");
+      openLink(url, "a link");
     },
     /** The Play Store install referrer (Android), once per install. */
     async setInstallReferrer(referrer) {
@@ -470,6 +533,7 @@ export function createClient(options) {
     background() {
       if (away) return;
       away = true;
+      tests.background();
       const ms = now() - foregroundAt;
       foregroundAt = now();
       // The server ignores engaged time for a session that is over.
@@ -480,6 +544,7 @@ export function createClient(options) {
       if (!away) return;
       away = false;
       foregroundAt = now();
+      tests.foreground();
       ready.then(flushSoon);
     },
     /** Stops (true) or resumes (false) tracking on this device. */
@@ -492,6 +557,7 @@ export function createClient(options) {
         // An install that wasn't sent yet counts if they opt in later.
         if (install && queue.some((e) => e.type === "install")) saveInstall({ due: true });
         queue.length = 0;
+        seen = [];
         saveQueue();
       }
       if (!optedOut && install?.due) reportSoon();
@@ -506,5 +572,15 @@ export function createClient(options) {
       await ready;
       return sessionId();
     },
+    /** Whether a flag is on, or they get the new version of a test. Answers at once. */
+    on: tests.on,
+    /** The name of their version of a test: "original" or "new". Answers at once. */
+    version: tests.version,
+    /** They see a test now, whichever version: that's how they count. */
+    seen: tests.seen,
+    /** Waits for the first answer from OpenRev, a second at most. */
+    testsReady: (wait = 1000) => tests.ready(wait),
+    /** Calls back when a flag or test may have another answer. Gives a function that ends it. */
+    onTestsChange: tests.onChange,
   };
 }

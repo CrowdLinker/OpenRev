@@ -1,5 +1,6 @@
 package io.github.crowdlinker.openrev
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
@@ -63,6 +64,12 @@ internal class FakeLoop(var time: Long = 1_750_000_000_000) : Loop {
         timers.add(time + ms to block)
     }
 
+    override fun <T> ask(otherwise: T, block: () -> T): T {
+        var answer = otherwise
+        post { answer = block() }
+        return answer
+    }
+
     fun advance(ms: Long) {
         val end = time + ms
         while (true) {
@@ -90,6 +97,25 @@ internal class FakeServer : Transport {
 
     @Synchronized
     override fun send(body: String, done: (Answer) -> Unit) = done(answer(JSONObject(body)))
+
+    /** What /api/tests says, the drafts by their secret, and how often it was asked. */
+    var tests = JSONArray()
+    var visits = false
+    val drafts = mutableMapOf<String, JSONObject>()
+    var asked = 0
+
+    override fun tests(query: String, done: (String?) -> Unit) {
+        asked++
+        val draft = drafts[query.removePrefix("?preview=")]
+        val all = JSONArray(tests.toString()).apply { if (draft != null) put(draft) }
+        done(
+            when (mode) {
+                "offline" -> null
+                "html" -> "<html>Sign in</html>"
+                else -> JSONObject().put("v", 1).put("domain", "example.com").put("visits", visits).put("tests", all).toString()
+            },
+        )
+    }
 
     private fun answer(event: JSONObject): Answer {
         requests++

@@ -303,7 +303,7 @@ Each row has a `value` and these numbers, amounts in minor units. `total` has th
 
 - `rate`: from 0 to 1, or `null` without revenue. It's `traced_revenue` divided by `revenue`. `payments` is how many sales that covers.
 - `first_payments` and `renewals`: the same four fields for each.
-- `reasons`: what isn't traced, per `reason` ([the values](../revenue/README.md#why-a-payment-has-no-source)) and `provider`, with `revenue` and `payments`. Each also has the dashboard's words: `label` (short), `why` (what happened) and `fix` (what to do about the next sales). Show these in your app, so that it has words for new reasons too.
+- `reasons`: what isn't traced, per `reason` ([the values](../revenue/README.md#why-a-payment-has-no-source)) and `provider`, with `revenue` and `payments`. Each also has the dashboard's words: `label` (short), `why` (what happened) and `fix` (what to do about the next sales). `guide` is the full address of the page that says more, or `null` when there's none. Show these in your app, so that it has words for new reasons too.
 - `left_out`: the sales the rate leaves out, each with `revenue` and `payments`: `before_openrev`, `outside_website`, `set_by_hand` and `not_checked`.
 
 Refunds don't count, and filters don't apply. Public share links don't have this report.
@@ -516,7 +516,56 @@ With `path`, `data` is about that page on one device:
 - `data.on` says whether heatmaps are on. While they're off, `data.message` says so, and the numbers are from before.
 - Paths and places come from visitors' browsers. Escape them before you show them.
 - Keys whose user is a viewer get `403`, unless the website's settings let viewers see heatmaps. Pictures and recordings are never open to
-  keys.
+  keys, except on [a phone that may](#recordings-and-pictures-on-a-phone).
+
+## Recordings and pictures on a phone
+
+These are for OpenRev's phone apps. They only work with the token of a phone that was [connected](#signing-an-app-in-with-a-code)
+while the box **May watch recordings and see heatmaps** was ticked. Its user must also be allowed to watch in the dashboard:
+owners and admins, and viewers if the website's settings let them. Every other key gets `403`, also one you made by hand.
+
+The answers don't say a visitor's name or email address. One in a page's address reads `[email]`, as on share links. But recordings and
+pictures show the page as it was, so a name in its text is there too, unless you [hide it](../features/session-replay.md#what-is-hidden).
+The list of pages from `/heatmaps` shows their addresses as they are, also an email address in one, as you need the exact `path` to ask for a page.
+Answers say `Cache-Control: no-store`: please keep nothing.
+
+### `GET /recordings`
+
+The newest first. Params, all optional:
+
+| Param | |
+|---|---|
+| `show` | `all` (default), `paid`, `left` (reached a checkout and didn't pay), `checkout`, `goal`, `errors`, or `trouble` (errors, rage clicks or clicks without effect) |
+| `page` | Visits that saw this page, such as `/pricing` |
+| `device` | `mobile`, `tablet` or `desktop` |
+| `visitor`, `payment` | One visitor's recordings, or those before a payment, whenever they were |
+| `period`, or `from` and `to` | As in reports |
+| `limit`, `offset` | 30 per answer, at most 100. `more` says whether there are more |
+
+Each has its `id`, `started_at`, `ended_at`, `entry_page`, `parts`, `bytes`, `pages`, `clicks`, `errors`, `rage_clicks`,
+`dead_clicks`, `goals`, `checkout`, `visitor_id`, and where the visit came from and on what (`source`, `channel`, `country`, `city`,
+`device`, `browser`, `os`). `paid` and `revenue` are only there for people who can see revenue. Next to `data`, `on` says whether the website records now.
+
+### `GET /recordings/{id}`
+
+`data.recording` as above, and the visit's `events`, its `payments`, and `others`: the same visitor's other recordings.
+
+### `GET /recordings/{id}/parts/{part}`
+
+A part of the recording, from 1 to `parts`, compressed with gzip and at most 1.5 MB.
+
+### `GET /heatmaps/page`
+
+One page's heatmap with all its places. Params: `path`, `device`, and the range as above. Without `device` it's about phones, or if
+nobody looked at the page on one, the device with the most page views. `data` has `page_views` (`all`, and `buyers`), `devices`, `places` (up to 500 of each `kind`:
+`click`, `rage`, `dead`), `depth`, and `picture` with its `id`, or `null` until a visitor's browser has made one.
+
+### `GET /heatmaps/pictures/{id}`
+
+The picture of a page, compressed with gzip.
+
+Parts and pictures are made in visitors' browsers, and anyone can send a made-up one. Never show one as a page. The apps use the
+[same player](player.md) as the dashboard, which takes out everything that could run.
 
 ## Crawlers
 
@@ -591,6 +640,8 @@ Keys that can't see revenue get no amounts. Of a test on purchases they get only
 For a phone in a hurry. Only a token that was made [with a code](#signing-an-app-in-with-a-code) can do this, and only if
 **May stop tests and turn flags on or off** was on when the code was shown. Its user has to be an owner or admin of the
 website. Every other key gets `403`. Making, starting and editing tests stays in the dashboard.
+
+If your server adds pages of its own to the phone app, the same right covers what someone answers there, such as starting a test.
 
 - `POST /tests/{key}/stop` ends a running test, without a result, or stops showing the new version to everyone. It can't go
   on afterwards. When it's over already, the answer is the same, so you can send it again.

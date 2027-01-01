@@ -1,3 +1,4 @@
+import { traceReason } from "../../shared/trace-reasons";
 import type { Database } from "../db/types";
 import { SET_BY_HAND, type MatchReason } from "./match";
 import { attributionColumn, type StatsQuery } from "./stats";
@@ -99,3 +100,12 @@ export async function tracedRevenue(db: Database, q: StatsQuery): Promise<Traced
     left_out: left,
   };
 }
+
+/** The report with each reason in the dashboard's words, for apps and assistants. `guide`: the page that says more, if there is one. */
+export const inWords = (report: TracedReport) => ({
+  ...report,
+  reasons: report.reasons.map((r) => {
+    const { label, why, fix, link } = traceReason(r.reason, r.provider);
+    return { ...r, label, why, fix, guide: link?.href ?? null };
+  }),
+});
