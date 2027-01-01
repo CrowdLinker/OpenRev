@@ -468,6 +468,12 @@ export async function liveTests(db: Database, site: Site | null, now: number, se
   return { v: 1, domain: site.domain, visits: !!site.settings.cookieless, tests: safe.map(({ id: _id, goal: _goal, ...test }) => test) };
 }
 
+/** Who has which flag whatever its share, of the flags that are on: for the website's own server, never for a browser. */
+export async function flagPeople(db: Database, siteId: string): Promise<Record<string, string[]>> {
+  const flags = (await listTests(db, siteId)).filter((t) => t.kind === "flag" && isOn(t) && t.config.people.length);
+  return Object.fromEntries(flags.map((t) => [t.key, t.config.people]));
+}
+
 // ---- deleting ------------------------------------------------------------------------------
 
 const marks = (list: unknown[]) => list.map(() => "?").join(", ");
@@ -485,6 +491,31 @@ export const eraseFromTests = {
     params: [siteId, ...visitors],
   }),
 };
+
+/** Someone's id, or their email where the website uses that as the id. */
+const listedAs = (ids: string[]) => {
+  const theirs = new Set(ids.map((id) => id.toLowerCase()));
+  return (listed: string) => ids.includes(listed) || (listed.includes("@") && theirs.has(listed.toLowerCase()));
+};
+/** On how many flags' lists someone is. */
+export async function flagsNaming(db: Database, siteId: string, ids: string[]): Promise<number> {
+  return ids.length ? (await listTests(db, siteId)).filter((t) => t.config.people.some(listedAs(ids))).length : 0;
+}
+/** Takes someone off the lists of all flags, also when somebody changes one of them right now. */
+export async function eraseFromFlags(db: Database, siteId: string, ids: string[], now = Date.now()): Promise<void> {
+  const theirs = listedAs(ids);
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const flags = (await listTests(db, siteId, now)).filter((t) => t.config.people.some(theirs));
+    if (!flags.length) return;
+    for (const flag of flags) {
+      const config = JSON.stringify({ ...flag.config, people: flag.config.people.filter((id) => !theirs(id)) });
+      await changeTest(db, siteId, flag, { config }, now).catch((err) => {
+        if (!(err instanceof TestChanged)) throw err;
+      });
+    }
+  }
+  throw new TestChanged("A flag changed while someone was taken off its list. Try again");
+}
 
 /** When a website is deleted, or (`all` is false) reset: then its tests and flags stay as they are, without what was counted. */
 export const deleteTests = (siteId: string, all: boolean): Statement[] => [

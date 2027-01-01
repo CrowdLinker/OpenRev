@@ -14,6 +14,11 @@ export interface Options {
   website: string;
   setCookie?: boolean;
   timeout?: number;
+  serverKey?: string;
+}
+
+export interface Who {
+  user?: string | number | null;
 }
 
 export interface RequestLike {
@@ -43,38 +48,52 @@ const TRACKER_MS = 1000;
 const cookieIn = (cookies: string, name: string) => new RegExp("(?:^|;\\s*)" + name + "=([^;]*)").exec(cookies)?.[1] ?? null;
 const idIn = (cookies: string) => [VISITOR, "datafast_visitor_id"].map((name) => cookieIn(cookies, name)).find(isUnit) ?? null;
 
-export function openrevTests({ url, website, setCookie = false, timeout = 1000 }: Options) {
-  const address = `${url.replace(/\/+$/, "")}/api/tests/${encodeURIComponent(website)}`;
-  let last: LiveTests | null = null;
-  let next = 0;
+export function openrevTests({ url, website, setCookie = false, timeout = 1000, serverKey }: Options) {
+  const base = url.replace(/\/+$/, "");
+  const id = encodeURIComponent(website);
   /** Secrets that showed a draft. Those are always asked for: the draft may have changed. */
   const known = new Set<string>();
   let second = 0;
   let guesses = 0;
 
-  async function ask(query = ""): Promise<LiveTests | null> {
+  async function ask<T>(address: string, headers?: Record<string, string>): Promise<T | null> {
     try {
       // Next.js would keep the answer by itself, in some versions for good.
-      const init = { signal: AbortSignal.timeout(timeout), next: { revalidate: 0 } } as RequestInit;
-      const res = await fetch(address + query, init);
-      const answer = res.ok ? ((await res.json()) as LiveTests) : null;
-      return answer && Array.isArray(answer.tests) ? answer : null;
+      const init = { headers, signal: AbortSignal.timeout(timeout), next: { revalidate: 0 } } as RequestInit;
+      const res = await fetch(base + address, init);
+      if (headers && !res.ok) console.warn(`openrev-tests: OpenRev answered ${res.status} for the lists of people. Check \`serverKey\``);
+      return res.ok ? ((await res.json()) as T) : null;
     } catch {
       return null;
     }
   }
+  const asList = (answer: LiveTests | null) => (answer && Array.isArray(answer.tests) ? answer : null);
 
-  /** Requests don't wait for each other's answer: some platforms (Cloudflare Workers) don't allow that. */
-  async function latest(): Promise<LiveTests | null> {
-    if (Date.now() >= next) {
-      // Whoever comes in the meantime gets the last answer.
-      if (last) next = Date.now() + RETRY_MS;
-      const answer = await ask();
-      next = Date.now() + (answer ? KEEP_MS : RETRY_MS);
-      last = answer ?? last;
-    }
-    return last;
+  /**
+   * Keeps an answer for a while, and goes on with it when no new one comes. Requests don't wait for each other's answer:
+   * some platforms (Cloudflare Workers) don't allow that.
+   */
+  function kept<T>(get: () => Promise<T | null>) {
+    let last: T | null = null;
+    let next = 0;
+    return {
+      last: () => last,
+      async latest(): Promise<T | null> {
+        if (Date.now() >= next) {
+          // Whoever comes in the meantime gets the last answer.
+          if (last) next = Date.now() + RETRY_MS;
+          const answer = await get();
+          next = Date.now() + (answer ? KEEP_MS : RETRY_MS);
+          last = answer ?? last;
+        }
+        return last;
+      },
+    };
   }
+  const tests = kept(async () => asList(await ask(`/api/tests/${id}`)));
+  /** Who has a flag whatever its share. Only a server may know them, so the public list doesn't have them. */
+  const people = kept(async () => (await ask<{ data?: Record<string, string[]> }>(`/api/v1/flags/people?websiteId=${id}`, { Authorization: `Bearer ${serverKey}` }))?.data ?? null);
+
   const mayAsk = (secret: string): boolean => {
     if (known.has(secret)) return true;
     const now = Math.floor(Date.now() / 1000);
@@ -84,18 +103,20 @@ export function openrevTests({ url, website, setCookie = false, timeout = 1000 }
   /** A draft isn't in the list. Its link has a secret that shows it, and is asked for at the same time: a page waits once. */
   async function live(preview: ReturnType<typeof readPreview>): Promise<LiveTests | null> {
     const has = (from: LiveTests | null) => !!from?.tests.some((t) => t.key === preview?.key);
-    const secret = (!has(last) && preview?.secret) || null;
-    const [list, draft] = await Promise.all([latest(), secret && mayAsk(secret) ? ask(`?preview=${encodeURIComponent(secret)}`) : null]);
+    const secret = (!has(tests.last()) && preview?.secret) || null;
+    const [list, draft] = await Promise.all([tests.latest(), secret && mayAsk(secret) ? ask<LiveTests>(`/api/tests/${id}?preview=${encodeURIComponent(secret)}`).then(asList) : null]);
     if (secret && list && !has(list) && has(draft) && known.size < 1000) known.add(secret);
     return draft ?? list;
   }
 
-  function versions(list: LiveTests | null, unit: string | null, paths: () => string[], preview: ReturnType<typeof readPreview>, cookie: string | null = null): Versions {
+  function versions(list: LiveTests | null, unit: string | null, paths: () => string[], preview: ReturnType<typeof readPreview>, cookie: string | null = null, listed: (key: string) => boolean = () => false): Versions {
     // Once for the whole page: a test that ends between `mark` and `on` would count someone for what they didn't see.
     const now = Date.now();
     const pick = (key: string): Pick | null => {
       const test = list?.tests.find((t) => t.key === key);
-      return test && isOnPage(test, ...paths()) ? pickVersion(test, unit, now, preview) : null;
+      if (!test || !isOnPage(test, ...paths())) return null;
+      // On the list, someone has a flag whatever its share. Whoever opens a preview wants to see that one.
+      return test.kind === "flag" && preview?.key !== key && listed(key) ? { version: "on", counted: false } : pickVersion(test, unit, now, preview);
     };
     return {
       on: (key) => ["new", "on"].includes(pick(key)?.version ?? ""),
@@ -109,7 +130,7 @@ export function openrevTests({ url, website, setCookie = false, timeout = 1000 }
 
   return {
     /** The versions for whoever sent this request. */
-    async forRequest(request: Request | RequestLike): Promise<Versions> {
+    async forRequest(request: Request | RequestLike, { user }: Who = {}): Promise<Versions> {
       const { headers } = request;
       const header = (name: string) => {
         const value = typeof headers.get === "function" ? (headers as Headers).get(name) : (headers as Record<string, string | string[] | undefined>)[name];
@@ -128,7 +149,8 @@ export function openrevTests({ url, website, setCookie = false, timeout = 1000 }
         return typeof value === "string" ? value : null;
       };
       const preview = readPreview(param(PREVIEW_PARAM));
-      const list = await live(preview);
+      const person = user === null || user === undefined || user === "" ? null : String(user);
+      const [list, lists] = await Promise.all([live(preview), person !== null && serverKey ? people.latest() : null]);
       // Without cookies a version holds for a visit, and only the browser knows that.
       let unit = !list || list.visits ? null : idIn(header("cookie"));
       let cookie: string | null = null;
@@ -146,11 +168,12 @@ export function openrevTests({ url, website, setCookie = false, timeout = 1000 }
         }
       }
       const path = pathOf(page || "/");
-      return versions(list, unit, () => [path], preview, cookie);
+      return versions(list, unit, () => [path], preview, cookie, (key) => !!lists && Object.hasOwn(lists, key) && lists[key].includes(person!));
     },
 
     /** The versions for whoever has this page open, in the browser. */
     async forPage(): Promise<Versions> {
+      if (serverKey) throw new Error("openrev-tests: `serverKey` is for your server only. Here every visitor could read it: take it out, and make a new key");
       // The line in the page's head (shared/tests-line.ts) takes it out of the address and keeps it here.
       const stored = () => {
         try {
