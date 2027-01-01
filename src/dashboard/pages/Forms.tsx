@@ -36,6 +36,7 @@ export const OPENS: Record<FormConfig["when"]["on"], string> = {
   click: "With a click",
   leave: "When someone leaves",
   code: "From your code",
+  app: "In your app",
 };
 
 export function FormsPage() {

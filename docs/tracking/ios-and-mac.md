@@ -94,6 +94,11 @@ Up to 10 properties, as on the website: see [goals](goals.md).
 `OpenRev.version(of: "paywall-headline")` and `OpenRev.isOn("new-search")` say what to show: see
 [A/B tests and feature flags in your app](tests-in-apps.md). They need version 0.6.0 of the package and of OpenRev.
 
+## Forms
+
+`.openRevForm("FORM_ID", isPresented: $asking)` asks people a question in a sheet, such as how they heard about you: see
+[Forms in your app](forms-in-apps.md). It needs version 0.7.0 of the package and of OpenRev.
+
 ## Users
 
 ```swift
@@ -225,7 +230,7 @@ The SDK makes a random visitor id and keeps it, the session and unsent events in
 They're left out of backups. iOS deletes them with the app; macOS leaves them. It sends the screen, the app version, the system and its version,
 the kind of device with its model, and the language. After an install, it also sends that the app
 was installed, whether the person had it before, and with `appleAds` Apple's code. The dates it works this out from stay on the phone. When someone sees an [A/B test](tests-in-apps.md), it sends the test's
-key and their version, which is Product Interaction in the table below. It doesn't read the advertising id, contacts or location, and
+key and their version, which is Product Interaction in the table below. If the app shows [forms](forms-in-apps.md), it sends what people answer, and keeps which ones were answered. It doesn't read the advertising id, contacts or location, and
 doesn't track people across other companies' apps, so it needs no App Tracking Transparency prompt.
 
 ```swift
@@ -248,6 +253,7 @@ Store Connect, under **App Privacy**, this is what an app with OpenRev collects,
 | Contact Info → Email Address, Name | if you pass them | Analytics | yes | no |
 | Usage Data → Advertising Data | if you turn on `appleAds` | Analytics | yes, if you use `identify` | no |
 | Purchases → Purchase History | if you record purchases | Analytics | yes | no |
+| User Content → Other User Content | if you show forms | Analytics | yes, if you use `identify` | no |
 
-The manifest declares the first three as linked, the stricter answer. If you pass user data to `identify` or turn on
+The manifest declares the first three as linked, the stricter answer. If you pass user data to `identify`, show forms or turn on
 `appleAds`, add those types to your app's own manifest. You're responsible for the answers: check them against what your app does.

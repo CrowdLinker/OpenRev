@@ -12,7 +12,7 @@ import { formatLocalDate } from "../lib/time";
 import { formSettings, getForm, liveForms, type Form } from "./forms";
 import { isCookielessVisitor, isExcluded, normalizePath, type RequestMeta } from "./ingest";
 import { notifyAnswer } from "./notify";
-import { getSiteCached, hostAllowed, parseSettings, type Site } from "./sites";
+import { appAllowed, getSiteCached, hostAllowed, parseSettings, type Site } from "./sites";
 
 /**
  * What visitors answer. Anyone can send answers to the public address, so everything here is hostile: only a live form,
@@ -45,8 +45,15 @@ const published = new Map<string, { forms: PublicForm[]; at: number }>();
 const PUBLISHED_MS = 30_000;
 export const forgetPublished = () => published.clear();
 
-/** The live forms of a website as its visitors' browsers get them: no name, nothing that isn't shown or needed to show it. */
-export async function publicForms(db: Database, siteId: string, now = Date.now()): Promise<PublicForm[]> {
+/**
+ * The live forms of a website as its visitors' browsers get them: no name, nothing that isn't shown or needed to show it.
+ * `app`: those for its apps instead, which no browser gets.
+ */
+export async function publicForms(db: Database, siteId: string, app = false, now = Date.now()): Promise<PublicForm[]> {
+  return (await allPublicForms(db, siteId, now)).filter((form) => (form.when.on === "app") === app);
+}
+
+async function allPublicForms(db: Database, siteId: string, now: number): Promise<PublicForm[]> {
   const site = await getSiteCached(db, siteId);
   if (!site?.settings.forms?.live?.length) return [];
   const known = published.get(siteId);
@@ -59,13 +66,13 @@ export async function publicForms(db: Database, siteId: string, now = Date.now()
 
 // ---- taking an answer ----------------------------------------------------------------
 
-/** What script.forms.js sends. */
+/** What script.forms.js and the app SDKs send. */
 export interface IncomingAnswer {
   type?: unknown;
   websiteId?: unknown;
   formId?: unknown;
   version?: unknown;
-  /** The page it was opened on. */
+  /** The page it was opened on, or the screen: app://<app id>/<screen>. */
   href?: unknown;
   visitorId?: unknown;
   sessionId?: unknown;
@@ -137,16 +144,21 @@ async function sender(rt: Runtime, body: IncomingAnswer, meta: RequestMeta & { o
   const { websiteId, formId, sessionId } = body;
   if (typeof websiteId !== "string" || websiteId.length > 64 || typeof formId !== "string" || !/^[a-z0-9]{1,32}$/.test(formId) || !isValidClientId(sessionId)) return { reason: "invalid" };
   const site = await getSiteCached(rt.db, websiteId);
-  if (!site?.settings.forms?.live?.some((f) => f.id === formId)) return { reason: "not_live" };
-  if (isBot(meta.userAgent)) return { reason: "bot" };
+  const live = site?.settings.forms?.live?.find((f) => f.id === formId);
+  if (!site || !live) return { reason: "not_live" };
+  const isApp = String(body.href).startsWith("app://");
+  // A website never gets an app's forms, nor an app the website's.
+  if (isApp !== !!live.app) return { reason: "not_live" };
+  if (!isApp && isBot(meta.userAgent)) return { reason: "bot" };
   let url: URL;
   try {
     url = new URL(String(body.href));
   } catch {
     return { reason: "invalid" };
   }
-  if (!/^https?:$/.test(url.protocol) || !hostAllowed(site, url.hostname)) return { reason: "hostname_not_allowed" };
-  const path = normalizePath(url, hasRoute(url.hash));
+  if (isApp && !appAllowed(site, url.hostname)) return { reason: "app_not_allowed" };
+  if (!isApp && (!/^https?:$/.test(url.protocol) || !hostAllowed(site, url.hostname))) return { reason: "hostname_not_allowed" };
+  const path = normalizePath(url, !isApp && hasRoute(url.hash), isApp);
   if (isExcluded(site, url.hostname.toLowerCase().replace(/^www\./, ""), path, meta, normalizeGeo(meta.geo).country)) return { reason: "excluded" };
   return { site, formId, path, sessionId };
 }

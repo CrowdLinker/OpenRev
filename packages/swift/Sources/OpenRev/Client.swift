@@ -57,7 +57,8 @@ final class Client: @unchecked Sendable {
     private struct Event {
         let key: String
         var payload: [String: JSON]
-        var isEngagement: Bool { payload["type"] == .string("engagement") }
+        /// The server can't tell one that it gets twice from another one: better lost than doubled.
+        var atMostOnce: Bool { payload["type"] == .string("engagement") || payload["type"] == .string("shown") }
     }
     /// An event made while a link may still arrive, with what's needed to make it again.
     private struct Draft {
@@ -71,6 +72,8 @@ final class Client: @unchecked Sendable {
     /// Opted out or in while the storage was locked.
     private var wantedOptOut: Bool?
     private var events: [Event] = []
+    /// The latest visit that OpenRev took a screen or a goal of.
+    private var knownVisit: JSON?
     private var lastNumber = 0
     private var path = "/"
 
@@ -105,6 +108,9 @@ final class Client: @unchecked Sendable {
     private var begun: String?
     /// Tests that somebody saw before that.
     private var seenTests: [(key: String, version: String, unit: String, time: Double)] = []
+    /// The forms somebody has open, or had, and since when.
+    private var openForms: [String: (form: OpenRev.Form, since: Double)] = [:]
+    private var answeredForms = AnsweredForms()
     /// Calls back on the queue when a flag or test may have another answer.
     private let testsChanged: @Sendable () -> Void
 
@@ -220,6 +226,9 @@ final class Client: @unchecked Sendable {
             tests.forget()
             if value {
                 seenTests = []
+                openForms = [:]
+                answeredForms = AnsweredForms()
+                store.removeForms()
                 // An install that wasn't sent yet counts if they opt in later.
                 if events.contains(where: { $0.payload["type"] == .string("install") }) { state?.install?.due = true }
                 save()
@@ -357,6 +366,7 @@ final class Client: @unchecked Sendable {
             }
         }
         tests.restore(store.loadTests())
+        answeredForms = store.loadForms()
         return true
     }
 
@@ -481,7 +491,7 @@ final class Client: @unchecked Sendable {
     @discardableResult
     private func record(_ type: String, _ data: [String: JSON], _ time: Double) -> Bool {
         guard load(), state?.optedOut == false else { return false }
-        guard events.count < (waiting ? Self.maxQueued : Self.maxPending) else {
+        guard events.count < (waiting && type != "answer" ? Self.maxQueued : Self.maxPending) else {
             log?("the queue is full: \(type) dropped")
             return false
         }
@@ -490,12 +500,14 @@ final class Client: @unchecked Sendable {
         payload["id"] = .string(id)
         payload["type"] = .string(type)
         payload["websiteId"] = .string(info.websiteId)
-        payload["referrer"] = .null
-        payload["language"] = info.language.map(JSON.string)
-        var app: [String: JSON] = ["os": .string(info.os), "device": .string(info.device)]
-        app["version"] = info.version.map(JSON.string)
-        app["osVersion"] = info.osVersion.map(JSON.string)
-        payload["app"] = .object(app)
+        if !Self.isAboutForm(type) {
+            payload["referrer"] = .null
+            payload["language"] = info.language.map(JSON.string)
+            var app: [String: JSON] = ["os": .string(info.os), "device": .string(info.device)]
+            app["version"] = info.version.map(JSON.string)
+            app["osVersion"] = info.osVersion.map(JSON.string)
+            payload["app"] = .object(app)
+        }
         address(&payload, type, path, time)
         lastNumber += 1
         let key = Store.key(number: lastNumber, id: id)
@@ -516,7 +528,7 @@ final class Client: @unchecked Sendable {
         payload["sessionId"] = .string(session(at: time))
         payload["visitorId"] = state.map { .string($0.visitor.id) }
         var query = ""
-        if type != "engagement", let campaign = state?.campaign, !campaign.isEmpty {
+        if type != "engagement", !Self.isAboutForm(type), let campaign = state?.campaign, !campaign.isEmpty {
             query = Parameters(pairs: campaign).queryString
             // The server ignores an install it knows already, so the next event carries the campaign too.
             if type != "install" { state?.campaign = [] }
@@ -535,7 +547,7 @@ final class Client: @unchecked Sendable {
 
     private func pump() {
         guard sending == nil, !holding, !waiting else { return }
-        guard let event = events.first(where: { !skipped.contains($0.key) }) else { return endRound() }
+        guard let event = events.first(where: { !skipped.contains($0.key) && !waits($0, for: skipped) }) else { return endRound() }
         var payload = event.payload
         // How long ago, by the device's own clock: the server's may differ, and the event may have waited for a network.
         if case .int(let time) = payload.removeValue(forKey: "seenAt") { payload["ago"] = .int(max(0, Int(clock.now()) - time)) }
@@ -544,13 +556,18 @@ final class Client: @unchecked Sendable {
             return pump()
         }
         sending = event.key
-        // The server can't tell engaged time it gets twice from more of it: better lost than doubled.
-        if event.isEngagement { store.removeEvent(event.key) }
+        if event.atMostOnce { store.removeEvent(event.key) }
         log?("sending \(text(event.payload["type"])) \(text(event.payload["href"])) \(text(event.payload["name"]))")
         // The client is kept until the answer is in, so the event is always taken off the disk.
-        transport.send(body) { [self] answer in
+        transport.send(body, aboutForm: Self.isAboutForm(text(event.payload["type"]))) { [self] answer in
             queue.async { [self] in received(answer, for: event.key) }
         }
+    }
+
+    /// OpenRev refuses a form in a visit it doesn't know yet, so it comes after what begins that visit.
+    private func waits(_ event: Event, for failed: Set<String>) -> Bool {
+        Self.isAboutForm(text(event.payload["type"])) && event.payload["sessionId"] != knownVisit
+            && events.contains { failed.contains($0.key) && $0.payload["sessionId"] == event.payload["sessionId"] && Self.beginsVisit(text($0.payload["type"])) }
     }
 
     private func received(_ answer: Answer, for key: String) {
@@ -558,20 +575,29 @@ final class Client: @unchecked Sendable {
         sending = nil
         var delay: Double = 0
         switch answer {
-        case .response(let status, let body, _) where Self.failsAlone(status, body) && skipped.count < 3 && events.contains(where: { $0.key != key && !skipped.contains($0.key) }):
+        case .response(let status, let body, _) where Self.failsAlone(status, body) && skipped.count < 3 && events.contains(where: { $0.key != key && !skipped.contains($0.key) && !waits($0, for: skipped.union([key])) }):
             // One event the server fails on must not hold back the others. See `endRound`.
             log?("the server answered \(status) to an event, trying the next one")
             keep(key)
             skipped.insert(key)
             return pump()
         case .response(let status, let body, _) where status < 500 && status != 429 && status != 408 && Self.isObject(body):
-            if let reason = Self.refusal(body) { log?("ignored by the server: \(reason)") }
+            let event = events.first { $0.key == key }?.payload
             remove(key)
+            if Self.beginsVisit(text(event?["type"])) { knownVisit = event?["sessionId"] }
+            if let reason = Self.refusal(body) {
+                log?("ignored by the server: \(reason)")
+                if reason != "answered" { notTaken(event) }
+            }
             failures = 0
             for other in skipped where countedRound.insert(other).inserted {
                 failedRounds[other, default: 0] += 1
                 // Three rounds in which the server took other events, but not this one.
-                if failedRounds[other]! >= 3 { remove(other) }
+                if failedRounds[other]! >= 3 {
+                    let event = events.first { $0.key == other }?.payload
+                    remove(other)
+                    notTaken(event)
+                }
             }
             return pump()
         case .response(let status, _, let retryAfter):
@@ -583,13 +609,13 @@ final class Client: @unchecked Sendable {
             keep(key)
         case .lost:
             log?("no answer, will retry")
-            if events.contains(where: { $0.key == key && $0.isEngagement }) { remove(key) } else { keep(key) }
+            if events.contains(where: { $0.key == key && $0.atMostOnce }) { remove(key) } else { keep(key) }
         }
         failures += 1
         // An idle connection the server had closed looks the same: worth another try right away.
         let soon = failures == 1 && delay == 0 && answer.isLost
-        for event in events.dropFirst(Self.maxQueued) { store.removeEvent(event.key) }
-        events = Array(events.prefix(Self.maxQueued))
+        // What someone wrote is never what's dropped.
+        for event in events.dropFirst(Self.maxQueued) where event.payload["type"] != .string("answer") { remove(event.key) }
         if delay > 0 { notBefore = clock.now() + delay }
         retry(after: soon ? 1000 : max(delay, Self.retryDelays[min(failures, Self.retryDelays.count) - 1]))
         endRound()
@@ -617,7 +643,7 @@ final class Client: @unchecked Sendable {
     }
 
     private func keep(_ key: String) {
-        guard let event = events.first(where: { $0.key == key }), event.isEngagement else { return }
+        guard let event = events.first(where: { $0.key == key }), event.atMostOnce else { return }
         store.saveEvent(key, event.payload)
     }
 
@@ -670,6 +696,74 @@ final class Client: @unchecked Sendable {
             record("tests", ["tests": .object([test.key: .string(test.version)]), "seenAt": .int(Int(test.time))], clock.now())
         }
     }
+
+    // MARK: Forms
+
+    /// What an app may show. It counts once it's open: countForm.
+    func findForm(_ id: String, _ done: @escaping @Sendable (FormToShow) -> Void) {
+        ready { [self] in
+            guard load(), state?.optedOut == false else { return done(.unavailable) }
+            transport.forms { [self] data in
+                queue.async { [self] in
+                    guard state?.optedOut == false, let form = data.flatMap({ OpenRev.Form.find(id, in: $0) }) else { return done(.unavailable) }
+                    done(answeredForms.isOver(form, visit: session(at: clock.now())) ? .answered : .show(form))
+                }
+            }
+        }
+    }
+
+    func countForm(_ form: OpenRev.Form) {
+        let time = clock.now()
+        queue.async { [self] in
+            guard load(), state?.optedOut == false else { return }
+            openForms[form.id] = (form, time)
+            recordForm("shown", form, [:], time)
+        }
+    }
+
+    /// OpenRev takes nothing faster, as programs fill in forms at once. One tap can be faster too, so that answer waits.
+    private static let minAnswer = 700.0
+
+    func answer(_ id: String, _ answers: [OpenRev.FormAnswer], completed: Bool, _ done: @escaping @Sendable (Bool) -> Void) {
+        let time = clock.now()
+        queue.async { [self] in
+            // The one that's open now: the app may show a newer one while this waits.
+            guard let shown = openForms[id] else { return done(false) }
+            let early = Self.minAnswer - max(0, time - shown.1)
+            guard early > 0, !answers.isEmpty else { return take(shown, answers, completed: completed, time, done) }
+            clock.after(early, queue) { [self] in take(shown, answers, completed: completed, clock.now(), done) }
+        }
+    }
+
+    private func take(_ shown: (OpenRev.Form, Double), _ answers: [OpenRev.FormAnswer], completed: Bool, _ time: Double, _ done: @Sendable (Bool) -> Void) {
+        let (form, since) = shown
+        guard load(), state?.optedOut == false, !answers.isEmpty,
+            !answeredForms.isOver(form, visit: session(at: time)),
+            recordForm("answer", form, ["ms": .int(Int(max(Self.minAnswer, time - since))), "completed": .bool(completed), "answers": .array(answers.map(\.json))], time)
+        else { return done(false) }
+        answeredForms.forms[form.id] = .init(visit: session(at: time), done: completed)
+        store.saveForms(answeredForms)
+        done(true)
+    }
+
+    /// An answer that OpenRev never takes doesn't count, so they can be asked again. Unless they answered more since.
+    private func notTaken(_ payload: [String: JSON]?) {
+        guard let payload, payload["type"] == .string("answer"), case .string(let id) = payload["formId"],
+            !events.contains(where: { $0.payload["type"] == .string("answer") && $0.payload["formId"] == payload["formId"] })
+        else { return }
+        if answeredForms.forms[id]?.done == true, payload["completed"] != .bool(true) { return }
+        answeredForms.forms[id] = nil
+        store.saveForms(answeredForms)
+    }
+
+    @discardableResult
+    private func recordForm(_ type: String, _ form: OpenRev.Form, _ data: [String: JSON], _ time: Double) -> Bool {
+        // OpenRev takes an answer only in a visit it knows, and back after half an hour, none has begun yet.
+        if begun != session(at: time) { record("pageview", [:], time) }
+        return record(type, data.merging(["formId": .string(form.id), "version": .int(form.version)]) { $1 }, time)
+    }
+
+    private static func isAboutForm(_ type: String) -> Bool { type == "shown" || type == "answer" }
 
     private static func beginsVisit(_ type: String) -> Bool { type == "pageview" || type == "goal" }
 

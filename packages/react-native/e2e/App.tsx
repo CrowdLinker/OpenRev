@@ -8,7 +8,7 @@ import {
   StackRouter,
   useNavigationBuilder,
 } from "@react-navigation/native";
-import OpenRev, { useFlag, useTest } from "openrev-react-native";
+import OpenRev, { OpenRevForm, useFlag, useTest } from "openrev-react-native";
 import { useEffect, useState } from "react";
 import { AppState, Text, View } from "react-native";
 import config from "./openrev.json";
@@ -49,6 +49,9 @@ const Page = ({ route }: any) => (
 /** What the component with the A/B test shows. */
 let paywall: object | null = null;
 let showPaywall = () => {};
+/** The form that's open, and what came of the last one. */
+let askForm = (_id: string | null) => {};
+let formResult: string | null = null;
 function Paywall() {
   const version = useTest("paywall");
   const books = useFlag("new-books");
@@ -73,6 +76,10 @@ const calls: Record<string, (...args: any[]) => unknown> = {
   version: (key) => OpenRev.version(key),
   showPaywall: () => showPaywall(),
   paywall: () => paywall,
+  askForm: (id) => askForm(id),
+  formResult: () => formResult,
+  getForm: (id) => OpenRev.getForm(id),
+  sendAnswers: (id, answers) => OpenRev.sendAnswers(id, answers),
   appState: () => AppState.currentState,
   times: () => times,
 };
@@ -101,7 +108,12 @@ async function remoteControl() {
 export default function App() {
   const [, setCount] = useState(0);
   const [open, setOpen] = useState(false);
+  const [form, setForm] = useState<string | null>(null);
   showPaywall = () => setOpen(true);
+  askForm = (id) => {
+    formResult = null;
+    setForm(id);
+  };
   render = () => setCount((n) => n + 1);
   useEffect(() => void remoteControl(), []);
   return (
@@ -112,6 +124,15 @@ export default function App() {
         <Stack.Screen name="Book" component={Page} />
       </Stack.Navigator>
       {open && <Paywall />}
+      {form && (
+        <OpenRevForm
+          id={form}
+          onDone={(result) => {
+            formResult = result;
+            setForm(null);
+          }}
+        />
+      )}
     </NavigationContainer>
   );
 }

@@ -1,5 +1,16 @@
 # Changelog of openrev-react-native
 
+## 0.5.0
+
+New, and for OpenRev 0.7.0 and later:
+
+- **Forms in your app:** `<OpenRevForm id="FORM_ID" onDone={...} />` shows a form from your dashboard in a sheet, when your
+  app asks for it. To draw it yourself, use `OpenRev.getForm` and `OpenRev.sendAnswers`. See the
+  [guide](https://github.com/CrowdLinker/OpenRev/blob/main/docs/tracking/forms-in-apps.md). What people write is a new kind of
+  data for the privacy details in the stores. An app that shows no form sends and stores the same as before.
+
+The native part is the same, so an update over the air is enough.
+
 ## 0.4.0
 
 New, and for OpenRev 0.6.0 and later:

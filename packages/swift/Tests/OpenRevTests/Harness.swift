@@ -114,8 +114,9 @@ final class FakeServer: Transport, @unchecked Sendable {
     var requests: Int { lock.withLock { attempts } }
     var names: [String] { events.map { $0["name"]?.text ?? $0["href"]?.text ?? "" } }
 
-    func send(_ body: Data, done: @escaping @Sendable (Answer) -> Void) {
+    func send(_ body: Data, aboutForm: Bool, done: @escaping @Sendable (Answer) -> Void) {
         let event = try! JSONDecoder().decode([String: JSON].self, from: body)
+        XCTAssertEqual(aboutForm, ["shown", "answer"].contains(event["type"]?.text))
         done(lock.withLock { answer(event) })
     }
 
@@ -140,13 +141,27 @@ final class FakeServer: Transport, @unchecked Sendable {
         })
     }
 
+    private var liveForms: JSON = .array([])
+    func set(forms: JSON) { lock.withLock { liveForms = forms } }
+
+    func forms(done: @escaping @Sendable (Data?) -> Void) {
+        done(lock.withLock {
+            attempts += 1
+            timesAsked += 1
+            if currentMode == "offline" { return nil }
+            if currentMode == "html" { return Data("<html>Sign in</html>".utf8) }
+            return try! JSONEncoder().encode(["forms": liveForms])
+        })
+    }
+
     private func answer(_ event: [String: JSON]) -> Answer {
         attempts += 1
         if currentMode == "offline" { return .offline }
         if currentMode == "html" { return .response(status: 200, body: Data("<html>Sign in</html>".utf8), retryAfter: nil) }
-        if !poisoned.isEmpty, event["name"]?.text == poisoned { return .response(status: statusOfPoison, body: Data("<html>Error</html>".utf8), retryAfter: nil) }
+        if !poisoned.isEmpty, (event["name"] ?? event["type"])?.text == poisoned { return .response(status: statusOfPoison, body: Data("<html>Error</html>".utf8), retryAfter: nil) }
         if let status = Int(currentMode) { return .response(status: status, body: Data(#"{"ok":false}"#.utf8), retryAfter: retryAfterSeconds) }
-        if ids.insert(event["id"]!.text!).inserted { recorded.append(event) }
+        // OpenRev doesn't know a "shown" again.
+        if event["type"]?.text == "shown" || ids.insert(event["id"]!.text!).inserted { recorded.append(event) }
         return currentMode == "lost" ? .lost : .response(status: 202, body: Data(#"{"ok":true}"#.utf8), retryAfter: nil)
     }
 }

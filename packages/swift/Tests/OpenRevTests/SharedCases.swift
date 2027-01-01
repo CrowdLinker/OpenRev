@@ -3,7 +3,7 @@ import XCTest
 
 @testable import OpenRev
 
-/// Runs packages/sdk-cases/cases.json, and tests.json for A/B tests and flags, as the React Native and Kotlin SDKs do.
+/// Runs packages/sdk-cases/cases.json, tests.json for A/B tests and flags, and forms.json, as the React Native and Kotlin SDKs do.
 final class SharedCases: XCTestCase {
     func testSharedCases() throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../sdk-cases/cases.json").standardized
@@ -32,6 +32,36 @@ final class SharedCases: XCTestCase {
         for one in cases { try check(one, one["name"]?.text ?? "?") }
     }
 
+    func testSharedCasesOfForms() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../sdk-cases/forms.json").standardized
+        let all = try XCTUnwrap(try JSONDecoder().decode(JSON.self, from: Data(contentsOf: file)).fields)
+        func question(_ fields: JSON) throws -> OpenRev.Form.Question {
+            var all: [String: JSON] = ["id": .string("q1"), "title": .string(""), "hint": .string(""), "optional": .bool(false), "options": .array([]), "other": .bool(false), "shuffle": .bool(false), "low": .string(""), "high": .string("")]
+            all.merge(fields.fields!) { $1 }
+            return try JSONDecoder().decode(OpenRev.Form.Question.self, from: JSONEncoder().encode(all))
+        }
+        for one in try XCTUnwrap(all["answers"]?.items).compactMap(\.fields) {
+            let picked = one["picked"]!.items!.map { $0.text ?? String(Int($0.number!)) }
+            XCTAssertEqual(try question(one["question"]!).answer(picked: picked, text: one["text"]!.text!)?.json ?? .null, one["answer"]!, "\(one)")
+        }
+        for one in try XCTUnwrap(all["options"]?.items).compactMap(\.fields) {
+            let wanted = one["options"]!.items!.map { $0.fields?["label"]?.text ?? String(Int($0.number!)) }
+            XCTAssertEqual(try question(one["question"]!).offered(other: "Other").map(\.label), wanted)
+        }
+        let cases = try XCTUnwrap(all["cases"]?.items).compactMap(\.fields)
+        XCTAssertGreaterThan(cases.count, 10)
+        for one in cases { try check(one, one["name"]?.text ?? "?") }
+    }
+
+    private func answers(_ list: JSON) -> [OpenRev.FormAnswer] {
+        list.items!.compactMap(\.fields).map { one in
+            let q = one["q"]!.text!
+            if let choices = one["choices"]?.items { return .choices(q, choices.map { $0.text! }, other: one["text"]?.text) }
+            if let score = one["score"]?.number { return .score(q, Int(score)) }
+            return .text(q, one["text"]!.text!)
+        }
+    }
+
     private func check(_ one: [String: JSON], _ name: String) throws {
         let server = run(try XCTUnwrap(one["steps"]?.items), name)
         let events = server.events
@@ -45,7 +75,7 @@ final class SharedCases: XCTestCase {
         }
         if let counts = one["expectCounts"]?.fields {
             for (goal, count) in counts {
-                XCTAssertEqual(Double(events.filter { $0["name"]?.text == goal }.count), count.number, "\(name): \(goal)")
+                XCTAssertEqual(Double(events.filter { ($0["name"] ?? $0["type"])?.text == goal }.count), count.number, "\(name): \(goal)")
             }
             return
         }
@@ -115,6 +145,27 @@ final class SharedCases: XCTestCase {
                 app.client.testsReady(1000) { ready.fulfill() }
                 app.wait(1000)
                 wait(for: [ready], timeout: 5)
+            case "forms": app.server.set(forms: value)
+            case "showForm", "dropForm":
+                let shown = Box(FormToShow.unavailable)
+                let answered = expectation(description: "\(name): the form")
+                app.client.findForm(value.text!) {
+                    shown.value = $0
+                    answered.fulfill()
+                }
+                app.settle()
+                wait(for: [answered], timeout: 5)
+                if step[0].text == "dropForm" { break }
+                if case .show(let form) = shown.value { app.client.countForm(form) }
+                app.settle()
+                var word = "shown"
+                if shown.value == .answered { word = "answered" } else if shown.value == .unavailable { word = "unavailable" }
+                XCTAssertEqual(word, step[2].text, "\(name): showForm \(value.text!)")
+            case "answer":
+                let taken = Box<Bool?>(nil)
+                app.client.answer(value.text!, answers(step[2]), completed: step.count < 4 || step[3].text != "halfway") { taken.value = $0 }
+                if step.count > 3, step[3].text == "fast" { app.wait(1000) } else { app.settle() }
+                XCTAssertEqual(taken.value, step.count < 4 || step[3].text != "refused", "\(name): answer \(value.text!)")
             case "on": XCTAssertEqual(.bool(app.client.isOn(value.text!)), step[2], "\(name): on \(value.text!)")
             case "version": XCTAssertEqual(app.client.version(value.text!), step[2].text, "\(name): version \(value.text!)")
             case "seen": app.client.seen(value.text!)
@@ -130,4 +181,10 @@ final class SharedCases: XCTestCase {
     static func isUUID(_ text: String?) -> Bool {
         text?.range(of: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", options: .regularExpression) != nil
     }
+}
+
+/// What a callback said. Read after `settle`, when the client's queue is done with it.
+private final class Box<Value>: @unchecked Sendable {
+    var value: Value
+    init(_ value: Value) { self.value = value }
 }
