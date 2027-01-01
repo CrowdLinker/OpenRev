@@ -314,7 +314,7 @@ export function openApiSpec(base: string) {
             { name: "sort", in: "query", schema: { type: "string", enum: ["visitors", "revenue", "conversion_rate", "completions"] } },
             ...rangeParams,
           ],
-          responses: ok("Breakdown rows"),
+          responses: ok("Breakdown rows. Pages with one goal as a filter also have `goal_visitors`: people who reached it in the range and had seen the page in the 30 days before, in any visit. `cookieless` then says whether that number is too low, because people who come back on another day count as new."),
         },
       },
       "/visitors": {

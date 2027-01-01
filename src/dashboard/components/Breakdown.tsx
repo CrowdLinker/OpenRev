@@ -53,7 +53,9 @@ export function rowLabel(dim: string, row: BreakdownRow): string {
   return displayValue(dim, row.value);
 }
 
-function RowTooltip({ row, currency, showRevenue, dim }: { row: BreakdownRow; currency: string; showRevenue: boolean; dim: string }) {
+const tooLow = (name: string) => `“${name}” is too low here: in cookieless mode, someone who comes back on another day counts as a new person.`;
+
+function RowTooltip({ row, currency, showRevenue, dim, cookieless }: { row: BreakdownRow; currency: string; showRevenue: boolean; dim: string; cookieless?: boolean }) {
   return (
     <div className="card pointer-events-none absolute top-full right-0 z-20 mt-1 hidden w-56 p-3 text-xs shadow-lg group-hover:block">
       <div className="mb-2 truncate font-medium">{rowLabel(dim, row)}</div>
@@ -61,6 +63,7 @@ function RowTooltip({ row, currency, showRevenue, dim }: { row: BreakdownRow; cu
         <Line label="Visitors" value={num(row.visitors, false)} />
         {row.completions !== undefined && <Line label="Completions" value={num(row.completions, false)} />}
         {row.pageviews !== undefined && <Line label="Pageviews" value={num(row.pageviews, false)} />}
+        {row.goal_visitors !== undefined && <Line label="Seen before the goal" value={num(row.goal_visitors, false)} />}
         {row.bounce_rate !== undefined && <Line label="Bounce rate" value={pct(row.bounce_rate)} />}
         {row.avg_session_duration !== undefined && <Line label="Session time" value={duration(row.avg_session_duration)} />}
         {showRevenue && (
@@ -72,6 +75,7 @@ function RowTooltip({ row, currency, showRevenue, dim }: { row: BreakdownRow; cu
           </>
         )}
       </div>
+      {row.goal_visitors !== undefined && cookieless && <p className="mt-2 text-zinc-500">{tooLow("Seen before the goal")}</p>}
     </div>
   );
 }
@@ -93,6 +97,7 @@ export function BreakdownList({
   sort,
   onSelect,
   domain,
+  cookieless,
 }: {
   dim: string;
   rows: BreakdownRow[];
@@ -101,6 +106,8 @@ export function BreakdownList({
   sort: "visitors" | "revenue";
   onSelect?: (row: BreakdownRow) => void;
   domain?: string;
+  /** The website is in cookieless mode, so how many saw a page before a goal is too low. */
+  cookieless?: boolean;
 }) {
   const maxV = Math.max(1, ...rows.map((r) => r.visitors));
   const maxR = Math.max(1, ...rows.map((r) => r.revenue));
@@ -141,7 +148,7 @@ export function BreakdownList({
               <span className="relative w-14 shrink-0 text-right tabular text-zinc-700 dark:text-zinc-300">{num(dim === "goal" ? row.visitors : row.visitors)}</span>
               {showRevenue && <span className="relative w-20 shrink-0 text-right font-medium tabular text-money-600 dark:text-money-400">{row.revenue ? money(row.revenue, currency, { compact: true }) : "–"}</span>}
             </button>
-            <RowTooltip row={row} currency={currency} showRevenue={showRevenue} dim={dim} />
+            <RowTooltip row={row} currency={currency} showRevenue={showRevenue} dim={dim} cookieless={cookieless} />
           </div>
         );
       })}
@@ -173,7 +180,7 @@ export function BreakdownPanel({ id, title, tabs, extra, usual = 10 }: { id: str
   const path = tab.map
     ? `${statsBase}/breakdown/country?${toSearch(q, { limit: "250" })}`
     : `${statsBase}/breakdown/${tab.dim}?${toSearch(q, { limit: "10", sort })}`;
-  const { data, loading } = useApi<{ rows: BreakdownRow[] }>(path);
+  const { data, loading } = useApi<{ rows: BreakdownRow[]; cookieless?: boolean }>(path);
   const rows = data?.rows ?? [];
   const select = (row: BreakdownRow) => setQ({ filters: addFilter(q.filters, { dim: tab.map ? "country" : tab.dim, op: "is", values: [row.value] }) });
 
@@ -211,7 +218,7 @@ export function BreakdownPanel({ id, title, tabs, extra, usual = 10 }: { id: str
         ) : rows.length === 0 && !loading ? (
           <Empty title="No data for this period" />
         ) : (
-          <BreakdownList dim={tab.dim} rows={rows} currency={currency} showRevenue={showRevenue} sort={sort} onSelect={select} domain={meta?.site.domain} />
+          <BreakdownList dim={tab.dim} rows={rows} currency={currency} showRevenue={showRevenue} sort={sort} onSelect={select} domain={meta?.site.domain} cookieless={data?.cookieless} />
         )}
       </div>
       <div className="mt-2 flex items-center justify-between">
@@ -232,17 +239,19 @@ function DetailsModal({ tab, onClose, onSelect }: { tab: PanelTab; onClose: () =
   const [q] = useDashQuery();
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<keyof BreakdownRow>("visitors");
-  const { data, loading } = useApi<{ rows: BreakdownRow[] }>(`${statsBase}/breakdown/${tab.dim}?${toSearch(q, { limit: "500", sort: "visitors" })}`);
+  const { data, loading } = useApi<{ rows: BreakdownRow[]; cookieless?: boolean }>(`${statsBase}/breakdown/${tab.dim}?${toSearch(q, { limit: "500", sort: "visitors" })}`);
   const currency = meta?.site.currency ?? site?.currency ?? "USD";
   const rows = useMemo(() => {
     const list = (data?.rows ?? []).filter((r) => rowLabel(tab.dim, r).toLowerCase().includes(search.toLowerCase()));
     return [...list].sort((a, b) => Number(b[sort] ?? 0) - Number(a[sort] ?? 0));
   }, [data, search, sort, tab.dim]);
   const sessionDim = !["page", "goal", "outbound"].includes(tab.dim);
+  const beforeGoal = !!data?.rows.some((r) => r.goal_visitors !== undefined);
   const cols: { key: keyof BreakdownRow; label: string; fmt: (r: BreakdownRow) => string; money?: boolean }[] = [
     { key: "visitors", label: "Visitors", fmt: (r) => num(r.visitors, false) },
     ...(tab.dim === "goal" ? [{ key: "completions" as const, label: "Completions", fmt: (r: BreakdownRow) => num(r.completions ?? 0, false) }] : []),
     ...(tab.dim === "page" ? [{ key: "pageviews" as const, label: "Pageviews", fmt: (r: BreakdownRow) => num(r.pageviews ?? 0, false) }] : []),
+    ...(beforeGoal ? [{ key: "goal_visitors" as const, label: "Before goal", fmt: (r: BreakdownRow) => (r.goal_visitors === undefined ? "–" : num(r.goal_visitors, false)) }] : []),
     ...(sessionDim
       ? [
           { key: "bounce_rate" as const, label: "Bounce", fmt: (r: BreakdownRow) => pct(r.bounce_rate ?? 0) },
@@ -261,6 +270,12 @@ function DetailsModal({ tab, onClose, onSelect }: { tab: PanelTab; onClose: () =
   return (
     <Modal open onClose={onClose} title={tab.label} wide>
       <input className="input mb-3" placeholder="Search…" value={search} onChange={(e) => setSearch(e.target.value)} autoFocus />
+      {beforeGoal && (
+        <p className="mb-3 text-xs text-zinc-500">
+          <b className="font-medium">Before goal:</b> people who reached the goal in this period and had seen the page in the 30 days before, in the same visit or an earlier one.
+          {data?.cookieless && ` ${tooLow("Before goal")}`}
+        </p>
+      )}
       {loading ? (
         <div className="flex justify-center py-8">
           <Spinner />

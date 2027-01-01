@@ -17,6 +17,8 @@ Below the chart, every panel shows visitors **and** revenue:
 
 Hover a row for bounce rate, session time, customers, conversion rate and revenue per visitor. Click a row to **filter the whole dashboard** (e.g. Country is France → see which sources make money in France). **Details** opens the full sortable table.
 
+**Which pages did people read before they signed up?** Click a goal, then look at the pages. The list shows the visits in which the goal was reached. Hover a page, or open **Details**, to see how many of those people had seen it in the 30 days before, in the same visit or an earlier one. Someone who reads your pricing page on Monday and signs up on Tuesday counts there. It works with one goal at a time, and share links don't show it. In cookieless mode the number is too low, because someone who comes back on another day counts as a new person.
+
 ## Who comes back, and when people buy
 
 Two reports at the bottom of the dashboard. They follow the date range and the filters like the rest.
