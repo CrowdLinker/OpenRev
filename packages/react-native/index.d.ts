@@ -37,6 +37,16 @@ export interface OpenRevClient {
   optOut(value?: boolean): Promise<void>;
   visitorId(): Promise<string>;
   sessionId(): Promise<string>;
+  /** Whether a flag is on, or they get the new version of a test. Answers at once, from what OpenRev last said. */
+  on(key: string): boolean;
+  /** Their version of a test, "original" or "new". It stays the same while the app is open. */
+  version(key: string): string;
+  /** They see a test now, whichever version. That's how they count, once. */
+  seen(key: string): void;
+  /** Waits for the first answer from OpenRev, `wait` milliseconds at most (default 1000). Never rejects. */
+  testsReady(wait?: number): Promise<void>;
+  /** Calls back when a flag or test may have another answer. Gives a function that ends it. */
+  onTestsChange(listener: () => void): () => void;
 }
 
 declare const OpenRev: {
@@ -50,6 +60,22 @@ declare const OpenRev: {
   optOut(value?: boolean): Promise<void> | void;
   visitorId(): Promise<string | null>;
   sessionId(): Promise<string | null>;
+  /** Whether a flag is on, or they get the new version of a test. Answers at once, from what OpenRev last said. */
+  on(key: string): boolean;
+  /** Their version of a test, "original" or "new". It stays the same while the app is open. */
+  version(key: string): string;
+  /** They see a test now, whichever version. That's how they count, once. */
+  seen(key: string): void;
+  /** Waits for the first answer from OpenRev, `wait` milliseconds at most (default 1000). Never rejects. */
+  testsReady(wait?: number): Promise<void>;
+  /** Calls back when a flag or test may have another answer. Gives a function that ends it. */
+  onTestsChange(listener: () => void): () => void;
   navigation(navigationRef: unknown): { onReady(): void; onStateChange(): void };
 };
+
+/** Whether a flag is on, in a component: it's drawn again when that changes. */
+export function useFlag(key: string): boolean;
+/** The version of a test for the component that shows it. Whoever gets to see the component counts. */
+export function useTest(key: string): string;
+
 export default OpenRev;

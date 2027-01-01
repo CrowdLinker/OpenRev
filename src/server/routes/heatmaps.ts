@@ -8,7 +8,7 @@ import { MAX_PART_BYTES, mayWatch } from "../services/replay";
 import type { Role, Site } from "../services/sites";
 import { buildStatsQuery, fail, rangeInfo, siteForUser } from "./helpers";
 import { optedOut, requestMeta } from "./public";
-import { cors, demoViewer, watcher } from "./replay";
+import { cors, demoViewer, hostileFile, watcher } from "./replay";
 
 /** Page views and pictures per address. An office behind one address stays well under it. */
 const SENDS = 600;
@@ -56,7 +56,7 @@ export function heatmapUploadRoutes() {
   return app;
 }
 
-const DEVICES = ["desktop", "mobile", "tablet"];
+export const DEVICES = ["desktop", "mobile", "tablet"];
 
 /** Reading heatmaps, for whoever `access` lets in (`file`: it's about a picture's file). */
 function readRoutes(app: Hono<AppEnv>, access: (c: Context<AppEnv>, file?: boolean) => Promise<{ site: Site; canSeeRevenue: boolean }>) {
@@ -74,8 +74,7 @@ function readRoutes(app: Hono<AppEnv>, access: (c: Context<AppEnv>, file?: boole
     const { site } = await access(c, true);
     const data = await readPicture(c.get("rt"), site, c.req.param("id"));
     if (!data) fail(404, "This picture was deleted");
-    // Hostile input: never shown as a page, only read by the dashboard's own code.
-    return c.body(data as Uint8Array<ArrayBuffer>, 200, { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment", "Content-Security-Policy": "default-src 'none'; sandbox", "X-Content-Type-Options": "nosniff" });
+    return hostileFile(c, data);
   });
 }
 
@@ -105,7 +104,7 @@ const TOTALS_CLOSED = "Only owners and admins can see heatmaps of this website. 
 
 /**
  * The totals of heatmaps for an API key or an assistant: the same people as in the dashboard. Not through `watcher`, which
- * refuses every key: recordings and pictures stay closed to them.
+ * refuses every key: recordings and pictures stay closed to them, but for a phone that may (watch-api.ts).
  */
 export async function totalsFor(rt: Runtime, who: { site: Site; role: Role; canSeeRevenue: boolean }, ask: Record<"period" | "from" | "to" | "path" | "device", string | undefined>) {
   const { site, role, canSeeRevenue } = who;

@@ -8,7 +8,7 @@ import {
   StackRouter,
   useNavigationBuilder,
 } from "@react-navigation/native";
-import OpenRev from "openrev-react-native";
+import OpenRev, { useFlag, useTest } from "openrev-react-native";
 import { useEffect, useState } from "react";
 import { AppState, Text, View } from "react-native";
 import config from "./openrev.json";
@@ -46,6 +46,16 @@ const Page = ({ route }: any) => (
   </View>
 );
 
+/** What the component with the A/B test shows. */
+let paywall: object | null = null;
+let showPaywall = () => {};
+function Paywall() {
+  const version = useTest("paywall");
+  const books = useFlag("new-books");
+  useEffect(() => void (paywall = { version, books }), [version, books]);
+  return <Text>{`Paywall: ${version}, new books: ${books}`}</Text>;
+}
+
 let render = () => {};
 const calls: Record<string, (...args: any[]) => unknown> = {
   visitorId: () => OpenRev.visitorId(),
@@ -59,6 +69,10 @@ const calls: Record<string, (...args: any[]) => unknown> = {
   navigate: (name, params) => navigationRef.navigate(name, params),
   setParams: (params) => navigationRef.dispatch(CommonActions.setParams(params)),
   render: () => render(),
+  testsReady: () => OpenRev.testsReady(),
+  version: (key) => OpenRev.version(key),
+  showPaywall: () => showPaywall(),
+  paywall: () => paywall,
   appState: () => AppState.currentState,
   times: () => times,
 };
@@ -86,6 +100,8 @@ async function remoteControl() {
 
 export default function App() {
   const [, setCount] = useState(0);
+  const [open, setOpen] = useState(false);
+  showPaywall = () => setOpen(true);
   render = () => setCount((n) => n + 1);
   useEffect(() => void remoteControl(), []);
   return (
@@ -95,6 +111,7 @@ export default function App() {
         <Stack.Screen name="Library" component={Page} />
         <Stack.Screen name="Book" component={Page} />
       </Stack.Navigator>
+      {open && <Paywall />}
     </NavigationContainer>
   );
 }

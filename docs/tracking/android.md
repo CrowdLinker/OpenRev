@@ -117,6 +117,11 @@ OpenRev.track("subscribed", mapOf("plan" to "pro", "seats" to 3))
 
 Up to 10 properties, as on the website: see [goals](goals.md).
 
+## A/B tests and feature flags
+
+`OpenRev.version("paywall-headline")` and `OpenRev.isOn("new-search")` say what to show: see
+[A/B tests and feature flags in your app](tests-in-apps.md). They need version 0.2.0 of the library and OpenRev 0.6.0.
+
 ## Users
 
 ```kotlin
@@ -221,7 +226,8 @@ customer paid; send your proceeds instead if you want revenue without Google's f
 The SDK makes a random visitor id and keeps it, the session and unsent events in the app's private storage. They're left
 out of backups and deleted with the app. It sends the screen, the app version, the Android version, the kind of device
 with its maker and model, and the language. After an install, it also sends when the app was installed and Google Play's
-install referrer: which link or ad led to it. It doesn't read the advertising id, the Android id, contacts or location.
+install referrer: which link or ad led to it. When someone sees an
+[A/B test](tests-in-apps.md), it sends the test's key and their version, which are App interactions in the table below. It doesn't read the advertising id, the Android id, contacts or location.
 
 ```kotlin
 OpenRev.optOut()  // stops tracking on this device, and drops unsent events; optOut(false) resumes it

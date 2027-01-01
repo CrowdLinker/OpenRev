@@ -1,6 +1,7 @@
 import { HonoRequest } from "hono/request";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
+import { PHONE_RIGHTS } from "../src/shared/phone-rights";
 import { v1Routes } from "../src/server/routes/v1";
 import { createForm } from "../src/server/services/forms";
 import { testDb, testRuntime } from "./helpers";
@@ -32,7 +33,11 @@ describe("the API's description", () => {
       headers: { "Content-Type": "application/json", ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-  const token = async () => ((await (await call("/api/account/tokens", "POST", { name: "t" })).json()) as { key: string }).key;
+  /** As a phone that may do everything gets it. */
+  const token = async () => {
+    const { code } = (await (await call("/api/account/pairing", "POST", { rights: Object.keys(PHONE_RIGHTS) })).json()) as { code: string };
+    return ((await (await call("/api/v1/pair", "POST", { code }, {})).json()) as { data: { token: string } }).data.token;
+  };
 
   beforeAll(async () => {
     const rt = await testRuntime(await testDb());
