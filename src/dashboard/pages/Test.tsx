@@ -7,6 +7,7 @@ import { api, ApiError, useApi } from "../lib/api";
 import { useSite } from "../lib/context";
 import { money, num, pct } from "../lib/format";
 import { day, mayKeep, pagesText, share, type Difference, type TestItem, type TestReport } from "../lib/tests";
+import { previewLink } from "../../shared/test-rules";
 import { WHOLE } from "../../shared/tests";
 import { TestBadge } from "./Tests";
 
@@ -322,10 +323,10 @@ function Share({ test, path, canEdit, onDone }: { test: TestItem; path: string; 
 function About({ test, domain, tz }: { test: TestItem; domain: string; tz: string }) {
   const { config, kind, status } = test;
   const flag = kind === "flag";
-  const page = config.pages[0]?.replace(/\*.*/, "") || "/";
   // A draft isn't public, so its link has a secret. A test that's over can't be shown any more.
-  const secret = status === "draft" && test.preview ? `:${test.preview}` : "";
-  const link = (version: string) => `https://${domain}${page.startsWith("/") ? page : "/"}#openrev_test=${test.key}:${version}${secret}`;
+  const secret = status === "draft" ? test.preview : null;
+  const inCode = !config.changes;
+  const link = (version: string) => previewLink(domain, test, version, secret);
   const rows: [string, ReactNode][] = [
     ["Key in your code", <code key="key" className="code [overflow-wrap:anywhere]">{test.key}</code>],
     ...(flag
@@ -353,7 +354,7 @@ function About({ test, domain, tz }: { test: TestItem; domain: string; tz: strin
       {status !== "ended" && (
         <div>
           <h2 className="text-sm font-medium">See a version yourself</h2>
-          <p className="mb-2 text-xs text-zinc-500">These links show it for one visit, without counting you.{secret && " Only people with the link see a draft."}</p>
+          <p className="mb-2 text-xs text-zinc-500">These links show it {inCode ? "on this page" : "for one visit"}, without counting you.{secret && " Only people with the link see a draft."}</p>
           <div className="flex flex-wrap gap-2">
             {(flag ? [["on", "Turned on"], ["off", "Turned off"]] : [["new", "New version"], ["original", "Original"]]).map(([version, label]) => (
               <CopyButton key={version} text={link(version)} label={`Copy link: ${label}`} />
