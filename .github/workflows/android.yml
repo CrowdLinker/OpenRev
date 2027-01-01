@@ -71,6 +71,7 @@ jobs:
       - name: The kit, against a real OpenRev
         run: |
           npm ci && npm run build
+          node scripts/build-player.mjs && apps/android/scripts/update-player.sh --check
           node apps/android/scripts/test-server.mjs --run "apps/android/gradlew -p apps/android :kit:test"
       # A green run must have run the tests, those against the server too.
       - name: The tests ran

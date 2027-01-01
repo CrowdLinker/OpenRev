@@ -238,6 +238,8 @@ class NewReportsTests {
                 }
             }
         }
+        // The list of pages is open to every key, so the app takes its word from the recordings.
+        assertTrue(owner.get(Endpoints.heatmapPages(scope)).pages.isNotEmpty())
         val phone = server.client(server.watchingToken)
         assertEquals(RecordingState(isOn = true, hasAny = true), phone.get(Endpoints.recordingState(site)))
         assertEquals(listOf("watched-1", "watched-2", "watched-3"), phone.get(Endpoints.recordings(scope, device = DeviceKind.MOBILE)).items.map { it.id })
