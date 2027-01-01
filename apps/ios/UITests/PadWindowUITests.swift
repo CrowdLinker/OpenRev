@@ -15,6 +15,23 @@ final class PadWindowUITests: AppTestCase {
         if !isFull { fillScreen(screen) }
     }
 
+    /// Every row of the sidebar leads to its own screen, also the ones added later.
+    func testSidebarOpensEverything() throws {
+        try XCTSkipUnless(isPad, "Only iPad has a sidebar")
+        try open(environment: ["DEMO": "1"])
+        wait(element("headline"), 70)
+        let rows = app.collectionViews.containing(.any, identifier: "section-today").firstMatch.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'section-'"))
+        var names: [String] = []
+        for row in rows.allElementsBoundByIndex where !names.contains(row.identifier) { names.append(row.identifier) }
+        XCTAssertGreaterThanOrEqual(names.count, 14, "\(names)")
+        // Today is open already, so it comes last.
+        for name in names.dropFirst() + names.prefix(1) {
+            tapInSidebar(name)
+            let title = name.split(separator: "-").last.map { $0.capitalized } ?? ""
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 30), "\(title) didn't open")
+        }
+    }
+
     func testPortrait() throws {
         try XCTSkipUnless(isPad, "Only iPad has a sidebar")
         XCUIDevice.shared.orientation = .portrait
