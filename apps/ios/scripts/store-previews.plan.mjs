@@ -35,8 +35,7 @@ const iphone = {
       ["profit-0.8", "profit+0.35"],
       ["channels", "channels+3.5"],
       ["test-0.8", "test+2"],
-      ["to the new version-0.2", "to the new version+1.5"],
-      ["new version+1", "new version+4"],
+      ["to the new version-0.2", "to the new version+5"],
     ],
     captions: [
       { text: "See what earns,<br>and what doesn’t", to: "days+4" },
@@ -47,17 +46,19 @@ const iphone = {
   stuck: {
     hidden,
     cuts: [
-      ["recording-1", "recording+0.5"],
-      ["plays", "plays+3"],
-      ["error-4.5", "error+2.5"],
-      ["heatmap-0.8", "heatmap+3.5"],
-      ["scrolling-0.5", "scrolling+2.2"],
-      ["form-0.8", "form+4.5"],
+      ["recording-1.5", "recording+0.35"],
+      ["plays+7.75", "plays+11.45"],
+      ["plays+12.05", "plays+16.4"],
+      ["plays+20.7", "plays+22.55"],
+      ["heatmap-0.8", "heatmap+0.35"],
+      ["clicks", "clicks+3.8"],
+      ["form-0.8", "form+0.35"],
+      ["answers", "answers+4.5"],
     ],
     captions: [
-      { text: "Watch where<br>visitors get stuck", to: "error+2.2" },
-      { text: "See where<br>people click", from: "heatmap+0.8", to: "heatmap+3.2" },
-      { text: "Ask how they<br>heard about you", from: "form+0.8", small: signIn },
+      { text: "Watch where<br>visitors get stuck", to: "plays+22.4" },
+      { text: "See where<br>people click", from: "clicks+0.3", to: "clicks+3.5" },
+      { text: "Ask how they<br>heard about you", from: "answers+0.3", small: signIn },
     ],
   },
 };
@@ -68,10 +69,10 @@ const ipad = {
     cuts: [
       ["today", "today+5.5"],
       ["sale-1", "sale+0.35"],
-      ["journey+0.5", "journey+5"],
+      ["journey+0.5", "journey+6"],
       ["sources+1", "sources+6.5"],
     ],
-    captions: [{ ...iphone.money.captions[0], to: "today+5.3" }, { ...iphone.money.captions[1], to: "journey+4.7" }, iphone.money.captions[2]],
+    captions: [{ ...iphone.money.captions[0], to: "today+5.3" }, { ...iphone.money.captions[1], to: "journey+5.7" }, iphone.money.captions[2]],
   },
   earns: {
     hidden,
@@ -79,7 +80,11 @@ const ipad = {
     cuts: [...iphone.earns.cuts.slice(0, 7), ["test-0.8", "test+5.5"]],
     captions: iphone.earns.captions,
   },
-  stuck: iphone.stuck,
+  stuck: {
+    hidden,
+    cuts: [iphone.stuck.cuts[0], ["plays+10.5", "plays+15.9"], ["plays+20.5", "plays+26.6"], ...iphone.stuck.cuts.slice(4)],
+    captions: [{ ...iphone.stuck.captions[0], to: "plays+26.3" }, ...iphone.stuck.captions.slice(1)],
+  },
 };
 
 export default { iphone, ipad };

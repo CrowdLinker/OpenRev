@@ -106,7 +106,7 @@ function begin(marks, changed, light) {
     for (const [i, mark] of marks.entries()) {
       const at = start + mark.at - first;
       const next = marks[i + 1] ? start + marks[i + 1].at - first : at + 3;
-      if (mark.x !== undefined) score += count(at, at + 3) ? 1 : -1;
+      if (mark.x !== undefined) score += count(at, Math.max(at + 3, Math.min(next, at + 10))) ? 1 : -1;
       else if (!["plays", "error"].includes(mark.name)) score -= Math.min(1, count(at, next) / 10);
     }
     if (score > best.score + 0.001) best = { score, from: start, to: start };
@@ -175,7 +175,7 @@ async function make(name, plan) {
     let frame = Math.round((mark.at + 0.1) * rate);
     while (frame < changed.length && changed[frame] < 0.25) frame++;
     mark.asked = mark.at;
-    if (frame / rate - mark.at > 6) throw new Error(`${name}: nothing happened after "${mark.name}"`);
+    if (frame / rate - mark.at > 10) throw new Error(`${name}: nothing happened after "${mark.name}"`);
     mark.at = frame / rate;
   }
   /** "sale+1.5" is a second and a half after the sale was tapped. */
