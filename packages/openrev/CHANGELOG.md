@@ -1,9 +1,9 @@
 # Changelog of openrev-cli
 
-## Not released yet
+## 0.5.0
 
 - `openrev live` and `openrev payments` tell ads from free visits of the same source: "Google · ad". For the payments in
-  `openrev live` it needs an OpenRev newer than 0.5.0.
+  `openrev live` it needs OpenRev 0.6.0 or later.
 
 ## 0.4.0
 

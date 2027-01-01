@@ -1,6 +1,6 @@
 {
   "name": "openrev-cli",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "OpenRev analytics in your terminal: visitors, revenue, profit, MRR, top pages and sources, app installs, page speed and what to fix on your website.",
   "license": "MIT",
   "type": "module",
