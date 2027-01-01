@@ -803,7 +803,7 @@ export async function breakdown(
       // Payments by visitors who completed each goal in the range, each payment once per goal. Starting from the
       // range's payments and looking up each payer's goals (events_visitor) keeps this cheap: joining a subquery of
       // distinct (goal, visitor) pairs instead made SQLite read every payment in the range once per pair, which on
-      // D1 is enough to overload the database.
+      // D1 is enough to overload the database. CROSS JOIN and COALESCE keep it that way with filters too.
       const revenue = await db.all<Record<string, unknown>>(
         `SELECT x.name AS value, SUM(x.revenue) AS revenue, SUM(x.is_payment) AS payments, SUM(x.is_new) AS new_payments, SUM(x.is_new * x.revenue) AS new_revenue, COUNT(DISTINCT x.paying) AS customers
          FROM (
@@ -811,12 +811,13 @@ export async function breakdown(
                   CASE WHEN p.type <> 'refund' THEN 1 ELSE 0 END AS is_payment, CASE WHEN p.type = 'new' THEN 1 ELSE 0 END AS is_new,
                   ${PAYING} AS paying
            FROM payments p
-           JOIN events e ON e.site_id = p.site_id AND e.visitor_id = p.visitor_id AND e.type = 'goal' AND e.ts >= ? AND e.ts < ?
+           CROSS JOIN events e
            ${needsJoin ? "JOIN sessions s ON s.id = e.session_id" : ""}
-           WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ? AND p.visitor_id IS NOT NULL${needsJoin ? f.sql : ""}
+           WHERE p.site_id = ? AND p.ts >= ? AND p.ts < ? AND p.visitor_id IS NOT NULL
+             AND e.site_id = p.site_id AND e.visitor_id = p.visitor_id AND COALESCE(e.type, '') = 'goal' AND e.ts >= ? AND e.ts < ?${needsJoin ? f.sql : ""}
          ) x
          GROUP BY x.name`,
-        [q.range.from, q.range.to, ...base, ...(needsJoin ? f.params : [])],
+        [...base, q.range.from, q.range.to, ...(needsJoin ? f.params : [])],
       );
       for (const v of revenue) {
         const r = get(String(v.value ?? ""));

@@ -112,15 +112,15 @@ describe.each([
 });
 
 describe("reading little", () => {
-  const asked = async (filters: stats.Filter[], r: ResolvedRange) => {
+  const asked = async (filters: stats.Filter[], r: ResolvedRange, dim: "page" | "goal" = "page", part = "AS pageviews") => {
     const db = await testDb();
     const site = await fillSite(db, { end: NOW, days: 2, perDay: 5 });
     let plan = "";
     const all = async (sql: string, params: never) => {
-      if (sql.includes("AS pageviews")) plan = (await db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params)).map((x) => x.detail).join("\n");
+      if (sql.includes(part)) plan = (await db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params)).map((x) => x.detail).join("\n");
       return db.all(sql, params);
     };
-    await stats.breakdown({ ...db, all: all as Database["all"] }, { site, range: r, filters }, "page");
+    await stats.breakdown({ ...db, all: all as Database["all"] }, { site, range: r, filters }, dim);
     return plan;
   };
   const VISITS = /SEARCH s USING INDEX sessions_site_last_seen [^\n]*\n(?:[^\n]*\n)*?[^\n]*SEARCH e USING INDEX events_session \(session_id=\?\)/;
@@ -134,5 +134,12 @@ describe("reading little", () => {
       expect(plan).not.toMatch(VISITS);
       expect(plan).toMatch(/SEARCH e USING INDEX events_site_type_ts \(site_id=\? AND type=\? AND ts>\? AND ts<\?\)/);
     }
+  });
+
+  it("starts the sales of each goal from the payments, with and without filters", async () => {
+    for (const filters of [[], FILTERS.signup, FILTERS["a country"], FILTERS["signup and a page"]])
+      expect(await asked(filters, RANGES["the last 20 days"], "goal", "FROM payments p")).toMatch(
+        /SEARCH p USING INDEX payments_site_ts \(site_id=\? AND ts>\? AND ts<\?\)\n[^\n]*SEARCH e USING INDEX events_visitor \(site_id=\? AND visitor_id=\? AND ts>\? AND ts<\?\)/,
+      );
   });
 });
