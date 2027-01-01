@@ -72,6 +72,19 @@ describe.each(DATABASES)("pairing a phone (%s)", (_name, makeDb) => {
     expect(await tokens()).toHaveLength(1);
   });
 
+  it("tells an app whose token it has, without a name or an email, and a website's key nothing", async () => {
+    const { user } = (await call("/api/auth/me", { signedIn: true })).json;
+    const token = (await pair((await newCode()).code)).json.data.token as string;
+    const other = (await call("/api/account/tokens", { body: { name: "script" }, signedIn: true })).json.key as string;
+    for (const key of [token, other]) expect((await call("/api/v1/account", { key })).json).toEqual({ status: "success", data: { id: user.id, external_id: null, rights: [] } });
+
+    const [{ id: site }] = (await call("/api/v1/websites", { key: token })).json.data;
+    const siteKey = (await call(`/api/sites/${site}/keys`, { body: { name: "site" }, signedIn: true })).json.key as string;
+    const refused = await call("/api/v1/account", { key: siteKey });
+    expect([refused.status, refused.json.error.message]).toEqual([403, expect.stringContaining("website's key")]);
+    expect((await call("/api/v1/account")).status).toBe(401);
+  });
+
   it("gives one token when two phones send the same code at once", async () => {
     const { code } = await newCode();
     const answers = await Promise.all([pair(code), pair(code)]);

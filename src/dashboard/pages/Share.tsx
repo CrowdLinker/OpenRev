@@ -19,6 +19,8 @@ import { RecordingPage, RecordingsPage } from "./Recordings";
 import { RevenuePage } from "./Revenue";
 import { SocialPage } from "./Social";
 import { SpeedPage } from "./Speed";
+import { SharedTestPage } from "./Test";
+import { TestsPage } from "./Tests";
 import { RevenueOnly, SiteNav } from "./SiteLayout";
 import { VisitorProfilePage, VisitorsPage } from "./Visitors";
 
@@ -30,6 +32,7 @@ const SECTION_PATHS: Record<ShareSection, string> = {
   revenue: "/revenue",
   mrr: "/mrr",
   funnels: "/funnels",
+  tests: "/tests",
   social: "/social",
   crawlers: "/crawlers",
   recordings: "/recordings",
@@ -166,6 +169,8 @@ export function SharePage({ token }: { token: string }) {
               <Route path="/revenue">{() => (sections.includes("revenue") ? <RevenueOnly page={RevenuePage} /> : <NotShared />)}</Route>
               <Route path="/mrr">{() => (sections.includes("mrr") ? <RevenueOnly page={MrrPage} /> : <NotShared />)}</Route>
               <Route path="/funnels" component={page("funnels", FunnelsPage)} />
+              <Route path="/tests" component={page("tests", TestsPage)} />
+              <Route path="/tests/:id">{(p) => (sections.includes("tests") ? <SharedTestPage key={p.id} id={p.id} /> : <NotShared />)}</Route>
               <Route path="/social" component={page("social", SocialPage)} />
               <Route path="/crawlers" component={page("crawlers", CrawlersPage)} />
               {/* These four too: only a demo instance has them among its sections. */}

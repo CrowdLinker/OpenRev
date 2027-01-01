@@ -12,6 +12,7 @@ import { crawlerReport } from "../services/crawlers";
 import { hasInstalls, installGroup, installReport } from "../services/installs";
 import { searchKeywords } from "../services/search-console";
 import { sharedSections, SHARE_SECTIONS, type ShareSection } from "../services/sites";
+import { sharedTest, sharedTests } from "../services/test-share";
 import { hasCosts } from "../services/costs";
 import { failedGroup, failedReport } from "../services/failed-report";
 import { profitGroup, profitNotes, profitReport } from "../services/profit";
@@ -349,6 +350,19 @@ export function statsRoutes() {
     const q = await statsQuery(c, c.get("site"), { period: "all", ...c.req.query() });
     const report = await retentionReport(c.get("rt").db, q, retentionGroup(c.req.query("group")), { limit: Number(c.req.query("limit")) || undefined, costs: showsCosts(c) });
     return c.json({ range: rangeInfo(q, "payments"), currency: q.site.currency, ...report });
+  });
+
+  /** What a viewer of a link may know of tests on purchases, and of those on goals, which are on the Dashboard, like pages. */
+  const testViewer = (c: Context<AppEnv>) => ({ revenue: c.get("canSeeRevenue"), dashboard: sections(c).includes("dashboard") });
+
+  app.get("/tests", async (c) => {
+    shared(c, "tests");
+    return c.json({ tests: await sharedTests(c.get("rt").db, c.get("site"), testViewer(c)) });
+  });
+
+  app.get("/tests/:testId", async (c) => {
+    shared(c, "tests");
+    return c.json((await sharedTest(c.get("rt").db, c.get("site"), c.req.param("testId"), testViewer(c))) ?? fail(404, "Test not found"));
   });
 
   // The Dashboard shows a funnel too.
