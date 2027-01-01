@@ -320,13 +320,16 @@ fun VisitorRecordings(visitor: String) {
 fun HeatmapsScreen() {
     val site = LocalSite.current
     val formats = LocalFormats.current
+    val recordings = LocalWatched.current.recordings
     val state = keep("heatmaps") { Reading<HeatmapPages>() }.read(Endpoints.heatmapPages(site.scope(LocalSettings.current.period)))
     val problem = state.problem
     Page("Heatmaps", "heatmaps", Controls(hasFilters = false)) {
         Footnote("Where people click on a page, and how far down they get.")
         val report = state.value
-        if (report == null && problem is LoadProblem.NotAllowed) {
-            WatchProblem(problem, Modifier.height(height * 0.7f))
+        // Every key gets this list, but a page of it only a phone that may watch. What the server says to the others is with the recordings.
+        val refused = (recordings.problem ?: problem) as? LoadProblem.NotAllowed
+        if (refused != null) {
+            WatchProblem(refused, Modifier.height(height * 0.7f))
             return@Page
         }
         StatusBanner(state, saysEstimated = false)

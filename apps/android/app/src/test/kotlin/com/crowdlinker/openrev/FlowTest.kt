@@ -405,7 +405,8 @@ class FlowTest {
     @Test fun showsWhyItCantWatch() {
         val words = "Connect this phone again and tick the box."
         val transport = Transport { request ->
-            if (listOf("/recordings", "/heatmaps").any { it in request.url }) Response(403, """{"status":"error","error":{"code":403,"message":"$words"}}""".encodeToByteArray())
+            // The list of pages with a heatmap is for every key.
+            if (listOf("/recordings", "/heatmaps/page").any { it in request.url }) Response(403, """{"status":"error","error":{"code":403,"message":"$words"}}""".encodeToByteArray())
             else DemoTransport.shared.send(request)
         }
         changing(transport).run {
@@ -433,7 +434,7 @@ class FlowTest {
 
     @Test fun olderServersShowWhatTheyHave() {
         val transport = Transport { request ->
-            if (listOf("/health", "/tests", "/forms", "/speed", "/profit", "/timing", "/recordings", "/heatmaps").any { it in request.url }) Response(404, """{"status":"error","error":{"code":404,"message":"Not found"}}""".encodeToByteArray())
+            if (listOf("/health", "/tests", "/forms", "/speed", "/profit", "/timing", "/recordings", "/heatmaps").any { it in request.url }) Response(404, """{"error":"Not found"}""".encodeToByteArray())
             else DemoTransport.shared.send(request)
         }
         changing(transport).run {

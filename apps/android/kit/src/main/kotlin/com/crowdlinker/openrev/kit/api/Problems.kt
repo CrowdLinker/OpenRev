@@ -42,6 +42,12 @@ sealed class LoadProblem : Exception() {
     /** The person can no longer see this website, or not its revenue. */
     data class NotAllowed(val text: String) : LoadProblem()
     data class NotFound(val text: String) : LoadProblem()
+
+    /**
+     * This server has no such report: it's older than the app. A proxy could say the same, so nothing is deleted for it, and asking
+     * again may help.
+     */
+    data object Missing : LoadProblem()
     data object Busy : LoadProblem()
     data class Server(val text: String) : LoadProblem()
 
@@ -51,7 +57,7 @@ sealed class LoadProblem : Exception() {
     /** Whether trying again could help without the person doing something first. */
     val isTemporary: Boolean
         get() = when (this) {
-            Offline, Unreachable, TimedOut, Busy, is Server -> true
+            Offline, Unreachable, TimedOut, Missing, Busy, is Server -> true
             SignedOut, is NotAllowed, is NotFound, Unreadable -> false
         }
 }

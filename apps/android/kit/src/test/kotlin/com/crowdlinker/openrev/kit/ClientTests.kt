@@ -50,7 +50,7 @@ class ClientTests {
         for ((step, problem) in listOf(
             Answer(401, refused) to LoadProblem.SignedOut, Answer(401, "<html>") to LoadProblem.Unreachable, Answer(403, refused) to LoadProblem.NotAllowed("No"),
             Answer(404, refused) to LoadProblem.NotFound("No"), Answer(403, "<html>") to LoadProblem.Unreachable, Answer(404, "Not found") to LoadProblem.Unreachable,
-            Answer(404, """{"error":"Not found"}""") to LoadProblem.Unreachable, Answer(500, refused) to LoadProblem.Server("No"),
+            Answer(404, """{"error":"Not found"}""") to LoadProblem.Missing, Answer(404, """{"error":"No such route"}""") to LoadProblem.Unreachable, Answer(500, refused) to LoadProblem.Server("No"),
             Answer(200, "<html>") to LoadProblem.Unreadable, Answer(302, "") to LoadProblem.Server("HTTP 302"), Answer(502, refused) to LoadProblem.Unreachable,
             Answer(524, "") to LoadProblem.Unreachable, Failure(NoAnswer.Reason.OFFLINE) to LoadProblem.Offline, Failure(NoAnswer.Reason.TIMED_OUT) to LoadProblem.TimedOut,
             Failure(NoAnswer.Reason.BAD_CERTIFICATE) to LoadProblem.Unreachable,

@@ -256,4 +256,15 @@ class NewReportsTests {
         assertEquals("watched-picture", map.pictureId)
         assertTrue(phone.file(RemoteFile.picture(map.pictureId!!, site)).size > 1000)
     }
+
+    /** What a newer app asks an older server: a server of today doesn't have this one either. */
+    @Test
+    fun missingReports() = runBlocking {
+        try {
+            owner.load(Endpoint("no-such-report") { it })
+            fail("It's there")
+        } catch (problem: LoadProblem) {
+            assertEquals(LoadProblem.Missing, problem)
+        }
+    }
 }

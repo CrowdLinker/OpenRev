@@ -263,6 +263,7 @@ val LoadProblem.title: String
         LoadProblem.SignedOut -> "Signed out"
         is LoadProblem.NotAllowed -> "No access"
         is LoadProblem.NotFound -> "Not found"
+        LoadProblem.Missing -> "Your OpenRev doesn't have this yet"
         LoadProblem.Busy -> "The server is busy"
         is LoadProblem.Server -> "The server had a problem"
         LoadProblem.Unreadable -> "Unexpected answer"
@@ -285,6 +286,7 @@ val LoadProblem.advice: String
         LoadProblem.SignedOut -> "This token no longer works. Connect the server again to go on."
         is LoadProblem.NotAllowed -> "Your account can't see this. The website's owner can change that."
         is LoadProblem.NotFound -> "It may have been deleted."
+        LoadProblem.Missing -> "It comes with a newer version of OpenRev."
         LoadProblem.Busy -> "Try again in a moment."
         is LoadProblem.Server -> text
         LoadProblem.Unreadable -> "This app may be older or newer than your OpenRev. Update both."
@@ -296,7 +298,7 @@ val LoadProblem.icon: Int
         LoadProblem.Offline -> R.drawable.ic_offline
         LoadProblem.SignedOut -> R.drawable.ic_key_off
         is LoadProblem.NotAllowed -> R.drawable.ic_lock
-        is LoadProblem.NotFound -> R.drawable.ic_missing
+        is LoadProblem.NotFound, LoadProblem.Missing -> R.drawable.ic_missing
         LoadProblem.Busy, LoadProblem.TimedOut -> R.drawable.ic_wait
         else -> R.drawable.ic_cloud_off
     }

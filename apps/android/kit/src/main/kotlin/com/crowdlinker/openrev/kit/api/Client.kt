@@ -8,6 +8,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** An answer, and when the server gave it. */
 class Loaded<out T>(val report: Report<T>, val date: Instant) {
@@ -22,6 +23,9 @@ internal fun parse(data: ByteArray): JsonElement? = try {
 
 /** OpenRev's own words about what went wrong. */
 internal fun errorMessage(data: ByteArray): String? = ((parse(data) as? JsonObject)?.child("error"))?.text("message")
+
+/** What an OpenRev says about an address it doesn't have: a word, where its other answers have a message. */
+private fun isMissing(data: ByteArray): Boolean = ((parse(data) as? JsonObject)?.get("error") as? JsonPrimitive)?.takeIf { it.isString }?.content == "Not found"
 
 /**
  * Reads one OpenRev with one key. Answers are saved, so they show at once next time, and offline. Private ones aren't.
@@ -107,6 +111,7 @@ class Client(
                 // Without OpenRev's own words, something in front of it answered: a proxy, a firewall, a container that restarts.
                 // That says nothing about the key or what it may see.
                 401, 403, 404 -> throw when {
+                    status == 404 && isMissing(response.body) -> LoadProblem.Missing
                     message == null -> LoadProblem.Unreachable
                     status == 401 -> LoadProblem.SignedOut
                     status == 403 -> LoadProblem.NotAllowed(message)

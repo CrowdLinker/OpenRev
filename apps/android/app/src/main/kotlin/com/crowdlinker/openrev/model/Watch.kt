@@ -46,7 +46,7 @@ class Watch {
 }
 
 /** The server is too old to know this report. */
-val Reading.State<*>.isUnknown: Boolean get() = loaded == null && problem is LoadProblem.NotFound
+val Reading.State<*>.isUnknown: Boolean get() = loaded == null && (problem == LoadProblem.Missing || problem is LoadProblem.NotFound)
 
 /** Something that needs somebody. */
 data class Attention(val id: String, @param:DrawableRes val icon: Int, val isProblem: Boolean, val title: String, val text: String, val route: Route)
