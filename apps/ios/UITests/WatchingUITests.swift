@@ -129,16 +129,29 @@ final class SectionUITests: AppTestCase {
         settled(wait(app.buttons["Mark as watered"])).tap()
         wait(text(containing: "How many litres"))
         shot("section-fields")
-        wait(element("section-go")).tap()
+        leaveAndReturn()
+        settled(wait(element("section-go"))).tap()
         XCTAssertEqual(wait(element("section-said"), 20).label, "Noted: 5 litres, me, reminder on.")
         // Nothing dangerous happens with one tap, though this server forgot to ask.
         settled(scroll(to: app.buttons["Dig it up"])).tap()
         wait(app.alerts.buttons["Cancel"]).tap()
+        settled(scroll(to: app.buttons["Dig it up"])).tap()
+        wait(app.alerts.buttons["Dig it up"])
+        // Who leaves the app in between is asked again, and the question isn't in the picture iOS makes of the app.
+        leaveAndReturn()
+        XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 10))
         settled(scroll(to: app.buttons["Dig it up"])).tap()
         wait(app.alerts.buttons["Dig it up"]).tap()
         let said = element("section-said")
         let refused = expectation(for: NSPredicate(format: "label == 'Somebody is still eating from it.'"), evaluatedWith: said)
         wait(for: [refused], timeout: 20)
         shot("section-said")
+    }
+
+    private func leaveAndReturn() {
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 20) || app.state == .runningBackgroundSuspended)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
     }
 }

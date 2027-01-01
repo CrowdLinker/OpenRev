@@ -341,6 +341,7 @@ private struct Asking: ViewModifier {
     let action: SectionAction
     @Binding var isShown: Bool
     let go: () -> Void
+    @Environment(\.scenePhase) private var phase
 
     func body(content: Content) -> some View {
         content.alert(Text(verbatim: action.ask?.title ?? action.label), isPresented: $isShown) {
@@ -349,6 +350,8 @@ private struct Asking: ViewModifier {
         } message: {
             if let ask = action.ask { if let text = ask.text { Text(verbatim: text) } } else { Text("Do you want to go on?") }
         }
+        // Nothing can cover a question in the picture iOS makes of an app that's left, so it's asked again.
+        .onChange(of: phase) { if phase != .active { isShown = false } }
     }
 }
 
@@ -388,6 +391,7 @@ private struct FieldsSheet: View {
                 }
                 .modifier(Asking(action: action, isShown: $isAsking, go: finish))
         }
+        .hiddenInSwitcher()
         .presentationDetents([.medium, .large])
         .onAppear { if values.isEmpty { values = action.startingValues(today: CalendarDay(.now, in: site.timeZone)) } }
     }
