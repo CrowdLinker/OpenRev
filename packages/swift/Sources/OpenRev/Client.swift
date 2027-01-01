@@ -57,7 +57,8 @@ final class Client: @unchecked Sendable {
     private struct Event {
         let key: String
         var payload: [String: JSON]
-        var isEngagement: Bool { payload["type"] == .string("engagement") }
+        /// The server can't tell one that it gets twice from another one: better lost than doubled.
+        var atMostOnce: Bool { payload["type"] == .string("engagement") || payload["type"] == .string("shown") }
     }
     /// An event made while a link may still arrive, with what's needed to make it again.
     private struct Draft {
@@ -544,7 +545,7 @@ final class Client: @unchecked Sendable {
 
     private func pump() {
         guard sending == nil, !holding, !waiting else { return }
-        guard let event = events.first(where: { !skipped.contains($0.key) }) else { return endRound() }
+        guard let event = events.first(where: { !skipped.contains($0.key) && !waits($0, for: skipped) }) else { return endRound() }
         var payload = event.payload
         // How long ago, by the device's own clock: the server's may differ, and the event may have waited for a network.
         if case .int(let time) = payload.removeValue(forKey: "seenAt") { payload["ago"] = .int(max(0, Int(clock.now()) - time)) }
@@ -553,8 +554,7 @@ final class Client: @unchecked Sendable {
             return pump()
         }
         sending = event.key
-        // The server can't tell engaged time it gets twice from more of it: better lost than doubled.
-        if event.isEngagement { store.removeEvent(event.key) }
+        if event.atMostOnce { store.removeEvent(event.key) }
         log?("sending \(text(event.payload["type"])) \(text(event.payload["href"])) \(text(event.payload["name"]))")
         // The client is kept until the answer is in, so the event is always taken off the disk.
         transport.send(body, aboutForm: Self.isAboutForm(text(event.payload["type"]))) { [self] answer in
@@ -562,12 +562,18 @@ final class Client: @unchecked Sendable {
         }
     }
 
+    /// OpenRev refuses a form in a visit it doesn't know yet, so it comes after what begins that visit.
+    private func waits(_ event: Event, for failed: Set<String>) -> Bool {
+        Self.isAboutForm(text(event.payload["type"]))
+            && events.contains { failed.contains($0.key) && $0.payload["sessionId"] == event.payload["sessionId"] && Self.beginsVisit(text($0.payload["type"])) }
+    }
+
     private func received(_ answer: Answer, for key: String) {
         guard sending == key else { return }
         sending = nil
         var delay: Double = 0
         switch answer {
-        case .response(let status, let body, _) where Self.failsAlone(status, body) && skipped.count < 3 && events.contains(where: { $0.key != key && !skipped.contains($0.key) }):
+        case .response(let status, let body, _) where Self.failsAlone(status, body) && skipped.count < 3 && events.contains(where: { $0.key != key && !skipped.contains($0.key) && !waits($0, for: skipped.union([key])) }):
             // One event the server fails on must not hold back the others. See `endRound`.
             log?("the server answered \(status) to an event, trying the next one")
             keep(key)
@@ -592,7 +598,7 @@ final class Client: @unchecked Sendable {
             keep(key)
         case .lost:
             log?("no answer, will retry")
-            if events.contains(where: { $0.key == key && $0.isEngagement }) { remove(key) } else { keep(key) }
+            if events.contains(where: { $0.key == key && $0.atMostOnce }) { remove(key) } else { keep(key) }
         }
         failures += 1
         // An idle connection the server had closed looks the same: worth another try right away.
@@ -626,7 +632,7 @@ final class Client: @unchecked Sendable {
     }
 
     private func keep(_ key: String) {
-        guard let event = events.first(where: { $0.key == key }), event.isEngagement else { return }
+        guard let event = events.first(where: { $0.key == key }), event.atMostOnce else { return }
         store.saveEvent(key, event.payload)
     }
 

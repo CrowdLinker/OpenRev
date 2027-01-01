@@ -83,8 +83,8 @@ echo "$result" | grep -q '"ok": true'
 shown() { e2e form | python3 -c 'import json,sys; print(json.load(sys.stdin)["shown"])'; }
 before=$(shown)
 launch "" "$(e2e form | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
-for _ in $(seq 120); do [ "$(shown)" = $((before + 1)) ] && break; sleep 0.5; done
-[ "$(shown)" = $((before + 1)) ] || { shot 4-form; echo "The form was counted $(($(shown) - before)) times instead of once" >&2; exit 1; }
+for _ in $(seq 120); do [ "$(shown)" != "$before" ] && break; sleep 0.5; done
 sleep 3
 shot 4-form
+[ "$(shown)" = $((before + 1)) ] || { echo "The form was counted $(($(shown) - before)) times instead of once" >&2; exit 1; }
 kill_app

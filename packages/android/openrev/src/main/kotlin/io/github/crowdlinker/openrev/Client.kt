@@ -112,7 +112,10 @@ internal class Client(
     private val testsChanged: () -> Unit = {},
 ) {
     private class Event(val key: String, val payload: JSONObject) {
-        val isEngagement get() = payload.optString("type") == "engagement"
+        val type: String get() = payload.optString("type")
+
+        /** The server can't tell one that it gets twice from another one: better lost than doubled. */
+        val atMostOnce get() = type == "engagement" || type == "shown"
     }
 
     /** An event made while a link may still arrive, with what's needed to make it again. */
@@ -538,14 +541,17 @@ internal class Client(
 
     private fun pump() {
         if (sending != null || holding || waiting) return
-        val event = events.find { it.key !in skipped } ?: return endRound()
+        val event = events.find { it.key !in skipped && !waits(it, skipped) } ?: return endRound()
         sending = event.key
-        // The server can't tell engaged time it gets twice from more of it: better lost than doubled.
-        if (event.isEngagement) store.removeEvent(event.key)
+        if (event.atMostOnce) store.removeEvent(event.key)
         log?.invoke("sending ${event.payload.optString("type")} ${event.payload.optString("href")} ${event.payload.optString("name")}")
         val done = { answer: Answer -> loop.post { received(answer, event) } }
         if (isAboutForm(event.payload.optString("type"))) transport.sendForm(bodyOf(event.payload), done) else transport.send(bodyOf(event.payload), done)
     }
+
+    /** OpenRev refuses a form in a visit it doesn't know yet, so it comes after what begins that visit. */
+    private fun waits(event: Event, failed: Set<String>): Boolean = isAboutForm(event.type) &&
+        events.any { it.key in failed && it.payload.optString("sessionId") == event.payload.optString("sessionId") && beginsVisit(it.type) }
 
     /** How long ago a test was seen, by the device's own clock: the server's may differ, and the event may have waited. */
     private fun bodyOf(payload: JSONObject): String {
@@ -559,7 +565,7 @@ internal class Client(
         sending = null
         var delay = 0L
         when {
-            answer is Answer.Response && failsAlone(answer) && skipped.size < 3 && events.any { it !== event && it.key !in skipped } -> {
+            answer is Answer.Response && failsAlone(answer) && skipped.size < 3 && events.any { it !== event && it.key !in skipped && !waits(it, skipped + event.key) } -> {
                 // One event the server fails on must not hold back the others. See `endRound`.
                 log?.invoke("the server answered ${answer.status} to an event, trying the next one")
                 keep(event)
@@ -595,7 +601,7 @@ internal class Client(
             }
             else -> {
                 log?.invoke("no answer, will retry")
-                if (event.isEngagement) remove(event)
+                if (event.atMostOnce) remove(event)
             }
         }
         failures += 1
@@ -623,7 +629,7 @@ internal class Client(
     }
 
     private fun keep(event: Event) {
-        if (event.isEngagement && event in events) store.saveEvent(event.key, event.payload)
+        if (event.atMostOnce && event in events) store.saveEvent(event.key, event.payload)
     }
 
     private fun remove(event: Event) {

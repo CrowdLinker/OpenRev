@@ -2,6 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import sdkPackage from "../packages/react-native/package.json";
 import cases from "../packages/sdk-cases/cases.json";
 import { createClient, VERSION } from "../packages/react-native/core.js";
+import { createForms } from "../packages/react-native/forms.js";
 import { createApp } from "../src/server/app";
 import type { Runtime } from "../src/server/context";
 import type { Database } from "../src/server/db/types";
@@ -31,6 +32,19 @@ describe("React Native SDK package", () => {
 
   it("reports the version in its package.json", () => {
     expect(VERSION).toBe(sdkPackage.version);
+  });
+
+  it("sends a form's answers as they were given", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const now = () => 0;
+    const form = { id: "heard", version: 1, questions: [{ id: "q1", type: "many" }], when: { on: "app" } };
+    const forms = createForms({ ask: async () => [form], visit: () => "s1", send: (e) => void sent.push(e), ready: Promise.resolve(), load: async () => null, save: async () => {}, now });
+    await forms.show("heard");
+    const answers = [{ q: "q1", choices: ["a"] }];
+    expect(await forms.answer("heard", answers)).toBe(true);
+    answers[0].choices.push("b");
+    answers.pop();
+    expect(sent[1].answers).toEqual([{ q: "q1", choices: ["a"] }]);
   });
 
   it("makes ids only from a secure random source", async () => {

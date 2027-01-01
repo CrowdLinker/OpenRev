@@ -21,12 +21,12 @@ Every case starts on a new install of `com.example.app` with a virtual clock, an
 | `["background"]`, `["foreground"]` | The app leaves the screen, or comes back. iOS also reports coming back after Control Center, without having left |
 | `["restart"]` | Android or iOS kills the app, and the user opens it again |
 | `["network", mode]` | `ok`, `offline` (nothing gets through), `lost` (the event arrives, the answer doesn't), `html` (a Wi-Fi sign-in page answers), or an HTTP status such as `503` |
-| `["poison", name, status]` | From now on the goal `name` gets an error page with this `status`, or `500` |
+| `["poison", name, status]` | From now on the goal `name`, or each event of that type, gets an error page with this `status`, or `500` |
 
 `expect` lists the events OpenRev counts, in order, as `"<visitor> <session> <type> <href without app://com.example.app>"`,
 or as `[that, fields]` to check other fields too. `v1`, `v2`… are the visitor ids the SDK made and `s1`, `s2`… its
 session ids, numbered as they appear; ids from links are written as they are. The fake server counts an event `id` once,
-as OpenRev does. `skip` names the SDKs a case doesn't apply to, and why.
+as OpenRev does, except for `shown`, which OpenRev counts each time. `skip` names the SDKs a case doesn't apply to, and why.
 
 ## A/B tests and feature flags
 

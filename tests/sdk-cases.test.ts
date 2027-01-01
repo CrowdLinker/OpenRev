@@ -51,9 +51,10 @@ async function run(c: Case): Promise<{ events: Payload[]; asked: string[] }> {
     expect(url).toBe(`https://openrev.test/api/${["shown", "answer"].includes(event.type) ? "forms" : "events"}`);
     if (network === "offline") throw new Error("offline");
     if (network === "html") return answer(200, "<html>Sign in</html>");
-    if (poison && event.name === poison) return answer(poisonStatus, "<html>Error</html>");
+    if (poison && (event.name ?? event.type) === poison) return answer(poisonStatus, "<html>Error</html>");
     if (/^\d+$/.test(network)) return answer(Number(network), '{"ok":false}');
-    if (!received.has(event.id)) received.set(event.id, event);
+    const key = event.type === "shown" ? String(received.size) : event.id; // OpenRev doesn't know those again
+    if (!received.has(key)) received.set(key, event);
     if (network === "lost") throw new Error("connection lost");
     return answer(202, '{"ok":true}');
   }) as typeof fetch;

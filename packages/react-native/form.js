@@ -31,7 +31,7 @@ export function createFormSheet(client, warn) {
         );
       return () => void (gone = true);
     }, [id]);
-    return form && h(Sheet, { key: form.id, form, send: (answers, completed) => client().sendAnswers(form.id, answers, { completed }), onDone: (result) => done.current?.(result) });
+    return form?.id === id && h(Sheet, { key: form.id, form, send: (answers, completed) => client().sendAnswers(form.id, answers, { completed }), onDone: (result) => done.current?.(result) });
   };
 }
 

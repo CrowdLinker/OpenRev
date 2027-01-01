@@ -18,6 +18,8 @@ const MAX_QUEUED = 50;
 const REQUEST_TIMEOUT = 30_000;
 /** What goes to /api/forms. */
 const FORM_EVENTS = ["shown", "answer"];
+/** The server can't tell one that it gets twice from another one: better lost than doubled. */
+const AT_MOST_ONCE = ["engagement", "shown"];
 const TESTS_TIMEOUT = 10_000;
 /** Somebody waits for a form. */
 const FORMS_TIMEOUT = 5000;
@@ -145,7 +147,7 @@ export function createClient(options) {
     return writes;
   }
   // Engaged time that's being sent isn't kept: better lost than counted twice if the app is closed before the answer.
-  const saveQueue = () => save(KEYS.queue, queue.filter((e) => e !== sending || e.type !== "engagement"));
+  const saveQueue = () => save(KEYS.queue, queue.filter((e) => e !== sending || !AT_MOST_ONCE.includes(e.type)));
 
   function applyLink(params, from) {
     if (optedOut) return;
@@ -428,20 +430,28 @@ export function createClient(options) {
     const failed = [];
     let sentAfterFailure = false;
     let result;
-    while (failed.length < queue.length) {
-      const event = queue[failed.length];
+    let i = 0;
+    // OpenRev refuses a form in a visit it doesn't know yet.
+    const waits = (event) => FORM_EVENTS.includes(event.type) && failed.some((f) => f.sessionId === event.sessionId && (f.type === "pageview" || f.type === "goal"));
+    while (i < queue.length) {
+      const event = queue[i];
+      if (waits(event)) {
+        i++;
+        continue;
+      }
       sending = event;
-      if (event.type === "engagement") saveQueue();
+      if (AT_MOST_ONCE.includes(event.type)) saveQueue();
       result = await post(event);
       sending = null;
-      if (queue[failed.length] !== event) return result; // opted out meanwhile
+      if (queue[i] !== event) return result; // opted out meanwhile
       if (result === "failed" && failed.length < 3) {
         // One event the server fails on must not hold back the others.
         failed.push(event);
+        i++;
         continue;
       }
-      // Without an answer, the server may have it, and it can't tell engaged time it gets twice from more of it.
-      if (result === "done" || (result === "lost" && event.type === "engagement")) queue.splice(failed.length, 1);
+      // Without an answer, the server may have it.
+      if (result === "done" || (result === "lost" && AT_MOST_ONCE.includes(event.type))) queue.splice(i, 1);
       if (result !== "done") {
         queue.length = Math.min(queue.length, MAX_QUEUED);
         break;

@@ -41,6 +41,9 @@ internal class FormSheet(
     private val onDone: (FormResult) -> Unit,
     private var step: Int = 0,
     private val given: MutableList<FormAnswer> = mutableListOf(),
+    /** What they picked and wrote for the question on the screen. */
+    private val picked: MutableList<String> = mutableListOf(),
+    private var written: String = "",
 ) {
     private val dark = form.theme == "dark" ||
         form.theme == "auto" && activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -129,17 +132,17 @@ internal class FormSheet(
 
     private fun page(question: FormQuestion): View = column(dp(14)).apply {
         setPaddingRelative(dp(20), 0, dp(20), dp(20))
-        val picked = mutableListOf<String>()
-        var text = ""
         val next = Button(context, null, 0, android.R.style.Widget_Material_Button_Borderless)
         fun changed() {
-            next.isEnabled = question.answer(picked, text) != null
+            next.isEnabled = question.answer(picked, written) != null
             next.alpha = if (next.isEnabled) 1f else 0.45f
         }
         fun go(answer: FormAnswer?) {
             if (answer != null) given.add(answer)
             if (step + 1 == form.questions.size && given.isNotEmpty()) send(given, true)
             step++
+            picked.clear()
+            written = ""
             draw()
         }
         val title = label(question.title, 18f, strong, bold = true)
@@ -157,11 +160,12 @@ internal class FormSheet(
                 setTextColor(strong)
                 background = box(false)
                 setPadding(dp(12), dp(12), dp(12), dp(12))
+                setText(written)
                 addTextChangedListener(object : TextWatcher {
                     override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                     override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
                     override fun afterTextChanged(s: Editable?) {
-                        text = s.toString()
+                        written = s.toString()
                         changed()
                     }
                 })
@@ -173,7 +177,7 @@ internal class FormSheet(
             FormQuestion.Type.STARS -> addView(scale(question, picked, ::changed))
             FormQuestion.Type.SCORE -> addView(scale(question, picked, ::changed))
             FormQuestion.Type.ONE, FormQuestion.Type.MANY -> {
-                val other = field(1, form.words["other"].orEmpty()).apply { visibility = View.GONE }
+                val other = field(1, form.words["other"].orEmpty()).apply { visibility = if (FormQuestion.OTHER in picked) View.VISIBLE else View.GONE }
                 addView(options(question, picked) {
                     other.visibility = if (FormQuestion.OTHER in picked) View.VISIBLE else View.GONE
                     changed()
@@ -203,7 +207,7 @@ internal class FormSheet(
             next.setTextColor(ink)
             next.typeface = Typeface.DEFAULT_BOLD
             next.background = GradientDrawable().apply { setColor(area); cornerRadius = dp(10).toFloat() }
-            next.setOnClickListener { question.answer(picked, text)?.let(::go) }
+            next.setOnClickListener { question.answer(picked, written)?.let(::go) }
             addView(next, LinearLayout.LayoutParams(0, dp(48), 1f))
         })
         changed()
@@ -218,7 +222,8 @@ internal class FormSheet(
             button.textSize = 16f
             button.setTextColor(strong)
             button.buttonTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(accent, line))
-            button.background = box(false)
+            button.isChecked = option.id in picked
+            button.background = box(button.isChecked)
             button.minHeight = dp(48)
             button.setPaddingRelative(dp(8), dp(8), dp(12), dp(8))
             button.setOnClickListener {
@@ -316,7 +321,7 @@ internal class FormSheet(
         }
     }
 
-    /** Turning the phone makes a new activity: the form moves to it, with the answers so far. */
+    /** Turning the phone makes a new activity: the form moves to it, as far as they got. */
     private inner class Watcher : Application.ActivityLifecycleCallbacks {
         private val old = activity
         var moving = false
@@ -330,7 +335,7 @@ internal class FormSheet(
         override fun onActivityResumed(activity: Activity) {
             if (!moving || activity.javaClass != old.javaClass) return
             activity.application.unregisterActivityLifecycleCallbacks(this)
-            FormSheet(activity, form, send, onDone, step, given).show()
+            FormSheet(activity, form, send, onDone, step, given, picked, written).show()
         }
 
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit

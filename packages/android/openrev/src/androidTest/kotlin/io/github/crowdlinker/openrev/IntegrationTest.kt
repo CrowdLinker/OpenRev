@@ -147,7 +147,6 @@ class IntegrationTest {
         val form = find(client).form!!
         client.countForm(form)
         assertEquals(listOf(FormQuestion.Type.ONE, FormQuestion.Type.STARS), form.questions.map { it.type })
-        Thread.sleep(1000) // OpenRev refuses what no person can do
         val answers = listOf(FormAnswer.choices(form.questions[0].id, listOf("other"), "A bus"), FormAnswer.score(form.questions[1].id, 4))
         assertTrue(answerOf { done -> client.answer(id, answers, true) { done(it) } })
         var after = before

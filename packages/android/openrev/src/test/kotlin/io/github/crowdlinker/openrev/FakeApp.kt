@@ -140,9 +140,10 @@ internal class FakeServer : Transport {
         requests++
         if (mode == "offline") return Answer.Offline
         if (mode == "html") return Answer.Response(200, "<html>Sign in</html>")
-        if (poison.isNotEmpty() && event.optString("name") == poison) return Answer.Response(poisonStatus, "<html>Error</html>")
+        if (poison.isNotEmpty() && event.optString("name").ifEmpty { event.getString("type") } == poison) return Answer.Response(poisonStatus, "<html>Error</html>")
         mode.toIntOrNull()?.let { return Answer.Response(it, """{"ok":false}""", retryAfter) }
-        if (ids.add(event.getString("id"))) events.add(event)
+        // OpenRev doesn't know a "shown" again.
+        if (event.getString("type") == "shown" || ids.add(event.getString("id"))) events.add(event)
         return if (mode == "lost") Answer.Lost else Answer.Response(202, """{"ok":true}""")
     }
 }

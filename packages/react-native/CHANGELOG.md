@@ -9,7 +9,7 @@ New, and for OpenRev 0.7.0 and later:
   [guide](https://github.com/CrowdLinker/OpenRev/blob/main/docs/tracking/forms-in-apps.md). What people write is a new kind of
   data for the privacy details in the stores. An app that shows no form sends and stores the same as before.
 
-When you update, no new build of the app is needed: the native part is the same.
+The native part is the same, so an update over the air is enough.
 
 ## 0.4.0
 

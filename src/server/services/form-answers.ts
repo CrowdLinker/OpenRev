@@ -139,6 +139,8 @@ export function cleanAnswers(form: { config: FormConfig; gone: FormGone }, input
   return rows;
 }
 
+const fromApp = (body: IncomingAnswer) => String(body.href).startsWith("app://");
+
 /** The website, page and visit an answer says it's from, if they may be counted. */
 async function sender(rt: Runtime, body: IncomingAnswer, meta: RequestMeta & { optedOut: boolean }): Promise<{ site: Site; formId: string; path: string; sessionId: string } | { reason: string }> {
   const { websiteId, formId, sessionId } = body;
@@ -146,7 +148,7 @@ async function sender(rt: Runtime, body: IncomingAnswer, meta: RequestMeta & { o
   const site = await getSiteCached(rt.db, websiteId);
   const live = site?.settings.forms?.live?.find((f) => f.id === formId);
   if (!site || !live) return { reason: "not_live" };
-  const isApp = String(body.href).startsWith("app://");
+  const isApp = fromApp(body);
   // A website never gets an app's forms, nor an app the website's.
   if (isApp !== !!live.app) return { reason: "not_live" };
   if (!isApp && isBot(meta.userAgent)) return { reason: "bot" };
@@ -211,7 +213,8 @@ export async function recordShown(rt: Runtime, body: IncomingAnswer, meta: Reque
  */
 export async function recordAnswer(rt: Runtime, body: IncomingAnswer, meta: RequestMeta & { optedOut: boolean }, requestId: string, now = Date.now()): Promise<AnswerResult> {
   if (body.website) return no("spam");
-  if (typeof body.ms !== "number" || !(body.ms >= MIN_MS)) return no("too_fast");
+  // Not in an app: one tap can answer a form there, and the app wouldn't ask again.
+  if (!fromApp(body) && (typeof body.ms !== "number" || !(body.ms >= MIN_MS))) return no("too_fast");
   const from = await sender(rt, body, meta);
   if ("reason" in from) return no(from.reason);
   const { site, formId, path, sessionId } = from;

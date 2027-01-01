@@ -51,9 +51,10 @@ export function createForms({ ask, visit, send, ready, load, save, now }) {
       await loaded;
       const shown = open.get(id);
       const at = visit();
-      if (!shown || !at || !Array.isArray(answers) || !answers.length || over(shown.form)) return false;
+      const kept = Array.isArray(answers) ? answers.map((a) => ({ ...a, ...(Array.isArray(a?.choices) && { choices: [...a.choices] }) })) : []; // the app may change its own
+      if (!shown || !at || !kept.length || over(shown.form)) return false;
       answered = { ...answered, [id]: { visit: at, done: !!completed } };
-      send({ type: "answer", formId: id, version: shown.form.version, ms: now() - shown.at, completed: !!completed, answers });
+      send({ type: "answer", formId: id, version: shown.form.version, ms: now() - shown.at, completed: !!completed, answers: kept });
       // Kept by now, in this order: the app may be closed right after.
       await save(answered);
       return true;

@@ -330,6 +330,8 @@ extension OpenRev {
             case .answered: onDone(.alreadyAnswered)
             case .unavailable: onDone(.unavailable)
             case .show(let form):
+                // They left that screen meanwhile, or it shows something else: UIKit wouldn't open the form.
+                guard controller.viewIfLoaded?.window != nil, controller.presentedViewController == nil else { return onDone(.unavailable) }
                 client?.countForm(form)
                 controller.present(FormController(FormProgress(form), onDone), animated: true)
             }

@@ -158,9 +158,10 @@ final class FakeServer: Transport, @unchecked Sendable {
         attempts += 1
         if currentMode == "offline" { return .offline }
         if currentMode == "html" { return .response(status: 200, body: Data("<html>Sign in</html>".utf8), retryAfter: nil) }
-        if !poisoned.isEmpty, event["name"]?.text == poisoned { return .response(status: statusOfPoison, body: Data("<html>Error</html>".utf8), retryAfter: nil) }
+        if !poisoned.isEmpty, (event["name"] ?? event["type"])?.text == poisoned { return .response(status: statusOfPoison, body: Data("<html>Error</html>".utf8), retryAfter: nil) }
         if let status = Int(currentMode) { return .response(status: status, body: Data(#"{"ok":false}"#.utf8), retryAfter: retryAfterSeconds) }
-        if ids.insert(event["id"]!.text!).inserted { recorded.append(event) }
+        // OpenRev doesn't know a "shown" again.
+        if event["type"]?.text == "shown" || ids.insert(event["id"]!.text!).inserted { recorded.append(event) }
         return currentMode == "lost" ? .lost : .response(status: 202, body: Data(#"{"ok":true}"#.utf8), retryAfter: nil)
     }
 }

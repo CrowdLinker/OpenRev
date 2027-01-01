@@ -40,7 +40,7 @@ The form opens in a sheet at the bottom, light or dark like the phone. `onDone` 
 ```tsx
 const form = await OpenRev.getForm("FORM_ID"); // null if there is nothing to ask
 if (form) {
-  // Your own screen shows form.questions[0].title and its options.
+  // Your own screen shows form.questions[0].title and its options. This one is a choice.
   await OpenRev.sendAnswers(form.id, [{ q: form.questions[0].id, choices: [form.questions[0].options[0].id] }]);
 }
 ```
@@ -69,7 +69,7 @@ To draw it yourself:
 
 ```swift
 if let form = await OpenRev.getForm("FORM_ID") {
-    // Your own view shows form.questions[0].title and its options.
+    // Your own view shows form.questions[0].title and its options. This one is a choice.
     let question = form.questions[0]
     await OpenRev.sendAnswers(form.id, [.choices(question.id, [question.options[0].id])])
 }
@@ -87,14 +87,14 @@ OpenRev.showForm(this, "FORM_ID") { result ->
 }
 ```
 
-In Compose, `LocalActivity.current` is the activity. When someone turns the phone, the form stays open, with the answers of the questions before.
+In Compose, `LocalActivity.current` is the activity. When someone turns the phone, the form stays open, with everything they picked and wrote.
 
 To draw it yourself, in a coroutine:
 
 ```kotlin
 val form = OpenRev.getForm("FORM_ID")
 if (form != null) {
-    // Your own screen shows form.questions[0].title and its options.
+    // Your own screen shows form.questions[0].title and its options. This one is a choice.
     val question = form.questions[0]
     OpenRev.sendAnswers(form.id, listOf(FormAnswer.choices(question.id, listOf(question.options[0].id))))
 }
