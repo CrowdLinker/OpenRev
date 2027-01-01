@@ -14,6 +14,7 @@ describe("the link to a version", () => {
     expect(link(["/blog/*"], null)).toBe("https://shop.example/blog/?openrev_test=a:new");
     expect(link([], null)).toBe("https://shop.example/?openrev_test=a:new");
     expect(link(["*"], null)).toBe("https://shop.example/?openrev_test=a:new");
+    expect(link(["/app#/pricing"], { parts: [] })).toBe("https://shop.example/app#/pricing&openrev_test=a:new");
     expect(link(["/app#/pricing"], null)).toBe("https://shop.example/app?openrev_test=a:new#/pricing");
   });
 });

@@ -147,7 +147,7 @@ export function previewLink(domain: string, { key, config }: { key: string; conf
   const show = `${PREVIEW_PARAM}=${[key, version, secret].filter(Boolean).join(":")}`;
   const at = `https://${domain}${page.startsWith("/") ? page : "/"}`;
   // What the website's own code shows, its server has to know, and nothing after a # reaches it.
-  return config.changes ? `${at}#${show}` : at.replace(/(?=#)|$/, `?${show}`);
+  return config.changes ? `${at}${at.includes("#") ? "&" : "#"}${show}` : at.replace(/(?=#)|$/, `?${show}`);
 }
 
 /** The changes as they're stored. */
