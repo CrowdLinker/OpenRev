@@ -108,6 +108,21 @@ describe.skipIf(BROWSER === "chromium" && !CHROME && !process.env.CI)(`the phone
     for (const box of await page.locator("button:visible").all()) expect((await box.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   });
 
+  it.each(["recording", "heatmap"])("has room for the controls of a %s on a phone on its side, below an app's header", async (kind) => {
+    await open(kind, kind === "recording" ? recording() : heatmap());
+    await app("file", kind === "recording" ? "1" : "picture", kind === "recording" ? part(visit()) : shop());
+    await page.waitForSelector(".controls");
+    for (const [width, height] of [[915, 270], [844, 240], [667, 230], [568, 220]]) {
+      await page.setViewportSize({ width, height });
+      const room = () =>
+        page.evaluate(() => {
+          const all = [...document.querySelectorAll<HTMLElement>(".controls, .controls button, .controls label")].filter((e) => e.offsetParent);
+          return { below: Math.max(0, Math.ceil(Math.max(...all.map((e) => e.getBoundingClientRect().bottom)) - innerHeight)), isSeen: document.querySelector(".stage")!.clientHeight >= 60 };
+        });
+      await vi.waitFor(async () => expect([width, height, await room()]).toEqual([width, height, { below: 0, isSeen: true }]));
+    }
+  });
+
   it("doesn't start by itself when the app was left while it loaded", async () => {
     await open("recording", recording());
     await asked("1");
