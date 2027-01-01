@@ -75,6 +75,7 @@ function stage(main: HTMLElement, { page_views: views, few, places, depth }: Hea
   const held = el("div", { class: "held" }, root, layer);
   const sheet = el("div", { class: "sheet" }, held);
   const scroller = el("div", { class: "stage" }, sheet);
+  const room = el("div", { class: "room" }, scroller);
   const tip = el("p", { class: "tip" });
   tip.setAttribute("role", "status");
   const list = el("ol", { class: "list" });
@@ -89,7 +90,7 @@ function stage(main: HTMLElement, { page_views: views, few, places, depth }: Hea
   };
   main.replaceChildren(
     ...(few ? [el("p", { class: "note", text: `Only ${num(views.all, false)} page views so far: don't conclude much from it.` })] : []),
-    scroller,
+    room,
     el(
       "div",
       { class: "controls" },
@@ -116,17 +117,21 @@ function stage(main: HTMLElement, { page_views: views, few, places, depth }: Hea
 
   const player = recordedPage(events, root);
   const doc = () => player.iframe.contentDocument;
-  const zoom = zoomable(scroller, {
-    fit: () => Math.max(0.01, scroller.clientWidth / size.width),
+  const zoom = zoomable(scroller, sheet, {
+    area: room,
+    // As wide as the screen. But a phone's page on a tablet isn't larger than needed to see a whole screen of it.
+    fit: () => Math.max(0.01, Math.min(room.clientWidth / size.width, Math.max(1.25, room.clientHeight / size.height))),
     onView: ({ scale }) => {
+      // The frame is as high as the screen it was recorded on. Made higher, the page would be another one: many have
+      // parts that are as high as the screen. So what's seen of it isn't higher either.
+      scroller.style.height = `${Math.min(room.clientHeight, Math.floor(size.height * scale))}px`;
       Object.assign(sheet.style, { width: `${size.width * scale}px`, height: `${tall * scale}px` });
-      Object.assign(held.style, { width: `${scroller.clientWidth}px`, height: `${Math.min(scroller.clientHeight, tall * scale)}px` });
+      Object.assign(held.style, { width: `${Math.min(scroller.clientWidth, size.width * scale)}px`, height: `${scroller.clientHeight}px` });
       draw();
     },
     onTap: (x, y) => {
       const { scale } = zoom.view();
-      const at = { x: (x + scroller.scrollLeft) / scale, y: (y + scroller.scrollTop) / scale };
-      const near = spots.map((s) => ({ s, d: Math.hypot(s.x - at.x, s.y - at.y) * scale })).filter(({ d }) => d < 32);
+      const near = spots.map((s) => ({ s, d: Math.hypot(s.x - x, s.y - y) * scale })).filter(({ d }) => d < 32);
       selected = map === "scroll" ? null : (near.sort((a, b) => a.d - b.d)[0]?.s.target ?? null);
       draw();
     },
