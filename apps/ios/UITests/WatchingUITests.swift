@@ -16,6 +16,7 @@ final class WatchingUITests: AppTestCase {
         let toggle = wait(app.webViews.buttons.matching(NSPredicate(format: "label == 'Pause' OR label == 'Play'")).firstMatch, 40)
         Thread.sleep(forTimeInterval: 6)
         shot("recording")
+        drewPage()
         if toggle.label == "Pause" { toggle.tap() }
         wait(app.webViews.buttons["Play"], 10)
         // Leaving the app and coming back leaves it where it was.
@@ -23,6 +24,7 @@ final class WatchingUITests: AppTestCase {
         Thread.sleep(forTimeInterval: 2)
         app.activate()
         wait(app.webViews.buttons["Play"], 20)
+        drewPage()
         wait(element("recording-visitor")).tap()
         wait(element("visitor"), 30)
         // And from the visitor back to the recording.
@@ -49,6 +51,7 @@ final class WatchingUITests: AppTestCase {
         wait(page("page views"), 40)
         Thread.sleep(forTimeInterval: 2)
         shot("heatmap")
+        drewPage()
         wait(element("heatmap-device")).tap()
         shot("heatmap-devices")
         wait(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Tablets'")).firstMatch).tap()
@@ -57,6 +60,7 @@ final class WatchingUITests: AppTestCase {
         wait(page("page views"), 40)
         Thread.sleep(forTimeInterval: 2)
         shot("heatmap-desktop")
+        drewPage()
     }
 }
 

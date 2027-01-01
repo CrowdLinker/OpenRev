@@ -121,6 +121,37 @@ class AppTestCase: XCTestCase {
 
     func back() { app.navigationBars.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back'")).firstMatch.tap() }
 
+    /// The player drew a page. Its texts can all be there, for VoiceOver too, while the screen stays empty.
+    func drewPage(file: StaticString = #filePath, line: UInt = #line) {
+        var share = 1.0
+        for _ in 0..<10 {
+            share = largestColorShare(of: app.webViews.firstMatch.screenshot())
+            if share < 0.985 { return }
+            Thread.sleep(forTimeInterval: 1)
+        }
+        XCTFail("The player shows one color: \(share)", file: file, line: line)
+    }
+
+    /// How much of the page is its most common color. Only the middle of the upper half counts: next to the page is
+    /// the player's own background, and below it are the buttons.
+    private func largestColorShare(of picture: XCUIScreenshot) -> Double {
+        let side = 160
+        guard let whole = picture.image.cgImage else { return 1 }
+        let width = CGFloat(whole.width), height = CGFloat(whole.height)
+        guard let part = whole.cropping(to: CGRect(x: width * 0.35, y: height * 0.05, width: width * 0.3, height: height * 0.45)) else { return 1 }
+        var bytes = [UInt8](repeating: 0, count: side * side * 4)
+        let isDrawn = bytes.withUnsafeMutableBytes { memory in
+            guard let context = CGContext(data: memory.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            context.interpolationQuality = .none
+            context.draw(part, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard isDrawn else { return 1 }
+        var counts: [Int: Int] = [:]
+        for index in stride(from: 0, to: bytes.count, by: 4) { counts[Int(bytes[index] / 32) * 64 + Int(bytes[index + 1] / 32) * 8 + Int(bytes[index + 2] / 32), default: 0] += 1 }
+        return Double(counts.values.max() ?? 0) / Double(side * side)
+    }
+
     /// Saves a picture where the job picks it up, and in the test's results.
     func shot(_ name: String) {
         // Let charts and pushes settle.
