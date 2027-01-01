@@ -83,7 +83,10 @@ export function replayUploadRoutes() {
 
 const siteId = (c: Context<AppEnv>) => c.req.param("siteId")!;
 
-/** Owners and admins can watch, viewers only when the owner lets them. Share links and API keys never can. */
+/**
+ * Owners and admins can watch, viewers only when the owner lets them. Share links and API keys never can. A phone that may
+ * has its own addresses (watch-api.ts).
+ */
 export async function watcher(c: Context<AppEnv>, what = "watch recordings") {
   if (c.get("apiKey")) fail(403, `You can't ${what} with an API key`);
   const access = await siteForUser(c, siteId(c));
@@ -104,6 +107,25 @@ interface Watcher {
 }
 
 const nameless = (row: Record<string, unknown>) => ({ ...row, visitor_name: null, visitor_email: null });
+
+/** A part as the visitor's browser sent it. Hostile: only a file to download, never a page. */
+export async function partFile(c: Context<AppEnv>, site: Site, id: string, part: number) {
+  const { db } = c.get("rt");
+  const row = await db.first<{ parts: number }>("SELECT parts FROM replay_recordings WHERE id = ? AND site_id = ? AND deleted_at IS NULL", [id, site.id]);
+  if (!row || !Number.isInteger(part) || part < 1 || part > Number(row.parts)) fail(404, "Part not found");
+  const data = await readPart(c.get("rt"), site.id, id, part);
+  if (!data) fail(404, "Part not found");
+  return hostileFile(c, data);
+}
+
+/** What a visitor's browser sent, for the code that makes it safe to show. */
+export const hostileFile = (c: Context<AppEnv>, data: Uint8Array) =>
+  c.body(data as Uint8Array<ArrayBuffer>, 200, {
+    "Content-Type": "application/octet-stream",
+    "Content-Disposition": "attachment",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "X-Content-Type-Options": "nosniff",
+  });
 
 /** Finding and playing recordings, for whoever `access` lets in (`file`: it's about one of their files). */
 function readRoutes(app: Hono<AppEnv>, access: (c: Context<AppEnv>, file?: boolean) => Promise<Watcher>) {
@@ -134,21 +156,9 @@ function readRoutes(app: Hono<AppEnv>, access: (c: Context<AppEnv>, file?: boole
     return c.json({ currency: site.currency, canDelete, ...recording, recording: people ? recording.recording : nameless(recording.recording) });
   });
 
-  /** A part as the visitor's browser sent it. Hostile: only a file to download, never a page. */
   app.get("/recordings/:id/parts/:part", async (c) => {
     const { site } = await access(c, true);
-    const id = c.req.param("id");
-    const part = Number(c.req.param("part"));
-    const { db } = c.get("rt");
-    const row = await db.first<{ parts: number }>("SELECT parts FROM replay_recordings WHERE id = ? AND site_id = ? AND deleted_at IS NULL", [id, site.id]);
-    if (!row || !Number.isInteger(part) || part < 1 || part > Number(row.parts)) fail(404, "Part not found");
-    const data = await readPart(c.get("rt"), site.id, id, part);
-    if (!data) fail(404, "Part not found");
-    return c.body(data as Uint8Array<ArrayBuffer>, 200, {
-      "Content-Type": "application/octet-stream",
-      "Content-Disposition": "attachment",
-      "Content-Security-Policy": "default-src 'none'; sandbox",
-    });
+    return partFile(c, site, c.req.param("id"), Number(c.req.param("part")));
   });
 }
 

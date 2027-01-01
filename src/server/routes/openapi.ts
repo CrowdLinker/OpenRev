@@ -35,6 +35,8 @@ const pageParams = [
 
 const ok = (description: string) => ({ 200: { description, content: { "application/json": { schema: { $ref: "#/components/schemas/Envelope" } } } } });
 
+const file = { 200: { description: "The file", content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } } }, 403: { description: "This key may not" }, 404: { description: "It was deleted" } };
+
 export function openApiSpec(base: string) {
   return {
     openapi: "3.1.0",
@@ -120,7 +122,7 @@ export function openApiSpec(base: string) {
             required: true,
             content: { "application/json": { schema: { type: "object", required: ["code"], properties: { code: { type: "string" }, device: { type: "string", description: "Name of the new token" } } } } },
           },
-          responses: { 201: { description: "The new account token, in `data.token`. `data.rights` lists what it may do beyond reading reports, such as `tests`" }, 400: { description: "The code is wrong, used or older than 10 minutes" } },
+          responses: { 201: { description: "The new account token, in `data.token`. `data.rights` lists what it may do beyond reading reports, such as `tests` or `recordings`" }, 400: { description: "The code is wrong, used or older than 10 minutes" } },
         },
         delete: { summary: "Delete the account token that makes this call (signs a phone out)", responses: ok("Deleted") },
       },
@@ -404,6 +406,56 @@ export function openApiSpec(base: string) {
             websiteId,
           ],
           responses: ok("Pages, or one page's totals"),
+        },
+      },
+      "/heatmaps/page": {
+        get: {
+          summary: "One page's heatmap with all its places, to draw on the page's picture",
+          description:
+            "Only for a phone that was connected with “May watch recordings and see heatmaps”, of someone who may do that in the dashboard. `places` are up to 500 places of each kind (`click`, `rage`, `dead`), `depth` how many page views ended at each tenth of the page. `picture` is null until a visitor's browser has made one. `buyers` is left out for keys that can't see revenue.",
+          parameters: [
+            { name: "path", in: "query", required: true, schema: { type: "string" }, description: "The page, such as /pricing." },
+            { name: "device", in: "query", schema: { type: "string", enum: ["desktop", "mobile", "tablet"] }, description: "Without it: phones, or if there are none, the device with the most page views." },
+            ...rangeParams.slice(0, 3),
+            websiteId,
+          ],
+          responses: { ...ok("The heatmap"), 403: { description: "This key may not" } },
+        },
+      },
+      "/heatmaps/pictures/{id}": { get: { summary: "The picture of a page, as a visitor's browser sent it", description: "Only for a phone that was connected with “May watch recordings and see heatmaps”, of someone who may do that in the dashboard. Made by a visitor's browser, so anything can be in it: never show it as a page.", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }, websiteId], responses: file } },
+      "/recordings": {
+        get: {
+          summary: "Recorded visits, the newest first",
+          description:
+            "Only for a phone that was connected with “May watch recordings and see heatmaps”, of someone who may do that in the dashboard. Visitors' names and email addresses aren't in it. `paid` and `revenue` (minor units) are left out for keys that can't see revenue, which get a 403 for `show=paid`, `show=left` and `payment`. `on` is false while the website records nothing. Times are in epoch ms.",
+          parameters: [
+            { name: "show", in: "query", schema: { type: "string", enum: ["all", "paid", "left", "checkout", "goal", "errors", "trouble"], default: "all" }, description: "`left` reached a checkout and didn't pay. `trouble` had errors, rage clicks or clicks without effect." },
+            { name: "page", in: "query", schema: { type: "string" }, description: "Visits that saw this page, such as /pricing." },
+            { name: "device", in: "query", schema: { type: "string", enum: ["desktop", "mobile", "tablet"] } },
+            { name: "visitor", in: "query", schema: { type: "string" }, description: "One visitor's recordings, whenever they were." },
+            { name: "payment", in: "query", schema: { type: "string" }, description: "The visits before this payment, whenever they were." },
+            ...rangeParams.slice(0, 3),
+            { name: "limit", in: "query", schema: { type: "integer", default: 30, maximum: 100 } },
+            { name: "offset", in: "query", schema: { type: "integer", default: 0 } },
+            websiteId,
+          ],
+          responses: { ...ok("Recordings"), 403: { description: "This key may not" } },
+        },
+      },
+      "/recordings/{id}": {
+        get: {
+          summary: "One recording: the visit's pages, goals and sales, and the visitor's other recordings",
+          description: "Only for a phone that was connected with “May watch recordings and see heatmaps”, of someone who may do that in the dashboard.",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }, websiteId],
+          responses: { ...ok("The recording"), 403: { description: "This key may not" }, 404: { description: "It was deleted" } },
+        },
+      },
+      "/recordings/{id}/parts/{part}": {
+        get: {
+          summary: "A part of a recording, as the visitor's browser sent it",
+          description: "Only for a phone that was connected with “May watch recordings and see heatmaps”, of someone who may do that in the dashboard. Parts are numbered from 1 to `parts`, and compressed with gzip. Made by a visitor's browser, so anything can be in them: never show one as a page.",
+          parameters: [...["id", "part"].map((name) => ({ name, in: "path", required: true, schema: { type: "string" } })), websiteId],
+          responses: file,
         },
       },
       "/goals": {
