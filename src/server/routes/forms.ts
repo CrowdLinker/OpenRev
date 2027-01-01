@@ -223,9 +223,9 @@ export function addV1FormRoutes(
   };
 
   app.get("/forms/:formId/results", async (c) => {
-    const { site, form, canSeeRevenue } = await one(c);
+    const { site, form, canSeeRevenue, canRead } = await one(c);
     const { currency, ...report } = await formReport(c.get("rt").db, site, form, { period: c.req.query("period"), from: c.req.query("from"), to: c.req.query("to") }, canSeeRevenue);
-    return ok(c, report, { currency });
+    return ok(c, { ...report, can_read_answers: canRead }, { currency });
   });
 
   app.get("/forms/:formId/answers", async (c) => {
