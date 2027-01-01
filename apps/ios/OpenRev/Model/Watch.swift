@@ -7,6 +7,10 @@ import OpenRevKit
     let health = Reading<HealthReport>()
     let tests = Reading<Rows<SiteTest>>()
     let forms = Reading<Rows<FormSummary>>()
+    /// Only to know whether the server has recordings. Heatmaps came with them.
+    let recordings = Reading<Rows<Recording>>()
+    /// What the server brings along. Most bring nothing.
+    let sections = Reading<Rows<ServerSection>>()
 
     /// Screens that this server is too old for. Speed came with Health.
     var missing: Set<AppSection> {
@@ -14,6 +18,7 @@ import OpenRevKit
         if health.isUnknown { missing.formUnion([.health, .speed]) }
         if tests.isUnknown { missing.insert(.tests) }
         if forms.isUnknown { missing.insert(.forms) }
+        if recordings.isUnknown { missing.formUnion([.recordings, .heatmaps]) }
         return missing
     }
 
@@ -47,12 +52,27 @@ import OpenRevKit
         }
     }
 
+    var serverSections: [ServerSection] { sections.value?.items ?? [] }
+
     /// The worst first. Tests that were decided count until someone has opened them.
     func attention(opened: Set<String>) -> [Attention] {
-        (health.value?.urgent ?? []).map { Attention(id: $0.id, symbol: $0.isOutage ? "bolt.horizontal.circle.fill" : "exclamationmark.triangle.fill", isProblem: true, title: $0.title, text: $0.text, route: .place(.health)) }
-            + (tests.value?.items ?? []).filter { $0.isNews() && !opened.contains($0.id) }.map {
-                Attention(id: $0.id, symbol: "flask.fill", isProblem: false, title: $0.name, text: $0.outcome ?? String(localized: "This test is over."), route: .test(key: $0.key, name: $0.name))
-            }
+        var all: [Attention] = []
+        for problem in health.value?.urgent ?? [] {
+            all.append(
+                Attention(
+                    id: problem.id, symbol: problem.isOutage ? "bolt.horizontal.circle.fill" : "exclamationmark.triangle.fill", isProblem: true, title: problem.title, text: problem.text,
+                    route: .place(.health)))
+        }
+        for section in serverSections {
+            guard let card = section.today, card.tone == .needs || card.tone == .bad else { continue }
+            let route: Route = card.to.map { Route.section($0, title: card.title) } ?? section.route
+            all.append(
+                Attention(id: "section-\(section.id)", symbol: section.symbol, isProblem: card.tone == .bad, title: card.title, text: card.text ?? card.label ?? section.title, route: route))
+        }
+        for test in tests.value?.items ?? [] where test.isNews() && !opened.contains(test.id) {
+            all.append(Attention(id: test.id, symbol: "flask.fill", isProblem: false, title: test.name, text: test.outcome ?? String(localized: "This test is over."), route: .test(key: test.key, name: test.name)))
+        }
+        return all
     }
 }
 

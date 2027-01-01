@@ -85,20 +85,26 @@ struct FormScreen: View {
 
     private var currency: String { reading.currency ?? site.currency }
 
+    /// What single people wrote isn't for everyone. Older servers don't say, and refuse.
+    private var canRead: Bool { reading.value?.canReadAnswers ?? true }
+
     var body: some View {
         ReportPage(reading: reading, title: "\(reading.value?.form.name ?? name)") {
-            Picker("Show", selection: $part) {
-                Text("Results").tag(Part.results)
-                Text("Single answers").tag(Part.answers)
+            if canRead {
+                Picker("Show", selection: $part) {
+                    Text("Results").tag(Part.results)
+                    Text("Single answers").tag(Part.answers)
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 420)
+                .accessibilityIdentifier("form-part")
             }
-            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 420)
-            .accessibilityIdentifier("form-part")
             switch part {
             case .results: results
             case .answers: FormAnswers(id: id, questions: reading.value?.questions ?? [], writtenOnly: $writtenOnly)
             }
         }
         .reading(reading, .formResults(id, site.scope(period)))
+        .onChange(of: canRead) { if !canRead { part = .results } }
         .accessibilityIdentifier("form")
     }
 
@@ -165,7 +171,7 @@ struct FormScreen: View {
                 HStack {
                     Text(written == 1 ? "1 person wrote something." : "\(formats.count(written)) people wrote something.").font(.footnote).foregroundStyle(.secondary)
                     Spacer(minLength: 8)
-                    if app.seesRevenue(site) {
+                    if canRead, app.seesRevenue(site) {
                         Button("Read it") {
                             writtenOnly = true
                             part = .answers

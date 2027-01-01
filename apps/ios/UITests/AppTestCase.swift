@@ -60,10 +60,15 @@ class AppTestCase: XCTestCase {
 
     func go(to section: String) {
         if isPad, !app.tabBars.firstMatch.exists {
-            let row = element("section-\(section)")
+            let name = "section-\(section)", sidebar = app.collectionViews.containing(.any, identifier: "section-today").firstMatch
             // In portrait and narrow windows the sidebar hides.
-            if !row.waitForExistence(timeout: 5) { app.navigationBars.buttons["ToggleSidebar"].firstMatch.tap() }
-            scroll(to: row).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            if !sidebar.waitForExistence(timeout: 5) { app.navigationBars.buttons["ToggleSidebar"].firstMatch.tap() }
+            wait(sidebar)
+            // The last ones are below the edge of a small window. The label's parts can't be tapped, its row can.
+            let row = sidebar.cells.containing(.any, identifier: name).firstMatch
+            for _ in 0..<5 where !(row.exists && sidebar.frame.insetBy(dx: 0, dy: 20).contains(CGPoint(x: row.frame.midX, y: row.frame.midY))) { sidebar.swipeUp(velocity: .slow) }
+            wait(row)
+            settled(row).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         } else if !["today", "reports", "revenue", "visitors", "more"].contains(section) {
             // Behind "More", which may still show one of its screens: a second tap leaves that.
             wait(app.tabBars.buttons["More"]).tap()

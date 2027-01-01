@@ -23,6 +23,8 @@ Check this again if the app ever gets push notifications, crash reports, or any 
 | uses the camera | only to scan the code that signs in; nothing is recorded |
 | uses the local network | only when the OpenRev's address is on it |
 | loads icons of websites | through that OpenRev, never from the websites |
+| plays recordings, shows heatmaps | from that OpenRev, and kept in memory only, lists included. A recorded page's pictures, styles and fonts load from that website and the services it uses, so those see the device's internet address. The web view has no cookies or storage, and never gets the key |
+| shows sections that a server brings along | from that OpenRev, and kept in memory only |
 
 `PrivacyInfo.xcprivacy` also declares the two system interfaces the app uses that need a reason: its own settings (CA92.1) and the dates of its own files (C617.1).
 

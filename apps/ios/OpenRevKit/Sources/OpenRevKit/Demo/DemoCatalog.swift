@@ -131,20 +131,26 @@ struct DemoCatalog: Sendable {
         return zip(days, progress).max { $0.1 < $1.1 }?.0 ?? made
     }
 
-    /// How far today is ahead of yesterday by now, in whichever of the headline's figures is the furthest behind. Revenue, the
-    /// largest, should be ahead by some more.
+    /// How close today comes to a good day that nobody doubts: each of the headline's figures a little better than yesterday
+    /// by now. The highest is the closest, and figures behind yesterday's count four times.
     func progress(_ now: Date) -> Double {
         let world = DemoWorld(self, now: now)
         let until = DemoWorld.milliseconds(now), from = DemoWorld.milliseconds(Calendar.gregorian(timeZone).startOfDay(for: now))
-        func figures(_ days: Int64) -> (revenue: Double, visitors: Double, conversion: Double) {
+        let goal: UInt8 = goals.firstIndex(of: kpiGoal ?? "").map { 1 << UInt8($0) } ?? 0
+        func figures(_ days: Int64) -> [Double] {
             let time = (from - days * DemoWorld.dayLength)..<(until - days * DemoWorld.dayLength)
             let sales = world.sales.filter { time.contains($0.time) }
-            let visitors = Double(Set(world.visits.filter { time.contains($0.start) }.map(\.visitor)).count)
-            return (sales.reduce(0) { $0 + $1.revenue }, visitors, Double(sales.filter { $0.kind == .new }.count) / max(1, visitors))
+            let visits = world.visits.filter { time.contains($0.start) }
+            let visitors = Double(Set(visits.map(\.visitor)).count)
+            let reached = Double(Set(visits.filter { $0.goals & goal != 0 }.map(\.visitor)).count)
+            return [sales.reduce(0) { $0 + $1.revenue }, visitors, Double(sales.filter { $0.kind == .new }.count) / max(1, visitors), reached / max(1, visitors)]
         }
-        let today = figures(0), yesterday = figures(1)
-        func change(_ a: Double, _ b: Double) -> Double { b > 0 ? a / b - 1 : 0 }
-        return min(change(today.revenue, yesterday.revenue) - 0.1, change(today.visitors, yesterday.visitors), change(today.conversion, yesterday.conversion))
+        let good = [0.24, 0.08, 0.09, 0.05]
+        return zip(zip(figures(0), figures(1)), good).reduce(0) { sum, each in
+            let ((today, yesterday), wanted) = each
+            let change = yesterday > 0 ? today / yesterday - 1 : 1
+            return sum - abs(change - wanted) * (change < 0 ? 4 : 1)
+        }
     }
     #endif
 

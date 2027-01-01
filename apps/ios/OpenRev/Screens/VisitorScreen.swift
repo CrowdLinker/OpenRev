@@ -11,6 +11,7 @@ struct VisitorScreen: View {
     @Environment(\.horizontalSizeClass) private var width
     @Environment(WindowModel.self) private var window
     @State private var reading = Reading<VisitorProfile>()
+    @State private var recordings = Reading<Rows<Recording>>()
     /// How many lines of the journey are shown.
     @State private var length = 80
 
@@ -24,6 +25,7 @@ struct VisitorScreen: View {
                         HStack(alignment: .top, spacing: 16) {
                             VStack(spacing: 16) {
                                 header(profile)
+                                watch
                                 about(profile)
                             }
                             .frame(width: 330)
@@ -31,6 +33,7 @@ struct VisitorScreen: View {
                         }
                     } else {
                         header(profile)
+                        watch
                         journey(profile)
                         about(profile)
                     }
@@ -47,7 +50,22 @@ struct VisitorScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await window.pulled() }
         .reading(reading, .visitor(id, websiteID: site.websiteID))
+        .reading(recordings, .recordings(site.scope(.allTime), visitor: id, limit: 4))
         .accessibilityIdentifier("visitor")
+    }
+
+    /// The newest recordings of this person. Nothing when there are none, or not for whoever looks.
+    @ViewBuilder private var watch: some View {
+        if let all = recordings.value?.items, !all.isEmpty {
+            Card("Recordings") {
+                Lined(items: Array(all.prefix(3))) { recording in
+                    LinkRow(route: .recording(id: recording.id, name: recording.displayName)) { RecordingRow(recording: recording, showsName: false) }.accessibilityIdentifier("recording")
+                }
+            } accessory: {
+                if all.count > 3 { NavigationLink("See all", value: Route.recordings(visitor: id, name: reading.value?.visitor.displayName ?? name)).font(.subheadline) }
+            }
+            .environment(\.currency, recordings.currency)
+        }
     }
 
     private func header(_ profile: VisitorProfile) -> some View {

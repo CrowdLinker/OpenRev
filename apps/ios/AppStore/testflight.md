@@ -80,3 +80,14 @@ Then put `distribution.key` and the `.p8` file into a password manager, and dele
 If the upload says that the key isn't allowed to, make a new one with **App Manager**, change the two secrets and revoke the old one. An App Manager key can also change and submit apps.
 
 If a key may have leaked, revoke it at once: the API key in App Store Connect, the certificate under Certificates. Apps that are already in the App Store keep working.
+
+## Try on a real iPhone
+
+Simulators can't show these. Each takes about a minute:
+
+1. Connect with the code under Account in your OpenRev, with the camera.
+2. More, Heatmaps: zoom in and out with two fingers, and move around. The dots stay on what was clicked.
+3. More, Recordings: zoom with two fingers, then play a long one to its end, also at a higher speed.
+4. While a recording plays, go to the home screen and come back after a minute. It's paused where it was. In the app switcher, nothing of it can be seen.
+5. Put the widget on the home screen, lock the phone, and look at it the next day.
+6. Ask Siri for your visitors.

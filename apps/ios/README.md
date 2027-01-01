@@ -1,8 +1,10 @@
 # OpenRev for iPhone and iPad
 
-A native app for your OpenRev. It answers "how is today going, and where did that sale come from" in a few seconds, and has the dashboard's reports a tap further: revenue and profit, whether customers stay, A/B tests, forms, speed and the health of your website.
+A native app for your OpenRev. It answers "how is today going, and where did that sale come from" in a few seconds, and has the dashboard's reports a tap further: revenue and profit, whether customers stay, recordings and heatmaps, A/B tests, forms, speed and the health of your website.
 
-It changes two things only, each after a question: it stops a test, and turns a feature flag on or off. That takes an owner or admin of the website, who ticked "May stop tests and turn flags on or off" when pairing the device. Everything else is set up in the dashboard.
+It changes two things of OpenRev's, each after a question: it stops a test, and turns a feature flag on or off. That takes an owner or admin of the website, who ticked "May stop tests and turn flags on or off" when pairing the device. Recordings and heatmaps need the box "May watch recordings and see heatmaps". Everything else is set up in the dashboard.
+
+A server can bring sections along (`GET /api/v1/sections`). The app lists them at the top of "More" and shows what the server sends: text, numbers, pictures and buttons, never code. Most servers have none.
 
 It needs iOS 17 or later and an OpenRev 0.2.0 or later. Scanning a code to sign in needs a server with `POST /api/v1/pair`; older ones work with an address and a token. A screen that your server is too old for isn't listed. Without a server, choose the demo.
 
@@ -43,6 +45,7 @@ Files added to a folder are part of the project; there's no list to update.
 
 - **Keys** are in the Keychain, on this device only. The app follows no redirects, so a key never reaches another server.
 - **Saved answers** let every screen show something at once and offline. They are deleted with their account.
+- **Recordings, heatmaps and a server's sections** are never saved on the device, lists included (`Endpoint.isKept`). The player is the web page that the Android app has too ([docs/api/player.md](../../docs/api/player.md)). It runs without the key and can't go anywhere. `scripts/update-player.sh` builds a new one, with the demo's recordings.
 - **Reports take turns** (`Turns.swift`): two at a time for each server, with rests when a busy website's OpenRev says that its database had a lot of work (`Server-Timing`, see [the API docs](../../docs/api/README.md)).
 - **The demo** computes its reports on the device from made-up visits. `ServerTests` load the same visits into a real OpenRev and check that both say the same.
 - Money that a server leaves out (for people without "Can see revenue") is left out here too, never shown as zero.

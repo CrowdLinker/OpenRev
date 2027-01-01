@@ -29,7 +29,7 @@ struct SettingsScreen: View {
                 } header: {
                     Text("About")
                 } footer: {
-                    Text("The app talks only to your OpenRev. Keys are in this device's Keychain.")
+                    Text("The app sends your data only to your OpenRev. When you watch a recording, the recorded page's pictures, styles and fonts load from that website and the services it uses. Keys are in this device's Keychain.")
                 }
             }
             .navigationTitle("Settings")

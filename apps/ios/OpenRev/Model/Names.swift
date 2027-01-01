@@ -303,13 +303,22 @@ extension LoadProblem {
         }
     }
 
+    /// What the server said about it, in its own words.
+    var message: String? {
+        switch self {
+        case .notAllowed(let message), .notFound(let message), .server(let message): message.isEmpty ? nil : message
+        default: nil
+        }
+    }
+
     var advice: String {
         switch self {
         case .offline: String(localized: "Check your connection and try again.")
         case .unreachable: String(localized: "It may be down, or only reachable from your own network.")
         case .timedOut: String(localized: "Large websites can take a while. Try again, or look at a shorter period.")
         case .signedOut: String(localized: "This token no longer works. Connect the server again to go on.")
-        case .notAllowed: String(localized: "Your account can't see this. The website's owner can change that.")
+        // The server knows why: what the person may see, or what this device was paired for.
+        case .notAllowed(let message): message.isEmpty ? String(localized: "Your account can't see this. The website's owner can change that.") : message
         case .notFound: String(localized: "It may have been deleted.")
         case .busy: String(localized: "Try again in a moment.")
         case .server(let message): message

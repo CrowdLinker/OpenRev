@@ -7,13 +7,17 @@ import SwiftUI
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
     case today, reports, revenue, visitors, more
     case health, speed
-    case tests, funnels, forms
+    case recordings, heatmaps, tests, funnels, forms
     case searches, social, crawlers
+    /// A section that the server brings along: `WindowModel.server` says which.
+    case server
     var id: String { rawValue }
 
     static let tabs: [AppSection] = [.today, .reports, .revenue, .visitors, .more]
     /// Behind "More".
     var isPlace: Bool { !Self.tabs.contains(self) }
+    /// What the iPad's keyboard can go to.
+    static let places: [AppSection] = allCases.filter { $0 != .more && $0 != .server }
 
     var title: LocalizedStringResource {
         switch self {
@@ -24,12 +28,15 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .more: "More"
         case .health: "Health"
         case .speed: "Speed"
+        case .recordings: "Recordings"
+        case .heatmaps: "Heatmaps"
         case .tests: "Tests"
         case .funnels: "Funnels"
         case .forms: "Forms"
         case .searches: "Searches"
         case .social: "Social"
         case .crawlers: "Crawlers"
+        case .server: "From your OpenRev"
         }
     }
 
@@ -42,12 +49,15 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .more: "ellipsis.circle"
         case .health: "stethoscope"
         case .speed: "gauge.with.needle"
+        case .recordings: "play.rectangle"
+        case .heatmaps: "cursorarrow.rays"
         case .tests: "flask"
         case .funnels: "line.3.horizontal.decrease"
         case .forms: "list.clipboard"
         case .searches: "magnifyingglass"
         case .social: "bubble.left.and.bubble.right"
         case .crawlers: "sparkles"
+        case .server: "square.stack"
         }
     }
 }
@@ -68,7 +78,7 @@ enum PlaceGroup: String, CaseIterable, Identifiable {
     var places: [AppSection] {
         switch self {
         case .website: [.health, .speed]
-        case .visitors: [.tests, .funnels, .forms]
+        case .visitors: [.recordings, .heatmaps, .tests, .funnels, .forms]
         case .found: [.searches, .social, .crawlers]
         }
     }
@@ -91,6 +101,12 @@ enum Route: Hashable {
     case profit, retention, failedPayments, traced
     case aiPages
     case noteEffect(OpenRevKit.Note)
+    /// One visitor's.
+    case recordings(visitor: String, name: String)
+    case recording(id: String, name: String)
+    case heatmap(path: String)
+    /// A page of a section that the server brings along.
+    case section(SectionPath, title: String)
 }
 
 /// The period and filters of a stack of screens.
@@ -125,6 +141,8 @@ enum Route: Hashable {
     var siteID: String?
     var section: AppSection = .today
     var paths: [AppSection: [Route]] = [:]
+    /// The server's section that's open when `section` is `.server`.
+    private(set) var server: ServerSection?
     /// What the Today screen leads to starts with today. The other sections share their period.
     let today = ReportSettings(period: .today)
     let reports = ReportSettings(period: .last30Days)
@@ -151,10 +169,18 @@ enum Route: Hashable {
     func open(_ site: Site) {
         guard siteID != site.id else { return }
         siteID = site.id
+        if section == .server { section = .today }
+        server = nil
         // Filters and screens belong to the website they were made for.
         paths = [:]
         today.filters = []
         reports.filters = []
+    }
+
+    func open(_ section: ServerSection, path: [Route] = []) {
+        if server?.id != section.id || !path.isEmpty { paths[.server] = path }
+        server = section
+        self.section = .server
     }
 
     func refresh() { refreshes += 1 }

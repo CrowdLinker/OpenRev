@@ -35,7 +35,7 @@ struct WelcomeScreen: View {
                     .accessibilityIdentifier("demo")
                 }
                 .controlSize(.large).fontWeight(.semibold)
-                Text("The app talks only to your OpenRev, and sends nothing to anyone else.")
+                Text("The app sends your data only to your OpenRev. When you watch a recording, the recorded page's pictures, styles and fonts load from that website and the services it uses.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             .padding(28)

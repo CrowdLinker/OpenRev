@@ -110,6 +110,7 @@ WHAT EARNS MONEY
 • Visitors one by one, with their whole journey from the first visit to the sale
 
 WHAT YOUR VISITORS DO
+• Recordings of visits, and heatmaps of what people click and how far they scroll
 • A/B tests, with the result in a plain sentence
 • Funnels: where people drop out on the way to paying
 • Forms: what people answered, and what came of it
@@ -136,7 +137,7 @@ ALL YOUR WEBSITES
 Connect more than one OpenRev and switch between websites with a tap. Every website keeps its own currency and time zone.
 
 PRIVATE BY DESIGN
-The app talks only to your OpenRev. No tracking, no ads, no analytics in the app, nothing sent to anyone else. Your key stays in this device's Keychain. What your account can't see, such as revenue, the app doesn't show.
+The app sends your data only to your OpenRev. When you watch a recording, the recorded page's pictures, styles and fonts load from that website and the services it uses. No tracking, no ads, no analytics in the app. Your key stays in this device's Keychain. What your account can't see, such as revenue, the app doesn't show.
 
 NO OPENREV YET?
 Choose the demo and look around. It works without an account and without a connection.
@@ -196,14 +197,15 @@ On the first screen, tap "Look around in the demo". Everything works in it, offl
 1. Today: revenue, who is online, the latest sales. A card at the top tells about an A/B test that is decided. Tap it to see the result.
 2. Tap a sale under "Latest sales" to see that visitor's journey.
 3. Reports and Revenue: change the period at the top, drag across a chart, tap "See all" on a card.
-4. More (on iPad: the sidebar): Health, Speed, Tests, Funnels, Forms, Searches, Social, Crawlers.
-5. More, Tests: open "Shorter signup" and stop it, or turn a feature flag on or off. The app asks first. These are the only two things the app can change.
+4. More (on iPad: the sidebar): Health, Speed, Recordings, Heatmaps, Tests, Funnels, Forms, Searches, Social, Crawlers.
+5. More, Recordings: tap one to play a visit. More, Heatmaps: tap a page to see where people click. Both are on phones first; the picker shows computers and tablets.
+6. More, Tests: open "Shorter sign-up form" and stop it, or turn a feature flag on or off. The app asks first. In the demo, these are the only two things the app can change.
 
 HOW TO TEST WITH A REAL OPENREV
 On the first screen, tap "Connect your OpenRev" and enter:
 Address: <address>
 Token: <token>
-It has made-up data only, and the token can only read.
+It has made-up data only. <the token can only read>
 
 PERMISSIONS
 Camera: only to scan the code that connects the app to an OpenRev. Nothing is recorded. Typing an address and a token works instead.

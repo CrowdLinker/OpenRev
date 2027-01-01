@@ -48,7 +48,8 @@ final class InsightsUITests: AppTestCase {
         settled(wait(element("test-shorter-signup"), 30)).tap()
         wait(element("test-answer"), 30)
         // Who's ahead isn't told while it runs.
-        XCTAssertFalse(text(containing: "Winner").exists)
+        XCTAssertFalse(app.staticTexts["Winner"].exists)
+        XCTAssertFalse(text(containing: "New version against the original").exists)
         shot("test-running")
         settled(scroll(to: element("change-test"))).tap()
         shot("test-question")

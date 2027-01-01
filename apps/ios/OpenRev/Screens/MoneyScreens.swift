@@ -527,6 +527,7 @@ struct TracedScreen: View {
                 Text("What to do").font(.footnote.weight(.semibold))
                 Text(words.fix).font(.subheadline)
             }
+            if let guide = reason.guide { Link("Show how", destination: guide).font(.subheadline.weight(.medium)) }
         }
     }
 

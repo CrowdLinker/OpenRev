@@ -53,7 +53,7 @@ struct RootView: View {
             if UITesting.startsFresh { (savedSite, savedSection) = (nil, nil) }
             #endif
             if window.siteID == nil { window.siteID = (app.site(savedSite) ?? app.site(app.lastSite) ?? app.sites.first)?.id }
-            if let section = savedSection.flatMap(AppSection.init) { window.section = section }
+            if let section = savedSection.flatMap(AppSection.init), section != .server { window.section = section }
         }
         .onChange(of: window.siteID) { _, id in
             savedSite = id
@@ -108,8 +108,14 @@ struct SiteLayout: View {
             .reading(watch.health, .health(websiteID: site.websiteID), every: .seconds(300))
             .reading(watch.tests, .tests(websiteID: site.websiteID), every: .seconds(300))
             .reading(watch.forms, .forms(websiteID: site.websiteID))
+            .reading(watch.recordings, .recordings(site.scope(.today), limit: 1))
+            .reading(watch.sections, .sections(websiteID: site.websiteID), every: .seconds(300))
             // An older server doesn't have every screen.
             .onChange(of: watch.missing) { _, missing in if missing.contains(window.section) { window.section = .today } }
+            // A section of the server's that's no longer there, or not for this person.
+            .onChange(of: watch.sections.value) { _, sections in
+                if window.section == .server, let sections, !sections.items.contains(where: { $0.id == window.server?.id }) { window.section = .today }
+            }
     }
 }
 
@@ -135,10 +141,17 @@ struct PhoneLayout: View {
     private func moveBehindMore() {
         let place = window.section
         guard place.isPlace else { return }
-        window.paths[.more] = [.place(place)] + (window.paths[place] ?? [])
+        let first: Route? = place == .server ? window.server?.route : .place(place)
+        window.paths[.more] = (first.map { [$0] } ?? []) + (window.paths[place] ?? [])
         window.paths[place] = []
         window.section = .more
     }
+}
+
+/// A row of the sidebar.
+private enum SidebarItem: Hashable {
+    case section(AppSection)
+    case server(ServerSection.ID)
 }
 
 struct PadLayout: View {
@@ -148,14 +161,36 @@ struct PadLayout: View {
     @Environment(\.site) private var site
 
     private func row(_ section: AppSection) -> some View {
-        Label { Text(section.title) } icon: { Image(systemName: section.symbol) }.tag(section)
+        Label { Text(section.title) } icon: { Image(systemName: section.symbol) }.tag(SidebarItem.section(section))
             .accessibilityIdentifier("section-\(section.rawValue)")
+    }
+
+    private var chosen: Binding<SidebarItem?> {
+        Binding {
+            window.section == .server ? window.server.map { SidebarItem.server($0.id) } : SidebarItem.section(window.section)
+        } set: { new in
+            switch new {
+            case .section(let section): window.section = section
+            case .server(let id): if let section = watch.serverSections.first(where: { $0.id == id }) { window.open(section) }
+            case nil: break
+            }
+        }
     }
 
     var body: some View {
         NavigationSplitView {
-            List(selection: Binding<AppSection?> { window.section } set: { if let new = $0 { window.section = new } }) {
+            List(selection: chosen) {
                 Section { ForEach(sections(app, site).filter { $0 != .more }) { row($0) } }
+                if !watch.serverSections.isEmpty {
+                    Section {
+                        ForEach(watch.serverSections) { section in
+                            Label { Text(verbatim: section.title) } icon: { Image(systemName: section.symbol) }.badge(section.badge).tag(SidebarItem.server(section.id))
+                                .accessibilityIdentifier("section-server-\(section.id)")
+                        }
+                    } header: {
+                        Text(AppSection.server.title)
+                    }
+                }
                 ForEach(PlaceGroup.allCases) { group in
                     Section { ForEach(watch.places(in: group)) { row($0).badge(watch.badge($0)) } } header: { Text(group.title) }
                 }
@@ -188,6 +223,7 @@ struct PadLayout: View {
             case .reports: SectionStack(section: .reports)
             case .revenue: SectionStack(section: .revenue)
             case .visitors: SectionStack(section: .visitors)
+            case .server: SectionStack(section: .server).id(window.server?.id)
             default: SectionStack(section: window.section).id(window.section)
             }
         }
@@ -201,8 +237,10 @@ struct PadLayout: View {
         guard window.section == .more else { return }
         var path = window.paths[.more] ?? []
         window.paths[.more] = []
-        guard case .place(let place)? = path.first else { return window.section = watch.places(in: .website).first ?? .today }
-        path.removeFirst()
+        let first = path.first
+        if first != nil { path.removeFirst() }
+        if let section = watch.serverSections.first(where: { $0.route == first }) { return window.open(section, path: path) }
+        guard case .place(let place)? = first else { return window.section = watch.places(in: .website).first ?? .today }
         window.paths[place] = path
         window.section = place
     }
@@ -223,7 +261,7 @@ struct SectionStack: View {
     var body: some View {
         NavigationStack(path: $path) {
             root
-                .navigationTitle(width == .compact ? site.website.name : String(localized: section.title))
+                .navigationTitle(width == .compact ? site.website.name : title)
                 .navigationBarTitleDisplayMode(width == .compact ? .inline : .automatic)
                 .toolbar { if width == .compact { siteMenu } }
                 .modifier(PeriodControls(isShown: [.reports, .revenue, .visitors].contains(section), hasChart: section == .reports || section == .revenue))
@@ -242,6 +280,8 @@ struct SectionStack: View {
         .environment(\.openSection, { window.section = $0 })
     }
 
+    private var title: String { section == .server ? window.server?.title ?? "" : String(localized: section.title) }
+
     private func agree() {
         let saved = window.paths[section] ?? []
         if saved != agreed {
@@ -259,6 +299,7 @@ struct SectionStack: View {
         case .revenue: RevenueScreen()
         case .visitors: VisitorsScreen()
         case .more: MoreScreen()
+        case .server: if let server = window.server { SectionScreen(path: server.to, title: server.title) }
         default: PlaceScreen(place: section)
         }
     }
@@ -282,6 +323,11 @@ struct SectionStack: View {
         case .traced: TracedScreen().modifier(PeriodControls(hasFilters: false)).navigationBarTitleDisplayMode(.inline)
         case .aiPages: AIPagesScreen().modifier(PeriodControls(hasFilters: false)).navigationBarTitleDisplayMode(.inline)
         case .noteEffect(let note): NoteEffectScreen(note: note).navigationBarTitleDisplayMode(.inline)
+        case .recordings(let visitor, let name): RecordingsScreen(visitor: visitor, name: name).navigationBarTitleDisplayMode(.inline)
+        case .recording(let id, let name): RecordingScreen(id: id, name: name)
+        case .heatmap(let path): HeatmapScreen(path: path)
+        // Each page its own, when one leads to the next.
+        case .section(let path, let title): SectionScreen(path: path, title: title).id(path).navigationBarTitleDisplayMode(.inline)
         }
     }
 

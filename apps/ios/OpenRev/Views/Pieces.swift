@@ -15,11 +15,14 @@ struct Hint: View {
 
 /// A word in a colored capsule.
 struct Badge: View {
-    let text: LocalizedStringResource
-    let color: Color
+    private let text: Text
+    private let color: Color
+
+    init(text: LocalizedStringResource, color: Color) { (self.text, self.color) = (Text(text), color) }
+    init(verbatim text: String, color: Color) { (self.text, self.color) = (Text(verbatim: text), color) }
 
     var body: some View {
-        Text(text).font(.caption.weight(.semibold)).foregroundStyle(color).lineLimit(1)
+        text.font(.caption.weight(.semibold)).foregroundStyle(color).lineLimit(1)
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(color.opacity(0.14), in: .capsule)
     }

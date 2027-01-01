@@ -8,6 +8,19 @@ struct MoreScreen: View {
 
     var body: some View {
         List {
+            if !watch.serverSections.isEmpty {
+                Section {
+                    ForEach(watch.serverSections) { section in
+                        NavigationLink(value: section.route) {
+                            Label { Text(verbatim: section.title) } icon: { Image(systemName: section.symbol) }.padding(.vertical, 2)
+                        }
+                        .badge(section.badge)
+                        .accessibilityIdentifier("place-server-\(section.id)")
+                    }
+                } header: {
+                    Text(AppSection.server.title)
+                }
+            }
             ForEach(PlaceGroup.allCases) { group in
                 Section {
                     ForEach(watch.places(in: group)) { place in
@@ -46,13 +59,15 @@ struct PlaceScreen: View {
         switch place {
         case .health: HealthScreen()
         case .speed: SpeedScreen().modifier(PeriodControls(hasFilters: false))
+        case .recordings: RecordingsScreen().modifier(PeriodControls(hasFilters: false))
+        case .heatmaps: HeatmapsScreen().modifier(PeriodControls(hasFilters: false))
         case .tests: TestsScreen()
         case .funnels: FunnelsScreen()
         case .forms: FormsScreen()
         case .searches: KeywordsScreen().modifier(PeriodControls(hasFilters: false))
         case .social: SocialScreen().modifier(PeriodControls(hasFilters: false))
         case .crawlers: CrawlersScreen().modifier(PeriodControls(hasFilters: false))
-        case .today, .reports, .revenue, .visitors, .more: EmptyView()
+        case .today, .reports, .revenue, .visitors, .more, .server: EmptyView()
         }
     }
 }

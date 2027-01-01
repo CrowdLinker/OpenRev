@@ -18,7 +18,9 @@ final class StoreUITests: AppTestCase {
         try start("light")
         try skipOnSmallDevices()
         // The test that Today tells about is a picture of its own. Once it's opened, Today is calm.
+        // The iPad has room for both.
         if element("attention").waitForExistence(timeout: 10) {
+            if isPad { settle(); shot("store-1-today") }
             settled(element("attention")).tap()
             wait(element("test-answer"), 70)
             settle()
@@ -26,8 +28,10 @@ final class StoreUITests: AppTestCase {
             back()
             XCTAssertTrue(element("attention").waitForNonExistence(timeout: 20))
         }
-        settle()
-        shot("store-1-today")
+        if !isPad {
+            settle()
+            shot("store-1-today")
+        }
 
         if !tracedSale.exists { app.buttons.matching(NSPredicate(format: "label == 'See all'")).firstMatch.tap() }
         settled(scroll(to: tracedSale)).tap()
@@ -48,10 +52,29 @@ final class StoreUITests: AppTestCase {
     func testMorePictures() throws {
         try start("light")
         try skipOnSmallDevices()
-        go(to: "reports")
-        wait(element("chart"), 70)
+        // A visit with trouble, and where the page is clicked.
+        go(to: "recordings")
+        wait(element("recording"), 70)
+        settled(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Rage clicks'")).firstMatch).tap()
+        wait(app.webViews.buttons["Pause"], 70)
+        for second in [6, 14, 24] {
+            Thread.sleep(forTimeInterval: second == 6 ? 6 : 8)
+            shot("store-6-recording-\(second)")
+        }
+        back()
+        go(to: "heatmaps")
+        settled(wait(element("heatmap"), 70)).tap()
+        wait(app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'page views'")).firstMatch, 70)
         settle()
-        shot("store-6-reports")
+        shot("store-6-heatmap")
+        if isPad {
+            wait(element("heatmap-device")).tap()
+            wait(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Computers'")).firstMatch).tap()
+            wait(app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'page views'")).firstMatch, 70)
+            settle()
+            shot("store-6-heatmap-wide")
+        }
+        back()
 
         go(to: "visitors")
         wait(element("map"), 70)

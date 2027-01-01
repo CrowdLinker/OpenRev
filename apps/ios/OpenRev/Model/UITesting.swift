@@ -16,7 +16,7 @@ enum UITesting {
         if environment["KEEP"] == nil { try? FileManager.default.removeItem(at: folder) }
         let defaults = UserDefaults(suiteName: "ui-testing")!
         if environment["KEEP"] == nil { defaults.removePersistentDomain(forName: "ui-testing") }
-        let transport: any Transport = if environment["BROKEN"] != nil { Broken() } else if environment["BUSY"] != nil { Busy() } else if environment["WEEKS"] != nil { Weeks() } else if environment["TOTALS"] != nil { Totals() } else { NetworkTransport() }
+        let transport: any Transport = if environment["SECTIONS"] != nil { Sections() } else if environment["BROKEN"] != nil { Broken() } else if environment["BUSY"] != nil { Busy() } else if environment["WEEKS"] != nil { Weeks() } else if environment["TOTALS"] != nil { Totals() } else { NetworkTransport() }
         let store = AccountStore(folder: folder, cacheFolder: folder.appending(path: "answers"), secrets: Keychain(group: AccountStore.group),
             transport: transport)
         return connected(AppModel(store: store, defaults: defaults), environment)
@@ -83,6 +83,53 @@ enum UITesting {
             guard let url = request.url, url.path().hasSuffix("mrr/breakdown"), url.query()?.contains("group=channel") == true else { return try await NetworkTransport().send(request) }
             let body = #"{"status":"error","error":{"code":503,"message":"The database is busy. Try again in a moment."}}"#
             return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 503, httpVersion: nil, headerFields: ["Retry-After": "30"])!)
+        }
+    }
+
+    /// A server that brings sections along: one of every kind of block, and things the app must leave out.
+    nonisolated private struct Sections: Transport {
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            guard let url = request.url, let range = url.path().range(of: "/api/v1/sections") else { return try await NetworkTransport().send(request) }
+            func answer(_ status: Int, _ body: String) -> (Data, HTTPURLResponse) { (Data(body.utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!) }
+            switch (request.httpMethod ?? "GET", url.path()[range.upperBound...]) {
+            case ("GET", ""):
+                return answer(200, """
+                    {"status":"success","data":[{"id":"garden","title":"Garden","to":"/garden","icon":"bulb","badge":2,
+                    "today":{"type":"card","tone":"needs","label":"Ready","title":"Water the tomatoes","text":"It hasn't rained for four days.","to":"/garden","button":"Look"}},
+                    {"id":"out","title":"Elsewhere","to":"https://example.com/"}]}
+                    """)
+            case ("GET", "/garden"):
+                return answer(200, """
+                    {"status":"success","data":{"title":"Garden","blocks":[
+                    {"type":"card","tone":"needs","label":"Ready","title":"Water the tomatoes","text":"It hasn't rained for four days."},
+                    {"type":"actions","items":[{"to":"/garden/water","label":"Mark as watered","style":"main","fields":[{"name":"litres","type":"text","label":"How many litres?","value":"5"},{"name":"day","type":"date","label":"Day"},
+                    {"name":"who","type":"choice","label":"Who did it?","options":[{"value":"me","label":"I did","hint":"With the can"},{"value":"rain","label":"The rain"}]},{"name":"again","type":"switch","label":"Remind me again","value":"on"}]},
+                    {"to":"/garden/dig","label":"Dig it up","style":"danger"},{"to":"/garden/fly","label":"Can't be shown","fields":[{"name":"x","type":"hologram","label":"X"}]}]},
+                    {"type":"heading","text":"This summer"},{"type":"numbers","items":[{"label":"Tomatoes","value":"48"},{"label":"Cucumbers","value":"12"},{"label":"Days with sun","value":"31"}]},
+                    {"type":"text","text":"Most came from the bed by the wall. https://example.com/ and <b>this</b> are only text."},{"type":"hologram","text":"Not shown"},
+                    {"type":"heading","text":"What to do next"},{"type":"list","numbered":true,"items":["Tie up the long ones","Pick what's red","Leave the green ones a few more days"]},
+                    {"type":"copy","label":"For the neighbours","text":"There are more tomatoes than we can eat. Take some."},
+                    {"type":"heading","text":"Beds"},{"type":"rows","items":[{"title":"By the wall","text":"12 plants","label":{"text":"Dry","tone":"bad"},"to":"/garden/wall"},{"title":"In the middle","text":"8 plants","label":{"text":"Fine","tone":"good"},"to":"/garden/wall"}]},
+                    {"type":"picture","src":"/garden/plan.png","width":400,"height":800,"label":"The plan of the garden","show":{"x":0,"y":200,"width":400,"height":300},"mark":{"x":60,"y":260,"width":120,"height":80}}]}}
+                    """)
+            case ("GET", "/garden/wall"): return answer(200, #"{"status":"success","data":{"title":"By the wall","blocks":[{"type":"text","style":"quiet","text":"Twelve plants, all of them tomatoes."}]}}"#)
+            case ("GET", "/garden/plan.png"):
+                let plan = await MainActor.run {
+                    UIGraphicsImageRenderer(size: CGSize(width: 200, height: 400)).pngData { page in
+                        UIColor.systemGreen.withAlphaComponent(0.3).setFill()
+                        page.fill(CGRect(x: 0, y: 0, width: 200, height: 400))
+                        UIColor.brown.setFill()
+                        page.fill(CGRect(x: 34, y: 134, width: 52, height: 32))
+                        page.fill(CGRect(x: 110, y: 180, width: 60, height: 40))
+                    }
+                }
+                return (plan, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            case ("POST", "/garden/water"):
+                let sent = request.httpBody.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+                return answer(200, #"{"status":"success","data":{"message":"Noted: \#(sent["litres"] ?? "?") litres, \#(sent["who"] ?? "?"), reminder \#(sent["again"] ?? "?")."}}"#)
+            case ("POST", "/garden/dig"): return answer(409, #"{"status":"error","error":{"code":409,"message":"Somebody is still eating from it."}}"#)
+            default: return answer(404, #"{"status":"error","error":{"code":404,"message":"Not found"}}"#)
+            }
         }
     }
 

@@ -52,8 +52,8 @@ private struct PairAgain: View {
 }
 
 extension SiteTest {
-    /// A test can only be stopped, a flag turned on and off.
-    var canBeChanged: Bool { kind == .flag ? status == .draft || status == .live : status == .live }
+    /// A test can be stopped, also from showing its new version to everyone, and a flag turned on and off.
+    var canBeChanged: Bool { kind == .flag ? status == .draft || status == .live : status == .live || status == .kept }
 
     fileprivate var badge: (LocalizedStringResource, Color) {
         switch status {
@@ -122,11 +122,11 @@ struct TestScreen: View {
     var body: some View {
         ReportPage(reading: reading, title: "\(reading.value?.test.name ?? name)") {
             if let detail = reading.value {
-                if detail.test.status == .kept { Hint(String(localized: "Everyone gets the new version until you've built it into your website. Then show the original here again, in the dashboard.")).padding(.horizontal, 4) }
+                if detail.test.status == .kept { Hint(String(localized: "Everyone gets the new version until you've built it into your website. Then show the original again.")).padding(.horizontal, 4) }
                 if let report = detail.report { result(detail.test, report) }
                 if detail.test.kind == .flag { flag(detail.test) }
                 about(detail.test)
-                if detail.test.canBeChanged { if reading.loaded?.report.canChange == true { change(detail.test) } else { PairAgain() } }
+                if let step = detail.step, let question = detail.question { change(detail.test, step, question) } else if detail.test.canBeChanged, reading.loaded?.report.canChange != true { PairAgain() }
             } else {
                 Card { CardContent(reading: reading, height: 420) { _ in EmptyView() } }
             }
@@ -140,7 +140,7 @@ struct TestScreen: View {
     // MARK: The result
 
     @ViewBuilder private func result(_ test: SiteTest, _ report: TestReport) -> some View {
-        ForEach(notes(report), id: \.self) { text in
+        ForEach(report.warnings, id: \.self) { text in
             Label { Text(text) } icon: { Image(systemName: "info.circle").foregroundStyle(.orange).accessibilityHidden(true) }
                 .font(.footnote)
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
@@ -170,17 +170,6 @@ struct TestScreen: View {
             }
             if report.isOver, report.verdict != nil, report.verdict != .untrusted { differences(test, report) }
         }
-    }
-
-    private func notes(_ report: TestReport) -> [String] {
-        var notes: [String] = []
-        // Once it's decided, the answer says so.
-        if report.hasProblem, report.verdict == nil { notes.append(String(localized: "Something is wrong with how the versions are shown or counted, so the result can't be trusted. The dashboard says what.")) }
-        if let page = report.unwatched {
-            notes.append(String(localized: "OpenRev can't open \(page) itself, so it only notices that the page is gone when several visitors keep getting an error there. Look at it now and then while visitors are sent there."))
-        }
-        if report.isConverting { notes.append(String(localized: "Older payments are still being converted to your new currency, so there are no amounts yet.")) }
-        return notes
     }
 
     private func progress(_ started: Date, _ ends: Date) -> some View {
@@ -300,53 +289,35 @@ struct TestScreen: View {
 
     // MARK: Changes
 
-    private struct Question {
-        let title: LocalizedStringResource
-        let text: String
-        let button: LocalizedStringResource
-    }
-
-    private func question(_ test: SiteTest) -> Question {
-        if test.kind == .test {
-            return Question(
-                title: "Stop the test",
-                text: String(localized: "It ends without a result, and can't go on later. If the numbers just look good or bad so far, let it run: that often changes, and a test that does clear harm stops by itself."),
-                button: "Stop it")
-        }
-        return test.isOn
-            ? Question(title: "Turn the flag off", text: String(localized: "Within about 90 seconds, nobody has it any more. A page that's open keeps it until it's loaded again."), button: "Turn off")
-            : Question(title: "Turn the flag on", text: String(localized: "\(formats.percent(test.share)) of your visitors get it within about 90 seconds."), button: "Turn on")
-    }
-
-    private func change(_ test: SiteTest) -> some View {
-        let question = question(test)
-        let role: ButtonRole? = test.isOn ? .destructive : nil
+    /// The server says what to ask: the same as the dashboard.
+    private func change(_ test: SiteTest, _ step: TestDetail.Step, _ question: TestDetail.Question) -> some View {
+        let role: ButtonRole? = step == .on ? nil : .destructive
         return VStack(spacing: 8) {
             Button(role: role) { isAsking = true } label: {
                 HStack(spacing: 8) {
                     if isBusy { ProgressView() }
-                    Text(question.title)
+                    Text(verbatim: question.title)
                 }
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered).controlSize(.large).disabled(isBusy)
             .accessibilityIdentifier("change-test")
-            .alert(Text(question.title), isPresented: $isAsking) {
-                Button(role: role) { Task { await make(test) } } label: { Text(question.button) }
+            .alert(Text(verbatim: question.title), isPresented: $isAsking) {
+                Button(role: role) { Task { await make(test, step) } } label: { Text(verbatim: question.button) }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text(question.text)
+                Text(verbatim: question.text)
             }
             if let problem { Hint([problem.title, problem.advice].joined(separator: " ")).accessibilityIdentifier("change-problem") }
         }
     }
 
-    private func make(_ test: SiteTest) async {
+    private func make(_ test: SiteTest, _ step: TestDetail.Step) async {
         guard !isBusy else { return }
         isBusy = true
         problem = nil
         do {
-            let change: Change = test.kind == .test ? .stop(test, websiteID: site.websiteID) : .turn(test, on: !test.isOn, websiteID: site.websiteID)
+            let change: Change = step == .stop ? .stop(test, websiteID: site.websiteID) : .turn(test, on: step == .on, websiteID: site.websiteID)
             _ = try await site.client.make(change, forgetting: [.tests(websiteID: site.websiteID)])
         } catch let found as LoadProblem {
             problem = found
