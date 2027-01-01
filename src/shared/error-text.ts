@@ -11,7 +11,8 @@
 const READ = 1000;
 export const MESSAGE_MAX = 200;
 
-const EMAIL = /[^\s"'`<>(),;:=/]+@[^\s"'`<>(),;:=/]+\.[a-z\u00a1-\uffff]{2,}/gi;
+/** No @ before the first @: a text with hundreds of them would take seconds. */
+const EMAIL = /[^\s"'`<>(),;:=/@]+@[^\s"'`<>(),;:=/]+\.[a-z\u00a1-\uffff]{2,}/gi;
 
 /** An address can have any character encoded, also twice: ann%40example%2Ecom is an email too. What separates its parts stays as it is. */
 const decoded = (text: string) =>
