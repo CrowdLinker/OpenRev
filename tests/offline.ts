@@ -6,7 +6,8 @@ import { afterAll } from "vitest";
  * A refusal alone isn't enough, because much of what OpenRev sends, such as emails, may fail without anyone noticing.
  */
 const real = globalThis.fetch;
-const asked = new Set<string>();
+// Global, so that offline.test.ts can look at it.
+const asked = ((globalThis as { askedOutside?: Set<string> }).askedOutside ??= new Set<string>());
 
 /**
  * Asked for in passing by many tests that are about something else, so these always answer that they have nothing:
