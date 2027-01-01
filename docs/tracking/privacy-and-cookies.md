@@ -175,7 +175,7 @@ The script also reads DataFast's `datafast_visitor_id` / `datafast_session_id` c
 ## Errors on pages
 
 Off unless you turn it on ([Site Health](../features/site-health.md#errors-on-your-pages)). OpenRev then keeps the message, file and
-line of what fails on your pages, with the page and browser, and which visits had it.
+line of what fails on your pages, with the browser, and which visits had it on which page.
 
 - **What's taken out:** emails, long numbers, ids, quoted data and query strings, in the browser before anything is sent and
   again on the server. Never the whole stack. Only owners and admins can read the texts (on a
@@ -183,9 +183,9 @@ line of what fails on your pages, with the page and browser, and which visits ha
 - **Do Not Track and Global Privacy Control:** nothing is collected from these visitors.
 - **Consent and cookieless mode:** it stores nothing in the browser. Without consent, an error belongs to the same daily
   visitor as the visit; with consent it moves along with it. When consent is withdrawn, what wasn't sent yet isn't sent.
-- **How long:** which visits had an error for 7 days, the texts and daily counts for 30, or less with a shorter
+- **How long:** which visits had an error, and on which pages, for 7 days, the texts and daily counts for 30, or less with a shorter
   `RETENTION_DAYS`. A text that only one visitor had goes with their visit.
-- **Deletion:** erasing a person deletes which errors they had, and the texts that only they had. Turning it off, or
+- **Deletion:** erasing a person deletes which errors they had, and the texts and pages that only they had. Turning it off, or
   resetting or deleting the website, deletes everything.
 
 ## GDPR notes

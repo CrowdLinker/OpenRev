@@ -213,7 +213,7 @@ On Cloudflare, one request can only do so much, so big files come in parts. The 
 
 A bigger file without parts is refused with an error that says so. You never get half a file that looks complete.
 
-In a CSV file, text cells that start with `=`, `+`, `-` or `@` are prefixed with an apostrophe (`'`) so spreadsheet apps don't run them as formulas. JSON has them as they are. With [`RAW_MAX_GB`](busy-websites.md), an export only has the visits that are left, and the page says from which day; the archive has the rest.
+In a CSV file, text cells that start with `=`, `+`, `-` or `@` are prefixed with an apostrophe (`'`) so spreadsheet apps don't run them as formulas. So is what looks like a formula after a semicolon or line break inside a text, as some of them split there. JSON has them as they are. With [`RAW_MAX_GB`](busy-websites.md), an export only has the visits that are left, and the page says from which day; the archive has the rest.
 
 ## Moving between databases
 
