@@ -8,7 +8,7 @@
 import { cleanChanges, isPlace, MAX_PLACES, mayChange, pictureAddress, squash, START, type Changes, type PartChange } from "../shared/test-changes";
 import { CHANNEL, SIZES, type Checked, type EditAnswer, type EditRequest, type Size } from "../shared/tests-edit";
 import type { TestsHead } from "../shared/tests-line";
-import { change, changing, find, isReact, startOf, takeBack, textsOf, watch } from "./changes";
+import { change, changing, dataOf, find, isReact, startOf, takeBack, textsOf, watch } from "./changes";
 
 const STYLE = `
 :host{all:initial!important;display:block!important;position:fixed!important;inset:0!important;z-index:2147483647!important;pointer-events:none!important}
@@ -332,13 +332,13 @@ const SMALL_WINDOW = "The window has another size than asked for. Allow this web
       // As it was: that's what visitors will be compared with.
       takeBack(run);
       const place = placeOf(el);
-      const texts = place ? textsOf(el).map((node) => squash(node.data)) : [];
+      const texts = place ? textsOf(el).map((node) => squash(dataOf(node))) : [];
       const start = place ? startOf(el) : "";
       const src = el.localName === "img" ? el.getAttribute("src") : null;
       const same = Array.from(d.querySelectorAll(el.localName)).filter((other) => other !== el);
       const places = texts.map((was, n) =>
         same
-          .filter((other) => textsOf(other)[n] && squash(textsOf(other)[n].data) === was)
+          .filter((other) => textsOf(other)[n] && squash(dataOf(textsOf(other)[n])) === was)
           .map(placeOf)
           // One that has a change of its own keeps it.
           .filter((other): other is string => !!other && !parts.some((part) => part.is === "text" && (part.n ?? 0) === n && part.at.includes(other) && !part.at.includes(place!))),

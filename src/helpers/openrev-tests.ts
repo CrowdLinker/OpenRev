@@ -14,7 +14,7 @@ export interface Options {
   website: string;
   setCookie?: boolean;
   timeout?: number;
-  apiKey?: string;
+  serverKey?: string;
 }
 
 export interface Who {
@@ -46,7 +46,7 @@ const TRACKER_MS = 1000;
 const cookieIn = (cookies: string, name: string) => new RegExp("(?:^|;\\s*)" + name + "=([^;]*)").exec(cookies)?.[1] ?? null;
 const idIn = (cookies: string) => [VISITOR, "datafast_visitor_id"].map((name) => cookieIn(cookies, name)).find(isUnit) ?? null;
 
-export function openrevTests({ url, website, setCookie = false, timeout = 1000, apiKey }: Options) {
+export function openrevTests({ url, website, setCookie = false, timeout = 1000, serverKey }: Options) {
   const base = url.replace(/\/+$/, "");
   const id = encodeURIComponent(website);
 
@@ -83,7 +83,7 @@ export function openrevTests({ url, website, setCookie = false, timeout = 1000, 
   }
   const list = kept(async () => asList(await ask(`/api/tests/${id}`)));
   /** Who has a flag whatever its share. Only a server may know them, so the public list doesn't have them. */
-  const people = kept(async () => (await ask<{ data?: Record<string, string[]> }>(`/api/v1/tests/people?websiteId=${id}`, { Authorization: `Bearer ${apiKey}` }))?.data ?? null);
+  const people = kept(async () => (await ask<{ data?: Record<string, string[]> }>(`/api/v1/tests/people?websiteId=${id}`, { Authorization: `Bearer ${serverKey}` }))?.data ?? null);
 
   async function live(preview: ReturnType<typeof readPreview>): Promise<LiveTests | null> {
     const last = await list();
@@ -118,39 +118,43 @@ export function openrevTests({ url, website, setCookie = false, timeout = 1000, 
         return (Array.isArray(value) ? value.join("; ") : value) ?? "";
       };
       // In Express, `url` and `path` leave out where a router is mounted.
-      const { originalUrl, path: page, query } = request as RequestLike;
-      const asked = originalUrl ?? page ?? request.url;
-      if (!asked) throw new Error("openrev-tests: say which page this is, with `url` or `path`");
-      const at = new URL(asked, `http://${header("host") || "localhost"}`);
+      const { originalUrl, path: given, query } = request as RequestLike;
+      const asked = originalUrl ?? given ?? request.url;
+      if (asked === undefined) throw new Error("openrev-tests: say which page this is, with `url` or `path`");
+      // Taken apart here: `new URL` throws at what some scanners send, such as `//`, and reads another path than the
+      // website's own code does. Nobody may stop a server with an address.
+      const [, scheme = "", authority = "", page = "", search = ""] = /^(?:([a-z][a-z0-9+.-]*):\/\/([^/?#]*))?([^?#]*)(?:\?([^#]*))?/i.exec(asked) ?? [];
+      const params = new URLSearchParams(search);
       const param = (name: string) => {
-        const value = at.searchParams.get(name) ?? (query as Record<string, unknown> | undefined)?.[name];
+        const value = params.get(name) ?? (query as Record<string, unknown> | undefined)?.[name];
         return typeof value === "string" ? value : null;
       };
       const preview = readPreview(param(PREVIEW_PARAM));
       const known = user === null || user === undefined || user === "" ? null : String(user);
-      const [list, listed] = await Promise.all([live(preview), known !== null && apiKey ? people() : null]);
+      const [list, listed] = await Promise.all([live(preview), known !== null && serverKey ? people() : null]);
       // Without cookies a version holds for a visit, and only the browser knows that.
       let unit = !list || list.visits ? null : idIn(header("cookie"));
       let cookie: string | null = null;
       if (list && !list.visits && !unit) {
         // From another website of the owner. The tracker takes it over too.
-        const given = param("_or_vid");
-        if (isUnit(given)) unit = given;
+        const brought = param("_or_vid");
+        if (isUnit(brought)) unit = brought;
         if (setCookie && list.tests.length && !preview) {
           unit ??= crypto.randomUUID();
           const root = list.domain.replace(/^www\./, "");
-          const host = (header("host") || at.host).replace(/:\d+$/, "");
-          const secure = at.protocol === "https:" || header("x-forwarded-proto").startsWith("https");
+          const host = (header("host") || authority).replace(/:\d+$/, "");
+          const secure = scheme.toLowerCase() === "https" || header("x-forwarded-proto").startsWith("https");
           // As the tracker does it, so that it goes on with this id.
           cookie = `${VISITOR}=${unit}; Max-Age=${YEAR}; Path=/; SameSite=Lax${secure ? "; Secure" : ""}${root.includes(".") && `.${host}`.endsWith(`.${root}`) ? `; Domain=${root}` : ""}`;
         }
       }
-      const path = pathOf(at.pathname);
+      const path = pathOf(page || "/");
       return versions(list, unit, () => [path], preview, cookie, (key) => !!listed && Object.hasOwn(listed, key) && listed[key].includes(known!));
     },
 
     /** The versions for whoever has this page open, in the browser. */
     async forPage(): Promise<Versions> {
+      if (serverKey) throw new Error("openrev-tests: `serverKey` is in the code of this page, where everyone can read it. Delete that key in OpenRev, make a new one, and only give it to your server");
       // The line in the page's head (shared/tests-line.ts) takes it out of the address and keeps it here.
       const stored = () => {
         try {

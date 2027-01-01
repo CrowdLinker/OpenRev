@@ -151,7 +151,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     expect(await area.inputValue()).toBe("Save 20% today");
     await area.fill("Save <i>30%</i> today");
     await o.button("Change").click();
-    expect(await o.page.locator("h1").textContent()).toBe("Save <i>30%</i> today");
+    expect(await o.page.locator("h1").innerText()).toBe("Save <i>30%</i> today");
     // Another one can be put in its place: what's compared stays the original.
     await o.page.locator("h1").click();
     await area.fill("Save 40% today");
@@ -160,7 +160,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     await o.page.locator("nav a").click();
     await area.fill("Plans");
     await o.button("Change").click();
-    expect(await o.page.locator("footer a").textContent()).toBe("Plans");
+    expect(await o.page.locator("footer a").innerText()).toBe("Plans");
     await o.page.locator("img").click();
     await o.page.locator("openrev-editor input").fill("https://evil.example/b.png");
     await o.button("Change").click();
@@ -195,7 +195,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     expect(o.asked.filter((url) => url.includes("/api/events"))).toEqual([]);
     // Without one of the changes it's another test, and has to be checked again.
     await o.page.locator("openrev-editor li").first().getByRole("button").click();
-    expect(await o.page.locator("h1").textContent()).toBe("Save 20% today");
+    expect(await o.page.locator("h1").innerText()).toBe("Save 20% today");
     expect(await o.bar().textContent()).not.toContain("✓");
     expect(o.errors).toEqual([]);
   }, 40_000);
@@ -271,11 +271,11 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     expect(await areas.count()).toBe(2);
     await areas.first().fill("From $39");
     await o.button("Change").click();
-    expect(await o.page.locator("body > p").textContent()).toBe("From $39 today per month");
+    expect(await o.page.locator("body > p").innerText()).toBe("From $39 today per month");
     await o.page.locator("body > p").click({ position: { x: 5, y: 5 } });
     await areas.nth(1).fill("per year");
     await o.button("Change").click();
-    expect(await o.page.locator("body > p").textContent()).toBe("From $39 today per year");
+    expect(await o.page.locator("body > p").innerText()).toBe("From $39 today per year");
   });
 
   test.concurrent("a text changed in two places, opened again: both change. One with a change of its own keeps it", async ({ o }) => {
@@ -290,7 +290,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     };
     await change("section", "Offers", false);
     await change("nav", "Plans", true);
-    const texts = () => o.page.locator("a").allTextContents();
+    const texts = () => o.page.locator("a").allInnerTexts();
     expect(await texts()).toEqual(["Plans", "Offers", "Plans"]);
     await o.page.locator("footer a").click();
     expect(await o.page.locator("openrev-editor input[type=checkbox]").isChecked()).toBe(true);
@@ -328,7 +328,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
       { ...other, key: "running", versions: [["original", 1], ["new", 9999]], changes: to("p", "Old price") },
     ];
     await o.open(`openrev_test=promise:new:${SECRET}`);
-    await until(() => o.page.locator("h1,h2,body>p").allTextContents(), (texts) => expect(texts).toEqual(["New", "New", "Old price"]));
+    await until(() => o.page.locator("h1,h2,body>p").allInnerTexts(), (texts) => expect(texts).toEqual(["New", "New", "Old price"]));
   });
 
   test.concurrent("the bar stays, whatever the page does with what's in its body", async ({ o }) => {
@@ -379,7 +379,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
 
   test.concurrent("a page that puts the original back again and again doesn't pass", async ({ o }) => {
     o.bodies["/"] = `<h1>Old headline</h1><script nonce="abc">setTimeout(() => {
-      const h1 = document.querySelector("h1"), back = () => h1.textContent !== "Old headline" && (h1.textContent = "Old headline");
+      const h1 = document.querySelector("h1"), back = () => h1.innerText !== "Old headline" && (h1.textContent = "Old headline");
       new MutationObserver(back).observe(h1, { childList: true, characterData: true, subtree: true });
       back();
     }, 1500)</script>`;
@@ -398,9 +398,14 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     await until(() => win.evaluate("sessionStorage.openrev_tries").catch(() => null), (tries) => expect(tries).toBe("1"), 9000);
   }, 20_000);
 
-  test.concurrent("a text on a page that React takes over: refused. Hiding a part of it isn't", async ({ o }) => {
+  test.concurrent("a text on a page that React takes over: fine. When React minds after all, it's refused, but hiding a part isn't", async ({ o }) => {
     o.bodies["/"] = `<div id="root">${onServer}</div><script src="/react.js" nonce="abc"></script>`;
     o.saved = { parts: [{ is: "text", at: ["#top"], was: "Old headline", to: "New" }] };
+    await o.open(`openrev_edit=${KEY}`);
+    await o.window("Laptop");
+    await until(() => o.bar().textContent(), (text) => expect(text).toContain("Laptop ✓"), 9000);
+    // A script of the page writes what it sees, before React starts.
+    o.bodies["/"] += `<script nonce="abc">setTimeout(() => { const h1 = document.querySelector("h1"); h1.textContent = h1.innerText; }, 800)</script>`;
     await o.open(`openrev_edit=${KEY}`);
     await o.window("Laptop");
     await until(() => o.bar().textContent(), (text) => expect(text).toMatch(/Laptop ✗.*drawn by React, and React minds/), 9000);
@@ -410,7 +415,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the editor on the page", () => {
     await o.open(`openrev_edit=${KEY}`);
     await o.window("Laptop");
     await until(() => o.bar().textContent(), (text) => expect(text).toContain("Laptop ✓"), 9000);
-  }, 30_000);
+  }, 40_000);
 
   test.concurrent("a second page", async ({ o }) => {
     // To the same path, but of another website.

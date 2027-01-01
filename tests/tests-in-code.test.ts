@@ -53,7 +53,7 @@ describe("a flag for certain people", () => {
   const on = async (tests: ReturnType<typeof make>, user?: string | number | null, path?: string) => (await tests.forRequest(by(OLD, path), { user })).on("new-checkout");
 
   it("is on for them, and nobody else", async () => {
-    const tests = make({ apiKey: "or_key" });
+    const tests = make({ serverKey: "or_key" });
     expect([await on(tests, "usr_1"), await on(tests, 42), await on(tests, "USR_1"), await on(tests, "constructor")]).toEqual([true, true, false, false]);
     expect([await on(tests), await on(tests, null), await on(tests, "")]).toEqual([false, false, false]);
     // Both lists are asked for once, and only one gets the key.
@@ -62,12 +62,12 @@ describe("a flag for certain people", () => {
 
   it("doesn't need a visitor's id, and counts nobody", async () => {
     list.visits = true;
-    const v = await make({ apiKey: "or_key" }).forRequest(by(null), { user: "usr_1" });
+    const v = await make({ serverKey: "or_key" }).forRequest(by(null), { user: "usr_1" });
     expect([v.on("new-checkout"), v.mark("new-checkout"), v.on("pricing-headline")]).toEqual([true, "", false]);
   });
 
   it("goes off for them too when it's turned off, and a link to look at it wins", async () => {
-    const tests = make({ apiKey: "or_key" });
+    const tests = make({ serverKey: "or_key" });
     expect(await on(tests, "usr_1", "/?openrev_test=new-checkout:off")).toBe(false);
     list.tests = [HEADLINE];
     vi.advanceTimersByTime(31_000);
@@ -77,11 +77,13 @@ describe("a flag for certain people", () => {
   it("leaves everyone else's versions alone when the key doesn't work, and says so", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     people = () => Response.json({ status: "error" }, { status: 401 });
-    const v = await make({ apiKey: "or_old" }).forRequest(by(NEW), { user: "usr_1" });
+    const v = await make({ serverKey: "or_old" }).forRequest(by(NEW), { user: "usr_1" });
     expect([v.on("new-checkout"), v.on("pricing-headline")]).toEqual([false, true]);
     expect(warn.mock.calls.join()).toMatch(/401.*API key/);
     expect(warn.mock.calls.join()).not.toContain("or_old");
     warn.mockRestore();
+    // In a page, everyone could read the key.
+    await expect(make({ serverKey: "or_key" }).forPage()).rejects.toThrow(/everyone can read it/);
     // Without a key it isn't asked for.
     sent = [];
     expect(await on(make(), "usr_1")).toBe(false);

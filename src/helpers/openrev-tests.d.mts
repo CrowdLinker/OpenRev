@@ -12,9 +12,9 @@ export interface Options {
   timeout?: number;
   /**
    * On a server only: an API key of your website. It's needed for flags with a list of people. Never put it in code that
-   * runs in a browser.
+   * runs in a browser: `forPage` refuses to work with it.
    */
-  apiKey?: string;
+  serverKey?: string;
 }
 
 export interface Who {

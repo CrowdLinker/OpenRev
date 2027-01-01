@@ -331,7 +331,7 @@ describe.each([
       return { id, ...(await call("owner", "PATCH", `/${id}`, { people })) };
     };
     const key = async (user: string, site = "site") => {
-      const text = `or_${user.padEnd(48, "k")}`;
+      const text = `or_${(await sha256Hex(user)).slice(0, 48)}`;
       await db.run("INSERT INTO api_keys (id, user_id, site_id, name, key_hash, prefix, created_at) VALUES (?, ?, ?, 'k', ?, 'or_', 0)", [`key-${user}`, user, site, await sha256Hex(text)]);
       return text;
     };
@@ -371,7 +371,8 @@ describe.each([
     });
 
     it("refuses what isn't a list of ids, and ones that are too long", async () => {
-      for (const people of ["a", [1], ["x".repeat(201)], Array.from({ length: 501 }, (_, i) => `u${i}`)]) expect((await flag(people)).status, JSON.stringify(people).slice(0, 30)).toBe(400);
+      let n = 0;
+      for (const people of ["a", [1], ["x".repeat(201)], Array.from({ length: 501 }, (_, i) => `u${i}`)]) expect((await flag(people, { name: `Flag ${n++}` })).status, JSON.stringify(people).slice(0, 30)).toBe(400);
     });
 
     it("forgets someone who is erased, also when nothing else is known about them", async () => {

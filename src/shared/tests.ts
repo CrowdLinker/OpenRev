@@ -72,8 +72,8 @@ export interface LiveTest {
   changes?: unknown;
 }
 
-/** Many websites answer /Checkout and /checkout/ like /checkout. */
-export const loose = (page: string): string => page.toLowerCase().replace(/(.)\/+$/, "$1");
+/** Many websites answer /Checkout and /checkout/ like /checkout. The pattern stays fast with an address of thousands of slashes. */
+export const loose = (page: string): string => page.toLowerCase().replace(/(^\/|[^/])\/+$/, "$1");
 /** Whether a pattern leaves a page out: in every spelling, because a mistake there costs more than a visitor who isn't counted. */
 export const leavesOut = (pattern: string, page: string): boolean => matchesPage(loose(pattern), loose(page));
 
