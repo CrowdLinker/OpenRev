@@ -34,8 +34,10 @@ final class StoreUITests: AppTestCase {
             shot("store-1-today")
         }
 
-        if !tracedSale.exists { app.buttons.matching(NSPredicate(format: "label == 'See all'")).firstMatch.tap() }
-        settled(scroll(to: tracedSale)).tap()
+        // Somebody's first payment, with the visits before it on the screen. A renewal has others above them.
+        let sale = app.buttons.matching(NSPredicate(format: "label CONTAINS 'from ' AND NOT label CONTAINS 'Renewal' AND NOT label CONTAINS 'from Direct'")).firstMatch
+        if !sale.exists { app.buttons.matching(NSPredicate(format: "label == 'See all'")).firstMatch.tap() }
+        settled(scroll(to: sale)).tap()
         wait(text(containing: "Paid"), 70)
         settle()
         shot("store-2-journey")
@@ -58,10 +60,11 @@ final class StoreUITests: AppTestCase {
         wait(element("recording"), 70)
         settled(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Rage clicks'")).firstMatch).tap()
         wait(app.webViews.buttons["Pause"], 70)
-        for second in [6, 14, 24] {
-            Thread.sleep(forTimeInterval: second == 6 ? 6 : 8)
-            shot("store-6-recording-\(second)")
-        }
+        // Ten seconds before its end is where the visitor is stuck, however slow this machine is.
+        wait(app.webViews.buttons["Play"], 120)
+        app.webViews.buttons["Back 10 seconds"].tap()
+        settle()
+        shot("store-6-recording")
         back()
         go(to: "heatmaps")
         settled(wait(element("heatmap"), 70)).tap()
