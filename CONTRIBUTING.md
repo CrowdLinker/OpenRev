@@ -62,7 +62,8 @@ OpenRev itself (server, dashboard and tracker) is versioned with Git tags, separ
 
 1. In a PR, set the new version in `package.json` with `npm version <x.y.z> --no-git-tag-version` (it updates the
    lockfile too) and in `VERSION` in `src/server/context.ts`. A test checks that they match: it's the version
-   `/api/health`, the OpenAPI spec and the MCP server report.
+   `/api/health`, the OpenAPI spec and the MCP server report. If `packages/swift` changed since the last tag, set it in
+   `OpenRev.version` (`packages/swift/Sources/OpenRev/OpenRev.swift`) too: the tag is also the Swift package's version.
 2. After it merges, publish a GitHub release from `main` with a new tag `v<x.y.z>`. The **Publish Docker image**
    workflow pushes `ghcr.io/crowdlinker/openrev:<x.y.z>` and `:<x.y>`; `latest` always follows `main`.
 3. Before 1.0, a release with new features bumps the minor version (`0.2.0`); one with only fixes bumps the patch

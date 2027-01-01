@@ -9,7 +9,7 @@ plugins {
 }
 
 // The same as OpenRev.VERSION: `checkVersion` compares them.
-version = "0.1.1"
+version = "0.2.0"
 group = "io.github.crowdlinker"
 
 android {

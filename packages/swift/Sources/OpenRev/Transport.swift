@@ -17,15 +17,19 @@ enum Answer: Sendable {
 protocol Transport: Sendable {
     /// Sends one event, and calls `done` once, on any thread.
     func send(_ body: Data, done: @escaping @Sendable (Answer) -> Void)
+    /// Asks for the running A/B tests and flags, and calls `done` once, on any thread. The request names nobody.
+    func tests(_ query: String, done: @escaping @Sendable (Data?) -> Void)
 }
 
 final class HTTPTransport: Transport {
     private let endpoint: URL
+    private let websiteId: String
     private let userAgent: String
     private let session: URLSession
 
-    init(endpoint: URL, userAgent: String) {
+    init(endpoint: URL, websiteId: String, userAgent: String) {
         self.endpoint = endpoint
+        self.websiteId = websiteId
         self.userAgent = userAgent
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
@@ -48,6 +52,17 @@ final class HTTPTransport: Transport {
             } else {
                 done(Self.neverSent(error) ? .offline : .lost)
             }
+        }.resume()
+    }
+
+    func tests(_ query: String, done: @escaping @Sendable (Data?) -> Void) {
+        let address = endpoint.deletingLastPathComponent().appendingPathComponent("tests").appendingPathComponent(websiteId)
+        guard let url = URL(string: address.absoluteString + query) else { return done(nil) }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        session.dataTask(with: request) { data, response, _ in
+            done((response as? HTTPURLResponse)?.statusCode == 200 ? data : nil)
         }.resume()
     }
 

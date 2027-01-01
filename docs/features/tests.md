@@ -18,7 +18,7 @@ A test runs 2 to 8 whole weeks, because weekdays differ. You set the length befo
 
 ### Show the versions in your code
 
-OpenRev can change texts and pictures on your page by itself. For anything else, your own code asks which version a visitor gets: [on a server, in Next.js, at the edge or in the browser](../tracking/tests-in-code.md).
+OpenRev can change texts and pictures on your page by itself. For anything else, your own code asks which version a visitor gets: [on a server, in Next.js, at the edge or in the browser](../tracking/tests-in-code.md), or [in your app](../tracking/tests-in-apps.md).
 
 ### Pick something that people do within a week
 

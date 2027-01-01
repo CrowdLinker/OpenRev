@@ -2,6 +2,7 @@
 // crypto.getRandomValues for the visitor and session ids: React Native has no secure random source of its own.
 import "react-native-get-random-values";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useEffect, useSyncExternalStore } from "react";
 import { AppState, Dimensions, Linking, NativeModules, Platform } from "react-native";
 import { createClient, VERSION } from "./core.js";
 
@@ -75,6 +76,11 @@ const OpenRev = {
   optOut: (value) => (client ? client.optOut(value) : warn()),
   visitorId: () => (client ? client.visitorId() : Promise.resolve(null)),
   sessionId: () => (client ? client.sessionId() : Promise.resolve(null)),
+  on: (key) => (client ? client.on(key) : (warn(), false)),
+  version: (key) => (client ? client.version(key) : (warn(), "original")),
+  seen: (key) => (client ? client.seen(key) : warn()),
+  testsReady: (wait) => (client ? client.testsReady(wait) : Promise.resolve(warn())),
+  onTestsChange: (listener) => (client ? client.onTestsChange(listener) : (warn(), () => {})),
   /**
    * React Navigation: spread on the NavigationContainer to record each screen.
    *   <NavigationContainer ref={navigationRef} {...OpenRev.navigation(navigationRef)}>
@@ -91,5 +97,15 @@ const OpenRev = {
     return { onReady: record, onStateChange: record };
   },
 };
+
+/** Whether a flag is on, in a component: it's drawn again when that changes. */
+export const useFlag = (key) => useSyncExternalStore(OpenRev.onTestsChange, () => OpenRev.on(key));
+
+/** The version of a test for the component that shows it. Whoever gets to see the component counts. */
+export function useTest(key) {
+  const version = useSyncExternalStore(OpenRev.onTestsChange, () => OpenRev.version(key));
+  useEffect(() => void OpenRev.seen(key), [key, version]);
+  return version;
+}
 
 export default OpenRev;
