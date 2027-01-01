@@ -44,6 +44,7 @@ describe("the limits of a permission", () => {
       [{ ...LIMITS, live: 1000 }, "at the same time"],
       [{ ...LIMITS, weeks: 1 }, "longest test"],
       [{ ...LIMITS, weeks: 2.5 }, "longest test"],
+      [{ ...LIMITS, not: ["/checkout?step=1"] }, "Leave out the ?"],
     ] as const) {
       expect(() => cleanLimits(wrong), JSON.stringify(wrong)).toThrow(why);
     }

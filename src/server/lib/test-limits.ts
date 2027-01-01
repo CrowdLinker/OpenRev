@@ -1,5 +1,5 @@
-import { cleanPages, FormError, matchesPage } from "../../shared/forms";
-import { patternsMeet, plainPath, secondPageOf, TEST_LIMITS, TEST_WEEKS, TestError, type TestConfig } from "../../shared/test-rules";
+import { matchesPage } from "../../shared/forms";
+import { cleanTestPages, patternsMeet, secondPageOf, TEST_LIMITS, TEST_WEEKS, TestError, type TestConfig } from "../../shared/test-rules";
 import { leavesOut, loose } from "../../shared/tests";
 
 /**
@@ -46,15 +46,10 @@ export function cleanLimits(input: unknown): TestLimits {
     return v;
   };
   const limits = { create, start, live: whole(live, 1, TEST_LIMITS.live, "Tests at the same time"), weeks: whole(weeks, TEST_WEEKS.min, TEST_WEEKS.max, "The longest test") };
-  try {
-    // Written like the pages of a test, or the same page could look like another one.
-    const plain = (v: unknown, what: string) => [...new Set(cleanPages(v, what).map(plainPath))];
-    const own = plain(pages, "The pages it may test");
-    if (!own.length) throw new TestError("Name at least one page it may test, such as /landing or /blog/*");
-    return { pages: own, not: plain(not, "The pages it may never test"), ...limits };
-  } catch (err) {
-    throw err instanceof FormError ? new TestError(err.message) : err;
-  }
+  // Written like the pages of a test, or the same page could look like another one.
+  const own = cleanTestPages(pages, "The pages it may test");
+  if (!own.length) throw new TestError("Name at least one page it may test, such as /landing or /blog/*");
+  return { pages: own, not: cleanTestPages(not, "The pages it may never test"), ...limits };
 }
 
 /** Why this test isn't within the limits, or null. */

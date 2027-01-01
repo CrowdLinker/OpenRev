@@ -126,6 +126,37 @@ describe("versions on a server", () => {
     expect((await tests.forRequest(by(NEW))).on("a-draft")).toBe(false);
   });
 
+  it("waits once for a draft, also when OpenRev doesn't answer", async () => {
+    vi.stubGlobal("fetch", (_url: string, { signal }: RequestInit) => new Promise((_, fail) => signal!.addEventListener("abort", () => fail(signal!.reason))));
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const control = new AbortController();
+      setTimeout(() => control.abort(), ms);
+      return control.signal;
+    });
+    let done = false;
+    const v = make().forRequest(by(OLD, `/pricing?openrev_test=a-draft:new:${SECRET}`)).then((answer) => ((done = true), answer));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(done).toBe(true);
+    expect((await v).on("a-draft")).toBe(false);
+    vi.restoreAllMocks();
+  });
+
+  it("say the same for the mark and for what's shown when the test ends in between", async () => {
+    vi.setSystemTime(HEADLINE.until! - 1);
+    const v = await make().forRequest(by(NEW));
+    expect(v.mark("pricing-headline")).toBe("pricing-headline:new");
+    vi.setSystemTime(HEADLINE.until!);
+    expect(v.on("pricing-headline")).toBe(true);
+    expect((await make().forRequest(by(NEW))).on("pricing-headline")).toBe(false);
+  });
+
+  it("take the first of two visitor cookies, as the guide's proxy puts its own first", async () => {
+    const v = await make().forRequest({ path: "/pricing", headers: { cookie: `openrev_visitor_id=${NEW}; openrev_visitor_id=short` } });
+    expect(v.on("pricing-headline")).toBe(true);
+  });
+
   it("are asked for every 30 seconds, and stop at their end by themselves", async () => {
     const tests = make();
     const on = async () => (await tests.forRequest(by(NEW))).on("pricing-headline");
@@ -197,6 +228,12 @@ describe("versions in the browser", () => {
     // Without cookies: the visit's.
     list.visits = true;
     page("/pricing", { tracker: known(null, NEW) });
+    expect((await seen()).mark("pricing-headline")).toBe("pricing-headline:new");
+  });
+
+  it("go by the visit where the website counts visits, also for a visitor the tracker knows", async () => {
+    list.visits = true;
+    page("/pricing", { cookie: `openrev_visitor_id=${OLD}`, tracker: known(OLD, NEW) });
     expect((await seen()).mark("pricing-headline")).toBe("pricing-headline:new");
   });
 

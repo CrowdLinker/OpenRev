@@ -6,6 +6,7 @@ import { api, useApi } from "../lib/api";
 import { useSite } from "../lib/context";
 import { money, num, pct } from "../lib/format";
 import { day, mayKeep, pagesText, share, type Difference, type TestItem, type TestReport } from "../lib/tests";
+import { previewLink } from "../../shared/test-rules";
 import { WHOLE } from "../../shared/tests";
 import { TestBadge } from "./Tests";
 
@@ -301,12 +302,10 @@ function Share({ test, path, canEdit, onDone }: { test: TestItem; path: string; 
 function About({ test, domain, tz }: { test: TestItem; domain: string; tz: string }) {
   const { config, kind, status } = test;
   const flag = kind === "flag";
-  const page = config.pages[0]?.replace(/\*.*/, "") || "/";
   // A draft isn't public, so its link has a secret. A test that's over can't be shown any more.
-  const secret = status === "draft" && test.preview ? `:${test.preview}` : "";
-  // What the website's own code shows, its server has to know: that part after a # never reaches it.
+  const secret = status === "draft" ? test.preview : null;
   const inCode = !config.changes;
-  const link = (version: string) => `https://${domain}${page.startsWith("/") ? page : "/"}${inCode ? "?" : "#"}openrev_test=${test.key}:${version}${secret}`;
+  const link = (version: string) => previewLink(domain, test, version, secret);
   const rows: [string, ReactNode][] = [
     ["Key in your code", <code key="key" className="code [overflow-wrap:anywhere]">{test.key}</code>],
     ...(flag

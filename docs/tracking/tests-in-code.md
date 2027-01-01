@@ -117,7 +117,7 @@ export async function proxy(request) {
   const { cookie } = await openrev.forRequest(request);
   if (!cookie) return NextResponse.next();
   const headers = new Headers(request.headers);
-  headers.set("cookie", [headers.get("cookie"), cookie.split(";")[0]].filter(Boolean).join("; "));
+  headers.set("cookie", [cookie.split(";")[0], headers.get("cookie")].filter(Boolean).join("; "));
   const response = NextResponse.next({ request: { headers } });
   response.headers.append("Set-Cookie", cookie);
   return response;
@@ -147,6 +147,15 @@ function Headline() {
 ```
 
 Show nothing until the answer is there. Otherwise visitors see the original first, and then the new version in its place.
+
+A page that stays open keeps its versions until it's loaded again, so a test doesn't change before a visitor's eyes. For a flag that you may have to turn off in a hurry, ask again once a minute:
+
+```jsx
+useEffect(() => {
+  const again = setInterval(() => void openrev.forPage().then(setTests), 60_000);
+  return () => clearInterval(again);
+}, []);
+```
 
 `forPage` waits up to a second for the tracking script, because that's where the visitor's id comes from. It waits up to a second for OpenRev too.
 

@@ -59,7 +59,7 @@ export function openrevTests({ url, website, setCookie = false, timeout = 1000 }
   }
 
   /** Requests don't wait for each other's answer: some platforms (Cloudflare Workers) don't allow that. */
-  async function live(preview: ReturnType<typeof readPreview>): Promise<LiveTests | null> {
+  async function latest(): Promise<LiveTests | null> {
     if (Date.now() >= next) {
       // Whoever comes in the meantime gets the last answer.
       if (last) next = Date.now() + RETRY_MS;
@@ -67,15 +67,20 @@ export function openrevTests({ url, website, setCookie = false, timeout = 1000 }
       next = Date.now() + (answer ? KEEP_MS : RETRY_MS);
       last = answer ?? last;
     }
-    // A draft isn't in the list. Its link has a secret that shows it.
-    const draft = preview?.secret && !last?.tests.some(({ key }) => key === preview.key);
-    return (draft && (await ask(`?preview=${encodeURIComponent(preview.secret!)}`))) || last;
+    return last;
+  }
+  /** A draft isn't in the list. Its link has a secret that shows it, and is asked for at the same time: a page waits once. */
+  async function live(preview: ReturnType<typeof readPreview>): Promise<LiveTests | null> {
+    const [list, draft] = await Promise.all([latest(), preview?.secret ? ask(`?preview=${encodeURIComponent(preview.secret)}`) : null]);
+    return draft ?? list;
   }
 
   function versions(list: LiveTests | null, unit: string | null, paths: () => string[], preview: ReturnType<typeof readPreview>, cookie: string | null = null): Versions {
+    // Once for the whole page: a test that ends between `mark` and `on` would count someone for what they didn't see.
+    const now = Date.now();
     const pick = (key: string): Pick | null => {
       const test = list?.tests.find((t) => t.key === key);
-      return test && isOnPage(test, ...paths()) ? pickVersion(test, unit, Date.now(), preview) : null;
+      return test && isOnPage(test, ...paths()) ? pickVersion(test, unit, now, preview) : null;
     };
     return {
       on: (key) => ["new", "on"].includes(pick(key)?.version ?? ""),
@@ -146,8 +151,9 @@ export function openrevTests({ url, website, setCookie = false, timeout = 1000 }
       if (list?.tests.length && !preview) {
         for (const end = Date.now() + TRACKER_MS; !tracker()?.getSessionId && Date.now() < end; ) await new Promise((go) => setTimeout(go, 20));
         const id = tracker()?.getVisitorId?.();
+        // Where a version holds for a visit, it's the visit's id, also for someone the tracker knows: that's how they count.
         // A browser that refuses cookies has another id on the next page.
-        unit = id ? (idIn(document.cookie) === id ? id : null) : (tracker()?.getSessionId?.() ?? null);
+        unit = id && !list.visits ? (idIn(document.cookie) === id ? id : null) : (tracker()?.getSessionId?.() ?? null);
       }
       const paths = () => {
         const path = pathOf(location.pathname);
