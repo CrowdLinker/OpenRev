@@ -131,7 +131,7 @@ fun TestsScreen() {
 /** Where a change could be made, if this device were allowed to. */
 @Composable
 private fun PairAgain() = Footnote(
-    "This device can only look. To stop tests and turn flags on or off from here, an owner or admin of the website can pair it again with “May stop tests and turn flags on or off” ticked.",
+    "This device can only look. To stop tests and turn flags on or off from here, an owner or admin of the website can pair it again and allow that.",
     Modifier.testTag("pair-again"),
 )
 
