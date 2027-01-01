@@ -161,6 +161,35 @@ struct ParityTests {
         try await compare(.goalProperties("no such: goal/1", scope))
     }
 
+    static let costFilters: [[Filter]] = [[], [Filter(.channel, .contains, ["Paid"])], [Filter(.source, .isNot, ["Google"])], [Filter(.country, ["US"])]]
+
+    @Test(arguments: periods, MoneyGroup.sources) func profit(period: Period, group: MoneyGroup) async throws {
+        for filters in Self.costFilters { try await compare(.profit(scope("demo-lumen", period, filters), by: group, limit: 1000), sorted: true) }
+        try await compare(.retention(scope("demo-lumen", period), by: group), sorted: true)
+        try await compare(.profit(scope("demo-fable", period), by: group), sorted: true)
+    }
+
+    @Test(arguments: MoneyGroup.sources) func retention(group: MoneyGroup) async throws {
+        try await compare(.retention(scope("demo-lumen", .custom(Self.day.adding(days: -450), Self.day.adding(days: -1))), by: group), sorted: true)
+        try await compare(.retention(scope("demo-lumen", Self.periods[2], Self.filters[1]), by: group), sorted: true)
+    }
+
+    @Test(arguments: periods) func insights(period: Period) async throws {
+        try await compare(.traced(scope("demo-lumen", period)), sorted: true)
+        for filters in Self.filters.prefix(3) { try await compare(.timing(scope("demo-lumen", period, filters))) }
+        try await compare(.timing(scope("demo-fable", period)))
+        for sort in AIPageSort.allCases { try await compare(.aiPages(scope("demo-lumen", period), sort: sort)) }
+        try await compare(.aiPages(scope("demo-lumen", period), unvisited: true))
+    }
+
+    @Test func notes() async throws {
+        for website in ["demo-lumen", "demo-fable"] {
+            let notes = try await server.client().load(.notes(scope(website, .custom(Self.day.adding(days: -300), Self.day)))).value.items
+            #expect(!notes.isEmpty)
+            for note in notes { try await compare(.noteEffect(note.id, websiteID: website)) }
+        }
+    }
+
     @Test func shop() async throws {
         for period in Self.periods.dropFirst() {
             try await compare(.overview(scope("demo-fable", period)))

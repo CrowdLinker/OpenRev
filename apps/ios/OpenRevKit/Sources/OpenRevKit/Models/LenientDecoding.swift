@@ -72,3 +72,11 @@ struct Properties: Decodable {
         self.values = values
     }
 }
+
+extension KeyedDecodingContainer {
+    /// True only when the server says so.
+    func flag(_ key: Key) -> Bool { number(key).map { $0 != 0 } ?? false }
+
+    /// An object, or nil when it's missing or isn't what it should be.
+    func part<T: Decodable>(_ key: Key, _ type: T.Type = T.self) -> T? { (try? decodeIfPresent(type, forKey: key)) ?? nil }
+}

@@ -168,12 +168,56 @@ public struct CrawlerReport: Decodable, Sendable {
         }
     }
 
+    /// One page: how often AI read it, and what the visits that assistants sent to it brought.
+    public struct AIPage: Decodable, Sendable, Hashable, Identifiable {
+        public let path: String
+        /// Requests of AI crawlers and assistants. Search engines don't count.
+        public let reads: Int
+        public let visitors: Int
+        public let customers: Int?
+        public let revenue: Double?
+        public var id: String { path }
+
+        enum CodingKeys: String, CodingKey { case path, reads, visitors, customers, revenue }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            path = c.text(.path) ?? "/"
+            reads = c.count(.reads) ?? 0
+            visitors = c.count(.visitors) ?? 0
+            customers = c.count(.customers)
+            revenue = c.number(.revenue)
+        }
+    }
+
+    public struct AIPages: Decodable, Sendable, Hashable {
+        public let rows: [AIPage]
+        /// How many there are, of which `rows` has the first.
+        public let total: Int
+        /// The day the numbers start on, when that's later than the period does.
+        public let from: String?
+
+        enum CodingKeys: String, CodingKey { case rows, total, from }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            rows = c.list(.rows)
+            total = c.count(.total) ?? rows.count
+            from = c.text(.from)
+        }
+    }
+
     public let summary: Summary
     public let timeseries: [Point]
     public let crawlers: [Crawler]
     public let pages: [Page]
+    /// Nil on servers that don't compare reads and visits.
+    public let aiPages: AIPages?
 
-    enum CodingKeys: String, CodingKey { case summary, timeseries, crawlers, pages }
+    enum CodingKeys: String, CodingKey {
+        case summary, timeseries, crawlers, pages
+        case aiPages = "ai_pages"
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -181,6 +225,7 @@ public struct CrawlerReport: Decodable, Sendable {
         timeseries = c.list(.timeseries)
         crawlers = c.list(.crawlers)
         pages = c.list(.pages)
+        aiPages = c.part(.aiPages)
     }
 }
 

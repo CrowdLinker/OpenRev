@@ -766,6 +766,11 @@ struct Names {
     }
 }
 
+extension Filter {
+    /// Whether a value passes, compared as the server does.
+    static func passes(_ filter: Filter, _ value: String) -> Bool { Predicate.matches(filter, value) }
+}
+
 /// Filters, prepared once for all visits.
 private struct Predicate {
     /// Whether each source, place, machine… passes. Looking up a table beats comparing text 200,000 times.

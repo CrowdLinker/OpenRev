@@ -89,6 +89,15 @@ var line = Data(#"{"table":"\#(table)","at":\#(at),"row":{"#.utf8)
                     try row("crawler_stats", 0, ["site_id": site, "ts": day, "bot": crawl.crawler.name, "path": crawl.path, "hits": crawl.hits])
                 }
             }
+            for cost in world.costs(from: 0, to: end + 1) {
+                let source = catalog.sources[cost.source]
+                let id = DemoWorld.id("cost\(cost.source)", site, Int(cost.start / DemoWorld.dayLength))
+                try row("costs", 0, [
+                    "id": id, "site_id": site, "cost_key": id, "day_from": cost.day.description, "day_to": cost.day.description, "monthly": 0, "amount": cost.amount,
+                    "currency": catalog.currency, "cost": cost.amount, "cost_currency": catalog.currency, "channel": source.channel, "source": source.name, "campaign": source.campaign,
+                    "origin": "api", "created_at": now, "updated_at": now,
+                ])
+            }
             for note in world.notes {
                 try row("notes", 0, ["id": note.id, "site_id": site, "ts": note.time, "text": note.text, "created_at": note.time])
             }
@@ -120,6 +129,7 @@ var line = Data(#"{"table":"\#(table)","at":\#(at),"row":{"#.utf8)
                 payment["touch_session_id"] = visitID(sale.touchVisit)
                 payment["billing_interval_count"] = sale.subscription == nil ? NSNull() : 1
                 payment["created_at"] = sale.time
+                payment["match_reason"] = world.untraced(sale) ?? NSNull()
                 try row("payments", sale.time, payment)
             }
         }

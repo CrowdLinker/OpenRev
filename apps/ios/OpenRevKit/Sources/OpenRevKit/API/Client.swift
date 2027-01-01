@@ -67,6 +67,14 @@ public struct Client: Sendable {
         _ = try await send("DELETE", "api/v1/pair")
     }
 
+    /// Changes something, and answers how it is now. What was saved about tests is forgotten, so an old state can't come back.
+    public func make(_ change: Change, forgetting endpoints: [Endpoint<Rows<SiteTest>>] = []) async throws -> SiteTest {
+        let data = try await send(change.method, "api/v1/" + change.path, query: change.query, body: change.body.map { try JSONEncoder().encode($0) })
+        for endpoint in endpoints { await cache?.remove(key(endpoint)) }
+        guard let report = try? Self.decode(Report<SiteTest>.self, data) else { throw LoadProblem.unreadable }
+        return report.data
+    }
+
     private func key<Value>(_ endpoint: Endpoint<Value>) -> ResponseCache.Key {
         ResponseCache.Key(owner: cacheID, request: endpoint.path + "?" + endpoint.query.map { "\($0.name)=\($0.value ?? "")" }.joined(separator: "&"))
     }
@@ -78,11 +86,15 @@ public struct Client: Sendable {
         let error: Detail?
     }
 
-    private func send(_ method: String, _ path: String, query: [URLQueryItem] = []) async throws -> Data {
+    private func send(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
         var request = URLRequest(url: address.appending(path, query: query))
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
 
         var attempt = 0
         while true {

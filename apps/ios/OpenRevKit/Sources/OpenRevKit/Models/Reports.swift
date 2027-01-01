@@ -9,10 +9,15 @@ public struct Report<Value: Decodable & Sendable>: Decodable, Sendable {
     public let previous: Metrics?
     /// What `previous` covers, on servers that can compare a period that isn't over with the same part of the last one.
     public let previousRange: DateInterval?
+    /// Where the next page of a list starts, for lists that are read from one item to the next.
+    public let next: String?
+    /// Whether this key may stop tests and turn flags on and off. Only the answers about tests say so.
+    public let canChange: Bool
 
     enum CodingKeys: String, CodingKey {
-        case data, currency, range, previous
+        case data, currency, range, previous, next
         case previousRange = "previous_range"
+        case canChange = "can_change"
     }
 
     private struct Bounds: Decodable {
@@ -22,11 +27,13 @@ public struct Report<Value: Decodable & Sendable>: Decodable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        data = try c.decode(Value.self, forKey: .data)
+        data = Value.self is WholeAnswer.Type ? try Value(from: decoder) : try c.decode(Value.self, forKey: .data)
         // The overview has it among its figures, the other reports next to them.
         currency = c.text(.currency) ?? (try? c.nestedContainer(keyedBy: CodingKeys.self, forKey: .data))?.text(.currency)
         range = try? c.decodeIfPresent(RangeInfo.self, forKey: .range)
         previous = try? c.decodeIfPresent(Metrics.self, forKey: .previous)
+        next = c.text(.next)
+        canChange = c.flag(.canChange)
         if let bounds = try? c.decodeIfPresent(Bounds.self, forKey: .previousRange), bounds.to >= bounds.from {
             previousRange = DateInterval(
                 start: Date(timeIntervalSince1970: bounds.from / 1000), end: Date(timeIntervalSince1970: bounds.to / 1000))
@@ -35,6 +42,9 @@ public struct Report<Value: Decodable & Sendable>: Decodable, Sendable {
         }
     }
 }
+
+/// Reports with their rows in `data`, and their totals next to it.
+protocol WholeAnswer: Decodable {}
 
 extension Report {
     /// The period before, when a change from it means something. Servers without `compare=elapsed` put a morning next to

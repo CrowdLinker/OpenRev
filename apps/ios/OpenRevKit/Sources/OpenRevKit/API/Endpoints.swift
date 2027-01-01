@@ -33,6 +33,8 @@ public enum BreakdownSort: String, Sendable, Hashable, CaseIterable {
 
 public enum KeywordSort: String, Sendable, Hashable, CaseIterable { case clicks, impressions, revenue }
 
+public enum AIPageSort: String, Sendable, Hashable, CaseIterable { case reads, visitors, revenue }
+
 public enum AcquisitionGroup: String, Sendable, Hashable, CaseIterable, Identifiable {
     case channel, source
     case campaign = "utm_campaign"
@@ -130,13 +132,88 @@ extension Endpoint {
         .init("analytics/crawlers", scope.unfiltered.parameters + item("category", category?.rawValue))
     }
 
+    /// The same, for the pages that AI reads and sends people to. `unvisited`: only those nobody came to.
+    public static func aiPages(_ scope: Scope, sort: AIPageSort = .reads, unvisited: Bool = false, limit: Int = 50) -> Endpoint where Value == CrawlerReport {
+        .init(
+            "analytics/crawlers",
+            scope.unfiltered.parameters + item("page_sort", sort.rawValue) + item("unvisited", unvisited ? "1" : nil) + item("limit", String(limit)))
+    }
+
     /// Posts that mention the website, and what they brought.
     public static func social(_ scope: Scope, platform: SocialPost.Platform? = nil) -> Endpoint where Value == SocialReport {
         .init("analytics/social", scope.unfiltered.parameters + item("platform", platform?.rawValue))
     }
 
+    // MARK: Reports of newer servers. Older ones answer 404.
+
+    /// What's wrong with the website now. No period: it's about today.
+    public static func health(websiteID: String?) -> Endpoint where Value == HealthReport { .init("analytics/health", item("websiteId", websiteID)) }
+
+    public static func speed(_ scope: Scope, device: SpeedReport.Device? = nil) -> Endpoint where Value == SpeedReport {
+        .init("analytics/speed", scope.unfiltered.parameters + item("device", device?.rawValue))
+    }
+
+    public static func timing(_ scope: Scope) -> Endpoint where Value == TimingReport { .init("analytics/timing", scope.parameters) }
+
+    public static func profit(_ scope: Scope, by group: MoneyGroup = .channel, limit: Int = 50) -> Endpoint where Value == ProfitReport {
+        .init("analytics/profit", scope.parameters + item("group", group.rawValue) + item("limit", String(limit)))
+    }
+
+    /// The period says when customers paid first. They're followed up to today.
+    public static func retention(_ scope: Scope, by group: MoneyGroup = .channel) -> Endpoint where Value == RetentionReport {
+        .init("analytics/retention", scope.parameters + item("group", group.rawValue))
+    }
+
+    public static func failedPayments(_ scope: Scope, by group: MoneyGroup = .channel) -> Endpoint where Value == FailedPaymentsReport {
+        .init("analytics/failed-payments", scope.parameters + item("group", group.rawValue))
+    }
+
+    /// How much of the revenue has a source. Filters pick visits, so with one everything would have one.
+    public static func traced(_ scope: Scope) -> Endpoint where Value == TracedReport { .init("analytics/traced", scope.unfiltered.parameters) }
+
+    public static func installs(_ scope: Scope, by group: InstallGroup = .campaign) -> Endpoint where Value == InstallReport {
+        .init("analytics/installs", scope.unfiltered.parameters + item("group", group.rawValue))
+    }
+
+    public static func noteEffect(_ id: String, websiteID: String?) -> Endpoint where Value == NoteEffect {
+        .init("notes/\(segment(id))/effect", item("websiteId", websiteID))
+    }
+
+    public static func forms(websiteID: String?) -> Endpoint where Value == Rows<FormSummary> { .init("forms", item("websiteId", websiteID)) }
+
+    public static func formResults(_ id: String, _ scope: Scope) -> Endpoint where Value == FormResults {
+        .init("forms/\(segment(id))/results", scope.unfiltered.parameters)
+    }
+
+    /// What single visitors answered, the newest first. `before` is the `next` of the page before it.
+    public static func formAnswers(_ id: String, websiteID: String?, writtenOnly: Bool = false, before: String? = nil) -> Endpoint where Value == Rows<FormResponse> {
+        .init("forms/\(segment(id))/answers", item("websiteId", websiteID) + item("written", writtenOnly ? "1" : nil) + item("before", before))
+    }
+
+    public static func tests(websiteID: String?) -> Endpoint where Value == Rows<SiteTest> { .init("tests", item("websiteId", websiteID)) }
+
+    public static func test(_ key: String, websiteID: String?) -> Endpoint where Value == TestDetail { .init("tests/\(segment(key))", item("websiteId", websiteID)) }
+
     /// A name as one part of a path.
-    private static func segment(_ name: String) -> String {
+    fileprivate static func segment(_ name: String) -> String {
         name.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_."))) ?? name
+    }
+}
+
+/// Something the app changes on the server. There are only these three, and each is asked about first.
+public struct Change: Sendable, Hashable {
+    let method: String
+    let path: String
+    let query: [URLQueryItem]
+    /// Names and values that fit into JSON as they are.
+    let body: [String: Bool]?
+
+    /// Ends a running test for good, without a result. A test that's over stays as it is.
+    public static func stop(_ test: SiteTest, websiteID: String?) -> Change {
+        Change(method: "POST", path: "tests/\(Endpoint<SiteTest>.segment(test.key))/stop", query: item("websiteId", websiteID), body: nil)
+    }
+
+    public static func turn(_ flag: SiteTest, on: Bool, websiteID: String?) -> Change {
+        Change(method: "PATCH", path: "tests/\(Endpoint<SiteTest>.segment(flag.key))", query: item("websiteId", websiteID), body: ["on": on])
     }
 }
