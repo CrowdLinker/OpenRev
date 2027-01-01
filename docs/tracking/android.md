@@ -120,7 +120,7 @@ Up to 10 properties, as on the website: see [goals](goals.md).
 ## A/B tests and feature flags
 
 `OpenRev.version("paywall-headline")` and `OpenRev.isOn("new-search")` say what to show: see
-[A/B tests and feature flags in your app](tests-in-apps.md). They need version 0.3.0 of the library and OpenRev 0.6.0.
+[A/B tests and feature flags in your app](tests-in-apps.md). They need version 0.2.0 of the library and OpenRev 0.6.0.
 
 ## Forms
 
