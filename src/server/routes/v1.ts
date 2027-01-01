@@ -38,6 +38,7 @@ import { addV1CostRoutes } from "./costs";
 import { addV1FormRoutes } from "./forms";
 import { addV1HeatRoutes } from "./heatmaps";
 import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, siteForUser, testSizeAnswer } from "./helpers";
+import { addV1TestRoutes } from "./test-api";
 import { eraseRoute } from "./erase";
 import { openApiSpec } from "./openapi";
 
@@ -209,10 +210,10 @@ export function v1Routes() {
     if (pairingAttempts.limited(peer, 20)) fail(429, "Too many attempts. Try again in a few minutes.");
     pairingAttempts.record(peer);
     const body = await readJson(c);
-    const token = await claimPairing(c.get("rt").db, body.code, clampString(body.device, 100));
-    if (!token) fail(400, "This code has expired or was already used. Show a new one in OpenRev under Account → Phone app.");
+    const paired = await claimPairing(c.get("rt").db, body.code, clampString(body.device, 100));
+    if (!paired) fail(400, "This code has expired or was already used. Show a new one in OpenRev under Account → Phone app.");
     pairingAttempts.release(peer);
-    return c.json({ status: "success", data: { token } }, 201, { "Cache-Control": "no-store" });
+    return c.json({ status: "success", data: paired }, 201, { "Cache-Control": "no-store" });
   });
 
   /** Signs a phone out: deletes the account token that makes the call. */
@@ -455,6 +456,7 @@ export function v1Routes() {
   addV1CostRoutes(app, { site, query, ok });
   addV1FormRoutes(app, { member, ok });
   addV1HeatRoutes(app, { member, ok });
+  addV1TestRoutes(app, { member, ok });
 
   /** Requests from crawlers, reported by the website's server (middleware or access logs). Up to 1,000 per call. */
   app.post("/crawls", async (c) => {

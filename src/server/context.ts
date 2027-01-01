@@ -193,6 +193,8 @@ export interface ApiKeyAuth {
   id: string;
   userId: string;
   siteId: string | null;
+  /** A phone that may stop tests and turn flags on or off: whoever connected it ticked the box for that. */
+  changesTests?: boolean;
   /** Set when the caller is an assistant someone connected by signing in, not an API key: what they allowed it. */
   connection?: {
     scopes: string[];

@@ -175,12 +175,13 @@ function PhoneSection({ onPaired }: { onPaired: () => void }) {
   const [pairing, setPairing] = useState<{ id: string; code: string; until: number } | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "waiting" | "paired" | "expired">("idle");
   const [error, setError] = useState<unknown>(null);
+  const [tests, setTests] = useState(false);
 
   const start = async () => {
     setError(null);
     setStatus("loading");
     try {
-      const { id, code, expiresIn } = await api<{ id: string; code: string; expiresIn: number }>("/api/account/pairing", { body: {} });
+      const { id, code, expiresIn } = await api<{ id: string; code: string; expiresIn: number }>("/api/account/pairing", { body: { tests } });
       // By this computer's clock, which may not agree with the server's.
       setPairing({ id, code, until: Date.now() + expiresIn });
       setStatus("waiting");
@@ -237,7 +238,7 @@ function PhoneSection({ onPaired }: { onPaired: () => void }) {
               </li>
               <li>Point it at this code.</li>
             </ol>
-            <p className="text-zinc-500">The code works once, for 10 minutes. Whoever scans it is signed in as you, so don't share it.</p>
+            <p className="text-zinc-500">The code works once, for 10 minutes. Whoever scans it is signed in as you, so don't share it.{tests && " That device may also stop your tests and turn flags on or off."}</p>
             <div className="flex flex-wrap items-center gap-2">
               <a className="font-medium text-brand-600 hover:underline" href={link}>
                 Open in the app on this device
@@ -248,6 +249,15 @@ function PhoneSection({ onPaired }: { onPaired: () => void }) {
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-3">
+          <div className="w-full">
+            <Toggle
+              checked={tests}
+              onChange={setTests}
+              disabled={status === "loading"}
+              label="May stop tests and turn flags on or off"
+              help="On websites where you're an owner or admin. Without it, the phone can only look at them. To change this later, connect it again."
+            />
+          </div>
           <Button variant="secondary" loading={status === "loading"} onClick={start}>
             <Smartphone className="h-4 w-4" /> {status === "paired" ? "Connect another device" : status === "expired" ? "Show a new code" : "Show QR code"}
           </Button>

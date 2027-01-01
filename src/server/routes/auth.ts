@@ -250,7 +250,7 @@ export function authRoutes() {
     const user = requireUser(c);
     const rows = await c
       .get("rt")
-      .db.all(`SELECT id, name, prefix, created_at, last_used_at FROM api_keys WHERE user_id = ? AND site_id IS NULL AND ${NOT_A_PAIRING} ORDER BY created_at DESC`, [user.id]);
+      .db.all(`SELECT id, name, prefix, created_at, last_used_at, tests FROM api_keys WHERE user_id = ? AND site_id IS NULL AND ${NOT_A_PAIRING} ORDER BY created_at DESC`, [user.id]);
     return c.json({ tokens: rows });
   });
 
@@ -270,7 +270,8 @@ export function authRoutes() {
   /** A one-time code for the phone app, which exchanges it at POST /api/v1/pair for its own account token. */
   app.post("/account/pairing", async (c) => {
     const user = requireUser(c);
-    return c.json(await createPairing(c.get("rt").db, user.id));
+    const { tests } = await readJson<{ tests?: unknown }>(c);
+    return c.json(await createPairing(c.get("rt").db, user.id, tests === true));
   });
 
   // ---- instance admin ------------------------------------------------------------

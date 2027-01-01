@@ -1380,6 +1380,7 @@ export function KeysList({
             <KeyRound className="h-4 w-4 text-zinc-400" />
             <span className="flex-1">
               {k.name} <code className="code ml-1">{k.prefix}…</code>
+              {k.tests ? <span className="ml-2 text-xs text-zinc-500">May stop tests and turn flags on or off</span> : null}
             </span>
             <span className="text-xs text-zinc-400">{k.last_used_at ? `used ${timeAgo(Number(k.last_used_at))}` : "never used"}</span>
             <button

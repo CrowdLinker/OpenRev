@@ -1594,6 +1594,14 @@ ALTER TABLE assistant_sites ADD COLUMN tests TEXT;
 ALTER TABLE tests ADD COLUMN app TEXT;
 `,
   },
+  {
+    id: 51,
+    name: "phones and tests",
+    // api_keys.tests: 1 when a phone may stop tests and turn flags on or off (services/auth.ts). NULL: it may not.
+    sql: `
+ALTER TABLE api_keys ADD COLUMN tests INTEGER;
+`,
+  },
 ];
 
 /** A migration's SQL for the database it runs on. */

@@ -198,13 +198,29 @@ export async function testReport(db: Database, site: Site, test: Test, revenue: 
 
 /** What came of it in a few words, for a list. Null while there's nothing to say, or nothing for this reader. */
 export function outcomeOf(test: Test, revenue: boolean): string | null {
+  const code = outcomeCode(test, revenue);
+  return code && OUTCOMES[code];
+}
+
+const OUTCOMES = {
+  harm: "Stopped as a precaution",
+  page_gone: "Stopped: the second page is gone",
+  stopped: "Stopped before its end",
+  waiting: "Over, and not decided yet",
+  new: "The new version won",
+  original: "The original won",
+  none: "No winner",
+  too_few: "Too few to tell",
+  untrusted: "Don't trust this result",
+};
+
+/** The same for a program. */
+export function outcomeCode(test: Test, revenue: boolean): keyof typeof OUTCOMES | null {
   if (test.kind !== "test" || test.status === "draft" || test.status === "live" || (test.config.goal === null && !revenue)) return null;
-  if (test.end_reason === "harm") return "Stopped as a precaution";
-  if (test.end_reason === "page_gone") return "Stopped: the second page is gone";
-  if (test.end_reason !== "time") return "Stopped before its end";
-  const verdict = resultOf(test).decided?.verdict;
-  if (!verdict) return "Over, and not decided yet";
-  return { new: "The new version won", original: "The original won", none: "No winner", mixed: "No winner", too_few: "Too few to tell", untrusted: "Don't trust this result" }[verdict];
+  if (test.end_reason === "harm" || test.end_reason === "page_gone") return test.end_reason;
+  if (test.end_reason !== "time") return "stopped";
+  const verdict = resultOf(test).decided?.verdict ?? "waiting";
+  return verdict === "mixed" ? "none" : verdict;
 }
 
 /** What a test needs now, or null. */

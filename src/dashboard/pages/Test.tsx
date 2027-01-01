@@ -8,6 +8,7 @@ import { useSite } from "../lib/context";
 import { money, num, pct } from "../lib/format";
 import { day, mayKeep, pagesText, share, type Difference, type TestItem, type TestReport } from "../lib/tests";
 import { previewLink } from "../../shared/test-rules";
+import { askToStop, askToTurnOn, warningsOf } from "../../shared/test-words";
 import { WHOLE } from "../../shared/tests";
 import { TestBadge } from "./Tests";
 
@@ -75,13 +76,9 @@ export function TestPage({ id }: { id: string }) {
   };
   const words: Record<Ask, { title: string; text: ReactNode; button: string }> = {
     start: flag
-      ? { title: "Turn the flag on", text: `${share(config.share)} of your visitors get it within about 90 seconds.`, button: "Turn on" }
+      ? askToTurnOn(config.share)
       : { title: "Start the test", text: `From now on, half of the visitors on ${config.pages.length ? "these pages" : "your website"} see the new version, for ${config.weeks} weeks. Until then you can stop it, but not change it. A test runs once. The owners get an email.`, button: "Start" },
-    stop: flag
-      ? { title: "Turn the flag off", text: "Within about 90 seconds, nobody has it any more. A page that's open keeps it until it's loaded again.", button: "Turn off" }
-      : status === "kept"
-        ? { title: "Show the original again", text: "Everyone gets the original within about 90 seconds, unless you've built the new version into your website.", button: "Show the original" }
-        : { title: "Stop the test", text: "It ends without a result, and can't go on later. If the numbers just look good or bad so far, let it run: that often changes, and a test that does clear harm stops by itself.", button: "Stop it" },
+    stop: askToStop(test.kind, status),
     keep: { title: "Show the new version to everyone", text: "That's a bridge until you've built the change into your website. OpenRev reminds you here after two weeks.", button: "Show it to everyone" },
     delete: { title: `Delete “${test.name}”`, text: "This can't be undone.", button: "Delete" },
   };
@@ -173,17 +170,9 @@ function Result({ report, test, tz }: { report: TestReport; test: TestItem; tz: 
   const going = state === "running";
   const left = going ? Math.max(0, Math.ceil((test.ends_at! - Date.now()) / DAY)) : 0;
   const total = going ? Math.round((test.ends_at! - test.started_at!) / DAY) : 1;
-  const problems: string[] = [
-    // Once it's decided, the answer says so.
-    ...(report.problem === "split" && report.verdict === null ? ["One version was counted for far more visitors than the other. Chance doesn't explain that, so the result can't be trusted. Often one version is slower, fails for some visitors, sends them back or isn't reported everywhere."] : []),
-    ...(report.problem === "wrong" && report.verdict === null ? ["Some pages said they showed another version than the visitor should have had. Check how your website picks the version."] : []),
-    ...(report.late_many ? [`In ${num(report.late, false)} visits the versions came too late, so they saw the original and don't count. That's more than one in ten: the result says less about people with a slow connection.`] : []),
-    ...(report.unwatched ? [`OpenRev can't open ${report.unwatched} itself, for example because of a firewall, or because its checks are off. When several visitors get an error there, the website's owners get an email, but nothing stops by itself. If the page leads somewhere else, OpenRev doesn't notice. Look at it now and then while visitors are sent there.`] : []),
-    ...(report.converting ? ["Older payments are still being converted to your new currency, so there are no amounts yet."] : []),
-  ];
   return (
     <>
-      {problems.map((text) => (
+      {warningsOf(report).map((text) => (
         <Note key={text}>{text}</Note>
       ))}
       <Card className="p-5">

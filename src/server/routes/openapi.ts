@@ -410,6 +410,49 @@ export function openApiSpec(base: string) {
         get: { summary: "Goals with completions, conversion rate and revenue", parameters: rangeParams, responses: ok("Goals") },
         post: { summary: "Track a goal server-side", parameters: [websiteId], requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/GoalInput" } } } }, responses: { 201: { description: "Created" } } },
       },
+      "/tests": {
+        get: {
+          summary: "A/B tests and feature flags, the newest first",
+          description:
+            "`status` is `draft`, `live`, `ended` or `kept` (everyone gets the new version). A flag is `live` or `draft` (off). `outcome` says in a few words what came of a test, `outcome_code` the same for your code; both are null while it runs. `can_change`, next to `data`, says whether this key may stop tests and change flags. Times are in epoch ms.",
+          parameters: [websiteId],
+          responses: ok("Tests and flags"),
+        },
+      },
+      "/tests/{key}": {
+        get: {
+          summary: "One test or flag, with its report",
+          description:
+            "`report` is null for flags and drafts. Show its `answer`, `advice` and `warnings` as they are. While a test runs, each version only has its `visitors`, and `conversions` is of both together. `difference` is the change in the share who converted (0.25 is 25% more), with the range it's likely in. Keys that can't see revenue get no amounts, and only the visitors of a test on purchases. `ask` has the words to ask before changing it, for keys that may.",
+          parameters: [{ name: "key", in: "path", required: true, schema: { type: "string" }, description: "The test's key or id" }, websiteId],
+          responses: { ...ok("The test or flag, and its report"), 404: { description: "There's none with this key" } },
+        },
+        patch: {
+          summary: "Turn a flag on or off, or change its share",
+          description: "Only for a phone that was connected with “May stop tests and turn flags on or off”, of an owner or admin. Tests can't be changed here.",
+          parameters: [{ name: "key", in: "path", required: true, schema: { type: "string" }, description: "The test's key or id" }, websiteId],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: { on: { type: "boolean" }, share_percent: { type: "number", minimum: 0, maximum: 100, multipleOf: 0.01 }, updated_at: { type: "integer", description: "As you read it. If the flag changed since, it answers 409." } },
+                },
+              },
+            },
+          },
+          responses: { ...ok("The flag as it is now"), 403: { description: "This key may only read" }, 404: { description: "There's none with this key" }, 409: { description: "It can't be done, and why" } },
+        },
+      },
+      "/tests/{key}/stop": {
+        post: {
+          summary: "Stop a running test, or stop showing its new version to everyone",
+          description: "A test that's stopped has no result and can't go on. When it's over already, the answer is the same. Only for a phone that was connected with “May stop tests and turn flags on or off”, of an owner or admin.",
+          parameters: [{ name: "key", in: "path", required: true, schema: { type: "string" }, description: "The test's key or id" }, websiteId],
+          responses: { ...ok("The test as it is now"), 403: { description: "This key may only read" }, 404: { description: "There's none with this key" }, 409: { description: "It hasn't started, or it's a flag" } },
+        },
+      },
       "/tests/{key}/seen": {
         post: {
           summary: "Tell that a visitor saw a test, from a server that shows its versions. They count once",
