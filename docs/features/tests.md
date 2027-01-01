@@ -110,7 +110,7 @@ When the new version won, or there's no winner, **Show the new version to everyo
 
 - **One version has far more visitors.** Half should see each. Often one version is slower, sends some visitors away, or isn't reported everywhere.
 - **Pages showed another version than they should.** Check how your website picks it.
-- **The versions came too late.** On a slow connection, OpenRev shows the original instead of changing the page before the visitor's eyes. These visits don't count. The page shows how many there were, and warns above one in ten.
+- **The versions came too late.** On a slow connection, OpenRev shows the original instead of changing the page before the visitor's eyes. These visits don't count. The page shows how many there were. On a website without cookies, it also warns above one in ten.
 
 ## Feature flags
 
