@@ -36,13 +36,19 @@ class ScreensTest : DeviceTest() {
     @Test fun today() {
         start()
         shot("today")
+        scrollTo(tag("all-payments")).click()
+        wait("payments")
+        settle()
+        shot("payments")
+        // Not every sale has a source, and sometimes none of Today's has one.
         scrollTo(By.textContains("· from ")).click()
         wait("visitor")
         settle()
         shot("visitor")
         back()
+        wait("payments")
+        back()
         wait("today")
-        visit("all-payments", "payments")
         back()
         assertFalse("From Today, back leaves the app", has(By.pkg(APP).depth(0)))
     }
