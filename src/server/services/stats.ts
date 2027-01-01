@@ -125,7 +125,10 @@ export function sessionFilterSql(filters: Filter[], alias = "s"): SqlPart {
       const positive: Filter = { ...f, op: f.op === "is_not" ? "is" : f.op === "not_contains" ? "contains" : f.op };
       const c = valueCondition(column, positive);
       const negate = f.op === "is_not" || f.op === "not_contains";
-      parts.push(`${negate ? "NOT " : ""}EXISTS (SELECT 1 FROM events fe WHERE fe.session_id = ${alias}.id AND fe.type = '${type}' AND ${c.sql})`);
+      const has = `EXISTS (SELECT 1 FROM events fe WHERE fe.session_id = ${alias}.id AND fe.type = '${type}' AND ${c.sql})`;
+      // Most visits reach no goal, and say so themselves: then nobody has to look at their events.
+      const sql = f.dim === "goal" ? `(${alias}.goals > 0 AND ${has})` : has;
+      parts.push(negate ? `NOT ${sql}` : sql);
       params.push(...c.params);
     }
   }
@@ -545,6 +548,16 @@ function withoutEmailRows(rows: BreakdownRow[]): BreakdownRow[] {
   return [...merged.values()];
 }
 
+/** A visit's last time can be a little before its last page: when the database was busy, pages can be stored out of order. */
+const LATE = 60 * 60 * 1000;
+
+/**
+ * Whether a report on pages with filters takes the visits first, and then the pages of those that fit. That reads far less
+ * than looking up the visit of every page. But it goes through all visits since the range began, so not for a short range
+ * long ago.
+ */
+const fromVisits = (range: ResolvedRange, now = Date.now()) => now - range.from <= 10 * (range.to - range.from);
+
 export async function breakdown(
   db: Database,
   q: StatsQuery,
@@ -655,14 +668,15 @@ export async function breakdown(
       ? pageFilter.map((x) => valueCondition("e.path", x)).reduce((acc, c) => ({ sql: acc.sql + " AND " + c.sql, params: [...acc.params, ...c.params] }), { sql: "", params: [] as SqlValue[] })
       : { sql: "", params: [] as SqlValue[] };
     const needsJoin = q.filters.length > 0;
+    const visitsFirst = needsJoin && fromVisits(q.range);
     const visitors = split ? await valueTotals(db, q.site, split, dim) : await db.all<Record<string, unknown>>(
       `SELECT e.path AS value, COUNT(DISTINCT e.visitor_id) AS visitors, COUNT(*) AS pageviews
-       FROM events e ${needsJoin ? "JOIN sessions s ON s.id = e.session_id" : ""}
-       WHERE e.site_id = ? AND e.type = 'pageview' AND e.ts >= ? AND e.ts < ?${needsJoin ? f.sql : ""}${pf.sql}
+       FROM ${visitsFirst ? "sessions s CROSS JOIN events e" : `events e ${needsJoin ? "JOIN sessions s ON s.id = e.session_id" : ""}`}
+       WHERE ${visitsFirst ? "s.site_id = ? AND s.last_seen_at >= ? AND s.started_at + 0 < ? AND e.session_id = s.id AND e.site_id || '' = ? AND COALESCE(e.type, '') = 'pageview' AND e.ts + 0 >= ? AND e.ts + 0 < ?" : "e.site_id = ? AND e.type = 'pageview' AND e.ts >= ? AND e.ts < ?"}${needsJoin ? f.sql : ""}${pf.sql}
        GROUP BY e.path
        ORDER BY visitors DESC
        LIMIT 1000`,
-      [...base, ...(needsJoin ? f.params : []), ...pf.params],
+      [...(visitsFirst ? [q.site.id, q.range.from - LATE, q.range.to] : []), ...base, ...(needsJoin ? f.params : []), ...pf.params],
     );
     for (const v of visitors) {
       const r = get(String(v.value ?? ""));
