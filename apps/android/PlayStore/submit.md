@@ -133,10 +133,10 @@ Any other instructions:
 
 ```
 Don't open the address in a browser: it's for the app only. There is no username.
-Tap "Connect your OpenRev". Address: the "username" given here, then Continue. Token: the "password" given here, then Connect.
+In the app, tap "Connect your OpenRev". Address: the "username" given here, then Continue. Token: the "password" given here, then Connect.
 The app shows reports of an OpenRev (web analytics) its user already has. It creates no accounts. All data is made up. You can stop a test and change the flag.
 The camera only scans a code that connects the app.
-The app sells nothing. Its payments are sales on the user's own website.
+It sells nothing. The payments are sales on the user's website.
 ```
 
 If that OpenRev adds sections: a third set, which you get separately.
