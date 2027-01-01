@@ -2,7 +2,7 @@
  * What a test changes on a page: texts, pictures, parts that are hidden or shown, or a second page. It's checked here
  * when a test is saved, and again in the visitor's browser (tracker/tests-head.ts). There's no code, HTML or free
  * selector in it, and nothing that the website itself could read as code (`codeIn`). So a stolen login can't run anything
- * on a website.
+ * on a website, unless that one picked signs for its code that `codeIn` doesn't know. The docs say so.
  */
 
 export interface PartChange {
