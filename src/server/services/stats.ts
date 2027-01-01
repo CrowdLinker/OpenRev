@@ -515,6 +515,8 @@ export interface BreakdownRow {
   bounce_rate?: number;
   avg_session_duration?: number;
   completions?: number;
+  /** People who reached the goal that the report is filtered by, and had seen this page before (peopleBeforeGoal). */
+  goal_visitors?: number;
   revenue: number;
   new_revenue: number;
   payments: number;
@@ -545,11 +547,54 @@ function withoutEmailRows(rows: BreakdownRow[]): BreakdownRow[] {
   return [...merged.values()];
 }
 
+/** How long before the goal a page may have been seen. */
+const BEFORE_GOAL = 30 * 24 * 60 * 60 * 1000;
+/** More pages than any list shows. A website can have an address of its own for each visitor. */
+const GOAL_PAGES = 5000;
+
+/**
+ * The goal that `goal_visitors` is about, or null when the report has none: only pages have it, with exactly one goal
+ * that visitors reached. With several goals, or one that they didn't reach, nobody could say what the number means. The
+ * same goes for leaving out pages, and for exit links.
+ */
+export function goalOfPages(q: StatsQuery, dim: Dimension): string | null {
+  const goals = q.filters.filter((f) => f.dim === "goal");
+  if (dim !== "page" || goals.length !== 1 || goals[0].op !== "is" || goals[0].values.length !== 1) return null;
+  if (q.filters.some((f) => f.dim === "outbound" || (f.dim === "page" && f.op !== "is" && f.op !== "contains"))) return null;
+  return goals[0].values[0];
+}
+
+/**
+ * For each page, how many of the people who reached the goal in the range had seen it in the 30 days before, in the same
+ * visit or an earlier one. Each person counts once, with their first time in the range. Other filters are about the visit
+ * in which they reached it, and `pages` only picks the rows.
+ */
+function peopleBeforeGoal(db: Database, q: StatsQuery, goal: string, pages: SqlPart) {
+  const f = sessionFilterSql(q.filters.filter((x) => x.dim in SESSION_DIMENSIONS));
+  // CROSS JOIN and COALESCE make SQLite take the people first, and then each one's pages by their own index. Without
+  // them it reads every event of the website, which is too much for D1.
+  return db.all<{ value: string; people: number }>(
+    `SELECT e.path AS value, COUNT(DISTINCT e.visitor_id) AS people
+     FROM (
+       SELECT g.visitor_id, MIN(g.ts) AS reached FROM events g ${f.sql ? "JOIN sessions s ON s.id = g.session_id" : ""}
+       WHERE g.site_id = ? AND g.type = 'goal' AND g.ts >= ? AND g.ts < ? AND g.name = ?${f.sql}
+       GROUP BY g.visitor_id
+     ) r
+     CROSS JOIN events e
+     WHERE e.site_id = ? AND e.visitor_id = r.visitor_id AND e.ts >= r.reached - ${BEFORE_GOAL} AND e.ts <= r.reached
+       AND COALESCE(e.type, '') = 'pageview'${pages.sql}
+     GROUP BY e.path
+     ORDER BY people DESC
+     LIMIT ${GOAL_PAGES}`,
+    [q.site.id, q.range.from, q.range.to, goal, ...f.params, q.site.id, ...pages.params],
+  );
+}
+
 export async function breakdown(
   db: Database,
   q: StatsQuery,
   dim: Dimension,
-  opts: { limit?: number; sort?: "visitors" | "revenue" | "conversion_rate" | "completions"; /** On share links: rows that only differ in an email address are one. */ hideEmails?: boolean } = {},
+  opts: { limit?: number; sort?: "visitors" | "revenue" | "conversion_rate" | "completions"; /** On share links: rows that only differ in an email address are one. */ hideEmails?: boolean; /** Adds `goal_visitors` to pages, where goalOfPages() says so. */ goalVisitors?: boolean } = {},
 ): Promise<BreakdownRow[]> {
   const limit = clampInt(opts.limit, 10, 1, 1000);
   if (q.filters.length) q = rawWindow(q);
@@ -697,6 +742,14 @@ export async function breakdown(
       r.new_payments = n(v.new_payments);
       r.customers = n(v.customers);
     }
+    const goal = opts.goalVisitors ? goalOfPages(q, dim) : null;
+    if (goal !== null) {
+      // A page that they only saw in an earlier visit has no row yet.
+      const seen = await peopleBeforeGoal(db, q, goal, pf);
+      for (const v of seen) get(String(v.value ?? "")).goal_visitors = n(v.people);
+      // Past the limit, nobody knows whether it's none or a few.
+      if (seen.length < GOAL_PAGES) for (const r of rows.values()) r.goal_visitors ??= 0;
+    }
   } else {
     // goal / outbound: events by name
     const type = dim === "goal" ? "goal" : "outbound";
@@ -780,7 +833,7 @@ export async function breakdown(
           : sort === "completions"
             ? (b.completions ?? 0) - (a.completions ?? 0)
             : b.visitors - a.visitors;
-    return d !== 0 ? d : b.revenue - a.revenue || b.visitors - a.visitors;
+    return d !== 0 ? d : b.revenue - a.revenue || b.visitors - a.visitors || (b.goal_visitors ?? 0) - (a.goal_visitors ?? 0);
   });
   return out.slice(0, limit);
 }
