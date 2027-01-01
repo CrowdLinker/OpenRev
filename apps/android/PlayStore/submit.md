@@ -23,8 +23,10 @@ Have these ready. The name and address have to be **exactly the same** everywher
 
 Then, in this order:
 
-1. **The website.** Add it to [Search Console](https://search.google.com/search-console) with the same Google account that you'll use for Google Play. Google then [confirms it by itself](https://support.google.com/googleplay/android-developer/answer/13205715). With another account, the website's owner there has to agree.
-2. **Sign up** at https://play.google.com/console/signup. Accept the agreement and pay.
+1. **The website.** Add it to [Search Console](https://search.google.com/search-console) with the same Google account that you'll use for Google Play. Google then [confirms it by itself](https://support.google.com/googleplay/android-developer/answer/13205715). With another account, the website's owner there gets an email and has to agree. That can be somebody else.
+2. **Sign up** at https://play.google.com/console/signup. Accept the agreement and pay. The Google login that signs up owns the account. We found no page that says this can be changed later, so take one that stays with the company.
+
+   If Google sends you back to an old account instead, sign up in a private window with another Google login that belongs to the company. Then invite your usual one: **Users and permissions**, add its email address, **Invite user**, with [Admin (all permissions)](https://support.google.com/googleplay/android-developer/answer/9844686).
 3. **Account type: Organization.** It can't be changed later. Only [personal accounts](https://support.google.com/googleplay/android-developer/answer/14151465) from after November 13, 2023 need a closed test with 12 testers for 14 days first. An organization doesn't.
 4. **Payments profile:** choose the company's, or make one of the type Organization with the D-U-N-S number.
 5. **Documents:** upload what the Play Console's home page asks for. Google says that checking them may take a few days, and writes an email when it's done.
