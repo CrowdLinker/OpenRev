@@ -4,6 +4,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.FutureTask
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
@@ -27,13 +28,18 @@ internal interface Loop {
     fun post(block: () -> Unit)
 
     fun postDelayed(ms: Long, block: () -> Unit)
+
+    /** Runs [block] after what was posted before, and waits for its answer, or [otherwise] when that takes too long. */
+    fun <T> ask(otherwise: T, block: () -> T): T
 }
 
 internal class ThreadLoop(private val onError: (Throwable) -> Unit) : Loop {
+    @Volatile private var thread: Thread? = null
     private val executor = ScheduledThreadPoolExecutor(1) { task ->
         Thread(task, "OpenRev").apply {
             isDaemon = true
             priority = 3
+            thread = this
         }
     }
 
@@ -45,6 +51,23 @@ internal class ThreadLoop(private val onError: (Throwable) -> Unit) : Loop {
         executor.schedule(guarded(block), ms, TimeUnit.MILLISECONDS)
     }
 
+    override fun <T> ask(otherwise: T, block: () -> T): T = try {
+        if (Thread.currentThread() === thread) {
+            block()
+        } else {
+            val task = FutureTask(block)
+            executor.execute(task)
+            task.get(MAX_WAIT, TimeUnit.MILLISECONDS)
+        }
+    } catch (e: InterruptedException) {
+        // For the app's own code, which was interrupted.
+        Thread.currentThread().interrupt()
+        otherwise
+    } catch (e: Exception) {
+        onError(e)
+        otherwise
+    }
+
     /** Analytics must never crash the app, whatever goes wrong in here. */
     private fun guarded(block: () -> Unit) = Runnable {
         try {
@@ -52,6 +75,11 @@ internal class ThreadLoop(private val onError: (Throwable) -> Unit) : Loop {
         } catch (e: Throwable) {
             onError(e)
         }
+    }
+
+    private companion object {
+        /** It takes a few milliseconds, also right after the start, when the last launch's files are read. */
+        const val MAX_WAIT = 500L
     }
 }
 
@@ -79,6 +107,8 @@ internal class Client(
     private val transport: Transport,
     private val loop: Loop,
     private val log: ((String) -> Unit)? = null,
+    /** Called on the loop when a flag or a test may have another answer. */
+    private val testsChanged: () -> Unit = {},
 ) {
     private class Event(val key: String, val payload: JSONObject) {
         val isEngagement get() = payload.optString("type") == "engagement"
@@ -86,6 +116,9 @@ internal class Client(
 
     /** An event made while a link may still arrive, with what's needed to make it again. */
     private class Draft(val key: String, val type: String, val path: String, val time: Long)
+
+    /** A test that somebody saw before OpenRev knew their visit. */
+    private class SeenTest(val key: String, val version: String, val unit: String, val time: Long)
 
     private var state: SavedState? = null
 
@@ -119,6 +152,12 @@ internal class Client(
     private var foregroundAt: Long? = null
     private var seenForeground = false
     private var engaged = 0L
+
+    private val tests = Tests(Host())
+    private var seenTests = mutableListOf<SeenTest>()
+
+    /** The visit that OpenRev knows, from a screen or a goal. */
+    private var begun: String? = null
 
     // Calls, from any thread
 
@@ -181,7 +220,10 @@ internal class Client(
     )
 
     fun handleUrl(url: String) = loop.post {
-        if (load()) apply(parametersOf(url), "a link")
+        if (!load()) return@post
+        val link = parametersOf(url)
+        apply(link, "a link")
+        tests.preview(link["openrev_test"])
     }
 
     fun setInstallReferrer(referrer: String) = loop.post { applyInstallReferrer(Referrer(referrer)) }
@@ -200,7 +242,9 @@ internal class Client(
             }
             state?.optedOut = value
             save()
+            tests.forget()
             if (value) {
+                seenTests.clear()
                 // An install that wasn't sent yet counts if they opt in later.
                 if (events.any { it.payload.optString("type") == "install" }) state?.install?.due = true
                 save()
@@ -229,10 +273,21 @@ internal class Client(
         }
     }
 
+    /** The version of a test, or "on" or "off" for a flag. Doesn't wait for the network. */
+    fun version(key: String): String =
+        tests.known(key) ?: loop.ask("original") { if (load()) tests.version(key) else "original" }
+
+    fun isOn(key: String): Boolean = version(key).let { it == "new" || it == "on" }
+
+    fun seen(key: String) = loop.post { if (load()) tests.seen(key) }
+
+    fun testsReady(wait: Long, done: () -> Unit) = loop.post { if (load()) tests.ready(wait, done) else done() }
+
     fun foreground() {
         val time = loop.now()
         loop.post {
             enterForeground(time)
+            tests.foreground()
             pump()
         }
     }
@@ -243,6 +298,7 @@ internal class Client(
             foregroundAt?.let { engaged += maxOf(0, time - it) }
             foregroundAt = null
             seenForeground = true
+            tests.background()
             val current = state?.takeIf { load() && it.sessionId != null && time - it.sessionLast <= SESSION_TIMEOUT }
             if (current == null) {
                 // The server ignores engaged time for a session that is over.
@@ -299,6 +355,7 @@ internal class Client(
         state?.install?.let {
             if (!it.due && !it.unanswered && it.facts.has("referrer") && events.none { e -> e.payload.optString("type") == "install" }) forgetReferrer(it)
         }
+        tests.restore(store.loadTests())
         return true
     }
 
@@ -310,7 +367,10 @@ internal class Client(
         val state = state!!
         val current = state.sessionId?.takeIf { isId(it) && time - state.sessionLast <= SESSION_TIMEOUT }
         state.sessionLast = time
-        return current ?: newId().also { state.sessionId = it }
+        return current ?: newId().also {
+            state.sessionId = it
+            tests.forget()
+        }
     }
 
     private fun applyInstallReferrer(referrer: Referrer) {
@@ -376,11 +436,13 @@ internal class Client(
         if (!changed) return
         // A campaign starts a new visit, as landing on a website from one does.
         state.sessionId = null
+        tests.forget()
         if (drafts.isNotEmpty() && campaign.isEmpty()) state.campaign = heldCampaign
         // What was recorded while the link was on its way belongs after it.
         for (draft in drafts) {
             val event = events.find { it.key == draft.key } ?: continue
             address(event.payload, draft.type, draft.path, draft.time)
+            if (beginsVisit(draft.type)) begun = state.sessionId
             store.saveEvent(event.key, event.payload)
         }
         save()
@@ -396,6 +458,7 @@ internal class Client(
         whenReady = mutableListOf()
         for (block in blocks) block()
         reportInstall()
+        tellSeenTests()
         pump()
     }
 
@@ -435,6 +498,10 @@ internal class Client(
         store.saveEvent(key, payload)
         events.add(Event(key, payload))
         save()
+        if (beginsVisit(type)) {
+            begun = state?.sessionId
+            tellSeenTests()
+        }
         pump()
         return true
     }
@@ -465,7 +532,14 @@ internal class Client(
         // The server can't tell engaged time it gets twice from more of it: better lost than doubled.
         if (event.isEngagement) store.removeEvent(event.key)
         log?.invoke("sending ${event.payload.optString("type")} ${event.payload.optString("href")} ${event.payload.optString("name")}")
-        transport.send(event.payload.toString()) { answer -> loop.post { received(answer, event) } }
+        transport.send(bodyOf(event.payload)) { answer -> loop.post { received(answer, event) } }
+    }
+
+    /** How long ago a test was seen, by the device's own clock: the server's may differ, and the event may have waited. */
+    private fun bodyOf(payload: JSONObject): String {
+        if (!payload.has("seenAt")) return payload.toString()
+        val body = JSONObject(payload.toString())
+        return body.put("ago", maxOf(0, loop.now() - (body.remove("seenAt") as Number).toLong())).toString()
     }
 
     private fun received(answer: Answer, event: Event) {
@@ -546,6 +620,40 @@ internal class Client(
         failedRounds.remove(event.key)
         store.removeEvent(event.key)
     }
+
+    // Tests, on the loop
+
+    private inner class Host : TestsHost {
+        override fun ask(query: String, done: (String?) -> Unit) = transport.tests(query) { answer -> loop.post { done(answer) } }
+        override fun unit(visits: Boolean): String? = state?.takeIf { !it.optedOut }?.let { if (visits) session(loop.now()) else it.visitorId }
+        override fun report(key: String, version: String, unit: String) {
+            seenTests.add(SeenTest(key, version, unit, loop.now()))
+            tellSeenTests()
+        }
+        override fun save(answer: String) = store.saveTests(answer)
+        override fun now() = loop.now()
+        override fun after(ms: Long, block: () -> Unit) = loop.postDelayed(ms, block)
+        override fun changed() = testsChanged()
+        override fun log(message: String) {
+            log?.invoke(message)
+        }
+    }
+
+    /**
+     * OpenRev counts who saw a test only in a visit it knows, so these come after its first screen or goal. And not
+     * while the install referrer may still say who the visitor is: then they get a version of their own.
+     */
+    private fun tellSeenTests() {
+        if (seenTests.isEmpty() || holding || begun == null || begun != session(loop.now())) return
+        val waiting = seenTests
+        seenTests = mutableListOf()
+        for (test in waiting) {
+            if (test.unit != state?.visitorId && test.unit != begun) continue
+            record("tests", JSONObject().put("tests", JSONObject().put(test.key, test.version)).put("seenAt", test.time), loop.now())
+        }
+    }
+
+    private fun beginsVisit(type: String) = type == "pageview" || type == "goal"
 
     companion object {
         const val SESSION_TIMEOUT = 30 * 60_000L

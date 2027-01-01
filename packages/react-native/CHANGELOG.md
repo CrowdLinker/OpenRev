@@ -1,5 +1,17 @@
 # Changelog of openrev-react-native
 
+## 0.4.0
+
+New, and for OpenRev 0.6.0 and later:
+
+- **A/B tests and feature flags:** `useTest("key")` gives a component the version of a test and counts who sees it, and
+  `useFlag("key")` says whether a flag is on. Outside of components: `OpenRev.version`, `OpenRev.on`, `OpenRev.seen`,
+  `OpenRev.testsReady` and `OpenRev.onTestsChange`. See the
+  [guide](https://github.com/CrowdLinker/OpenRev/blob/main/docs/tracking/tests-in-apps.md). An app that uses none of them sends
+  and stores the same as before.
+
+When you update, no new build of the app is needed: the native part is the same.
+
 ## 0.3.2
 
 - Google Play's install referrer, which can have a click's ids in it, is deleted from the phone once OpenRev has the

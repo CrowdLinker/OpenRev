@@ -10,6 +10,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import java.net.URL
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
@@ -28,13 +29,14 @@ import kotlin.coroutines.suspendCoroutine
  */
 public object OpenRev {
     /** The SDK's version. */
-    public const val VERSION: String = "0.1.1"
+    public const val VERSION: String = "0.2.0"
 
     private const val TAG = "OpenRev"
 
     @Volatile
     private var client: Client? = null
     private var debug = false
+    private val listeners = CopyOnWriteArrayList<Runnable>()
     private val screens = ScreenGuard(SystemClock::elapsedRealtime)
 
     /**
@@ -161,15 +163,58 @@ public object OpenRev {
         public fun onId(id: String?)
     }
 
+    /**
+     * Whether a flag is on, or this visitor gets the new version of an A/B test. Answers at once, from what OpenRev
+     * last said.
+     */
+    @JvmStatic
+    public fun isOn(key: String): Boolean = client?.isOn(key) ?: false
+
+    /** The visitor's version of an A/B test, "original" or "new". It stays the same while the app is open. */
+    @JvmStatic
+    public fun version(key: String): String = client?.version(key) ?: "original"
+
+    /**
+     * The visitor sees an A/B test now, whichever version. That's how they count, once. Call it where the part that
+     * differs is shown.
+     */
+    @JvmStatic
+    public fun seen(key: String): Unit = withClient { it.seen(key) }
+
+    /**
+     * Waits until OpenRev has said which tests and flags are on, [maxMillis] at most. Hardly waits when the app was used
+     * before: the last answer is on the device.
+     */
+    public suspend fun testsReady(maxMillis: Long = 1000): Unit = suspendCoroutine { done ->
+        val client = client
+        if (client == null) done.resume(Unit) else client.testsReady(maxMillis) { done.resume(Unit) }
+    }
+
+    /** The same without coroutines. [callback] runs on the main thread. */
+    @JvmStatic
+    public fun testsReady(maxMillis: Long, callback: Runnable) {
+        val onMain: () -> Unit = { Handler(Looper.getMainLooper()).post(callback) }
+        val client = client
+        if (client == null) onMain() else client.testsReady(maxMillis, onMain)
+    }
+
+    /** Calls [listener] on the main thread when a flag or test may have another answer, until the result is closed. */
+    @JvmStatic
+    public fun onTestsChange(listener: Runnable): AutoCloseable {
+        listeners.add(listener)
+        return AutoCloseable { listeners.remove(listener) }
+    }
+
     private fun create(app: Application, endpoint: URL, websiteId: String, appId: String, appVersion: String?): Client {
         val info = Device.info(app, websiteId, appId.lowercase(), appVersion)
         val log: ((String) -> Unit)? = if (debug) { message -> Log.d(TAG, message) } else null
         return Client(
             info = info,
             store = Store { app.noBackupFilesDir.resolve("openrev") },
-            transport = HttpTransport(endpoint, Device.userAgent(info), Device::tagTraffic),
+            transport = HttpTransport(endpoint, websiteId, Device.userAgent(info), Device::tagTraffic),
             loop = ThreadLoop { e -> Log.w(TAG, "Tracking failed", e) },
             log = log,
+            testsChanged = { Handler(Looper.getMainLooper()).post { for (listener in listeners) safely(listener::run) } },
         )
     }
 
