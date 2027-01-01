@@ -174,14 +174,29 @@ struct RecordingRow: View {
         return badges
     }
 
+    private var name: some View {
+        Text(showsName ? recording.displayName : formats.dateAndTime(recording.started, in: site.timeZone)).font(.subheadline.weight(.medium)).lineLimit(1)
+    }
+
+    @ViewBuilder private var time: some View {
+        if showsName { Text(formats.dateAndTime(recording.started, in: site.timeZone)).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "play.circle.fill").font(.title).foregroundStyle(.tint).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(showsName ? recording.displayName : formats.dateAndTime(recording.started, in: site.timeZone)).font(.subheadline.weight(.medium)).lineLimit(1)
-                    Spacer(minLength: 8)
-                    if showsName { Text(formats.dateAndTime(recording.started, in: site.timeZone)).font(.footnote).foregroundStyle(.secondary).lineLimit(1).layoutPriority(1) }
+                // The name is what tells them apart: the time goes below it where both don't fit.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        name
+                        Spacer(minLength: 0)
+                        time
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        name
+                        time
+                    }
                 }
                 FactsLine(facts: facts).font(.footnote).foregroundStyle(.secondary)
                 if let page = recording.entryPage { Text("Started on \(page)").font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }

@@ -262,6 +262,8 @@ private struct PictureBlock: View {
                 }
             }
             .clipShape(.rect(cornerRadius: 12, style: .continuous))
+            // What's cut off can't be seen, but would still catch the taps on what's above and below.
+            .allowsHitTesting(false)
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
             .accessibilityElement(children: .ignore)
