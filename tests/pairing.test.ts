@@ -85,6 +85,13 @@ describe.each(DATABASES)("pairing a phone (%s)", (_name, makeDb) => {
     expect((await call("/api/v1/account")).status).toBe(401);
   });
 
+  it("tells a phone what it may do, as when it was connected", async () => {
+    const { code } = (await call("/api/account/pairing", { body: { rights: ["tests"] }, signedIn: true })).json;
+    const { token, rights } = (await pair(code)).json.data;
+    expect(rights).toEqual(["tests"]);
+    expect((await call("/api/v1/account", { key: token })).json.data.rights).toEqual(["tests"]);
+  });
+
   it("gives one token when two phones send the same code at once", async () => {
     const { code } = await newCode();
     const answers = await Promise.all([pair(code), pair(code)]);
