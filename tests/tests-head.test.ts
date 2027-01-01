@@ -37,9 +37,9 @@ const OLD = "Old headline";
 const NEW = 'New & "better" <3 headline';
 const H1 = "body>h1:nth-of-type(1)";
 const text = (extra: Partial<PartChange> = {}): PartChange => ({ is: "text", at: [H1], was: OLD, to: NEW, ...extra });
-/** Everyone gets the new version, and is counted. */
-const live = (changes: Changes, extra: Partial<LiveTest> = {}): LiveTest => ({ key: "headline", kind: "test", versions: [["original", 0], ["new", 9999], ["rest", 1]], otherwise: "original", pages: ["/"], changes, ...extra });
-const ORIGINAL: LiveTest["versions"] = [["original", 9999], ["new", 1]];
+/** Everyone gets the new version, and is counted: nobody counts in a version with the whole share, so it has two parts. */
+const live = (changes: Changes, extra: Partial<LiveTest> = {}): LiveTest => ({ key: "headline", kind: "test", versions: [["original", 0], ["new", 9999], ["new", 1]], otherwise: "original", pages: ["/"], changes, ...extra });
+const ORIGINAL: LiveTest["versions"] = [["original", 9999], ["original", 1], ["new", 0]];
 const PAGE = `<h1>${OLD}</h1><p>More</p>`;
 
 const REACT = `
