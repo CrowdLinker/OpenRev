@@ -96,7 +96,7 @@ abstract class DeviceTest {
         checkNotNull(until(seconds) { device.wait(Until.findObject(selector), 5_000) }) { "$selector didn't come" }
 
     /** Tries again. What this app knows of the screen can be older than the screen: after the first try it's told to forget it. */
-    private fun <T : Any> until(seconds: Long, attempt: () -> T?): T? {
+    protected fun <T : Any> until(seconds: Long, attempt: () -> T?): T? {
         val end = SystemClock.uptimeMillis() + seconds * 1000
         var isLate = false
         while (true) {

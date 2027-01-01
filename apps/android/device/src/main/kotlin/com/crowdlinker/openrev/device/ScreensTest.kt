@@ -7,6 +7,7 @@ import androidx.test.uiautomator.Until
 import java.util.regex.Pattern
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -138,6 +139,16 @@ class ScreensTest : DeviceTest() {
         device.unfreezeRotation()
         device.setOrientationNatural()
         device.pressBack()
+        // Left while it still loads: it waits for whoever comes back.
+        tap("recording")
+        device.pressHome()
+        Thread.sleep(4_000)
+        open()
+        waitForText("What happened")
+        // Web views differ in where they put a button's label.
+        assertNotNull("It started by itself", until(20) { device.findObject(By.desc("Play")) ?: device.findObject(By.text("Play")) })
+        shot("watch-waiting")
+        device.pressBack()
         wait("recordings")
         goTo("heatmaps")
         wait("heatmap-link").click()
@@ -181,6 +192,7 @@ class ScreensTest : DeviceTest() {
         shot("real-stopped")
         assertTrue("Nothing is left to stop", device.wait(Until.gone(tag("change-test")), 20_000))
         back()
+        wait(By.text("Feature flags")).click()
         scrollTo(tag("test-beta-search")).click()
         wait("test")
         settle()
