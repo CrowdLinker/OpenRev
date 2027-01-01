@@ -39,6 +39,7 @@ import { addV1FormRoutes } from "./forms";
 import { addV1HeatRoutes } from "./heatmaps";
 import { buildStatsQuery, fail, rangeInfo, readJson, requireRevenue, siteForUser, testSizeAnswer } from "./helpers";
 import { addV1TestRoutes } from "./test-api";
+import { addV1WatchRoutes } from "./watch-api";
 import { eraseRoute } from "./erase";
 import { openApiSpec } from "./openapi";
 
@@ -466,6 +467,7 @@ export function v1Routes() {
   addV1FormRoutes(app, { member, ok });
   addV1HeatRoutes(app, { member, ok });
   addV1TestRoutes(app, { member, ok });
+  addV1WatchRoutes(app, { member, ok });
 
   /** Requests from crawlers, reported by the website's server (middleware or access logs). Up to 1,000 per call. */
   app.post("/crawls", async (c) => {

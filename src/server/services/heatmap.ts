@@ -442,7 +442,7 @@ export const FEW_VIEWS = 50;
 /** Places per kind in the totals. */
 export const TOP_PLACES = 20;
 
-const OFF = "Heatmaps are off for this website, so nothing is measured now. Any numbers here are from before. An owner or admin can turn them on in OpenRev under Settings → Session replay.";
+export const OFF = "Heatmaps are off for this website, so nothing is measured now. Any numbers here are from before. An owner or admin can turn them on in OpenRev under Settings → Session replay.";
 
 /**
  * The numbers behind the heatmaps without the pictures, for the API and assistants: the pages that were measured, or with
