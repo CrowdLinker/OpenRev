@@ -5,7 +5,7 @@ final class StoreUITests: AppTestCase {
     private func start(_ look: String) throws {
         app.launchEnvironment = [:]
         // The iPad has room to spare: larger text fills it, and can be read in the store's small pictures.
-        try open(arguments: isPad ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXL"] : [], environment: ["DEMO": "1", "LOOK": look, "DEMO_GOOD_DAY": "1"])
+        try open(arguments: isPad ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXL"] : [], environment: ["DEMO": "1", "LOOK": look, "DEMO_GOOD_DAY": "1"])
         wait(element("headline"), 70)
         wait(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '$'")).firstMatch, 70)
         Thread.sleep(forTimeInterval: 5)
@@ -52,10 +52,10 @@ final class StoreUITests: AppTestCase {
         shot("store-5-profit")
     }
 
-    func testMorePictures() throws {
+    /// A visit with trouble, and where the page is clicked.
+    func testWatchingPictures() throws {
         try start("light")
         try skipOnSmallDevices()
-        // A visit with trouble, and where the page is clicked.
         go(to: "recordings")
         wait(element("recording"), 70)
         settled(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Rage clicks'")).firstMatch).tap()
@@ -78,8 +78,11 @@ final class StoreUITests: AppTestCase {
             settle()
             shot("store-6-heatmap-wide")
         }
-        back()
+    }
 
+    func testMorePictures() throws {
+        try start("light")
+        try skipOnSmallDevices()
         go(to: "visitors")
         wait(element("map"), 70)
         settle()

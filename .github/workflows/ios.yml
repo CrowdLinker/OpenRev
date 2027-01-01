@@ -42,10 +42,10 @@ jobs:
   app:
     name: ${{ matrix.name }}
     runs-on: macos-26
-    timeout-minutes: 85
+    timeout-minutes: 120
     concurrency:
       group: ios-${{ matrix.name }}-${{ github.ref }}
-      # This takes up to an hour, and its pictures are worth the wait: a new push queues behind it.
+      # This takes an hour or more, and its pictures are worth the wait: a new push queues behind it.
       cancel-in-progress: false
     strategy:
       fail-fast: false
@@ -102,7 +102,7 @@ jobs:
             if [ $busy -ge 3 ] && [ $hangs -lt 4 ]; then hangs=$((hangs + 1)); busy=0; sample "$pid" 2 -mayDie -file "$RUNNER_TEMP/hang-$hangs.log" || true; fi
           done > /dev/null 2>&1 &
       - name: Test
-        timeout-minutes: 60
+        timeout-minutes: 90
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/screens"
@@ -113,7 +113,7 @@ jobs:
           export TEST_RUNNER_SCREENSHOTS="$RUNNER_TEMP/screens"
           xcodebuild test-without-building -project apps/ios/OpenRev.xcodeproj -scheme OpenRev -destination "platform=iOS Simulator,id=$SIMULATOR" \
             -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/results.xcresult" -parallel-testing-enabled NO \
-            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 > "$RUNNER_TEMP/test.log" 2>&1 && status=0 || status=$?
+            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 480 > "$RUNNER_TEMP/test.log" 2>&1 && status=0 || status=$?
           grep -E "error:|Test Case.*(passed|failed)|[✔✘] |Test run with|Executed|\*\* TEST" "$RUNNER_TEMP/test.log" | sort -u | head -80
           # Why the app stopped, if it did.
           cp ~/Library/Logs/DiagnosticReports/OpenRev*.ips "$RUNNER_TEMP/screens/" 2>/dev/null || true

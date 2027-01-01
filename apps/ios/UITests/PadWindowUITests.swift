@@ -20,14 +20,19 @@ final class PadWindowUITests: AppTestCase {
         try XCTSkipUnless(isPad, "Only iPad has a sidebar")
         try open(environment: ["DEMO": "1"])
         wait(element("headline"), 70)
-        let rows = app.collectionViews.containing(.any, identifier: "section-today").firstMatch.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'section-'"))
-        var names: [String] = []
-        for row in rows.allElementsBoundByIndex where !names.contains(row.identifier) { names.append(row.identifier) }
-        XCTAssertGreaterThanOrEqual(names.count, 14, "\(names)")
+        // All at once: looking for each row by itself takes minutes.
+        var rows: [(name: String, frame: CGRect)] = []
+        func collect(_ part: any XCUIElementSnapshot) {
+            if part.identifier.hasPrefix("section-"), !rows.contains(where: { $0.name == part.identifier }) { rows.append((part.identifier, part.frame)) }
+            part.children.forEach(collect)
+        }
+        collect(try app.collectionViews.containing(.any, identifier: "section-today").firstMatch.snapshot())
+        XCTAssertGreaterThanOrEqual(rows.count, 14, "\(rows)")
         // Today is open already, so it comes last.
-        for name in names.dropFirst() + names.prefix(1) {
-            tapInSidebar(name)
-            let title = name.split(separator: "-").last.map { $0.capitalized } ?? ""
+        for row in rows.dropFirst() + rows.prefix(1) {
+            XCTAssertTrue(app.frame.contains(row.frame), "\(row.name) is below the edge")
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: row.frame.midX, dy: row.frame.midY)).tap()
+            let title = row.name.split(separator: "-").last.map { $0.capitalized } ?? ""
             XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 30), "\(title) didn't open")
         }
     }
