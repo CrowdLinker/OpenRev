@@ -376,7 +376,10 @@ describe.each([
     await db.run("UPDATE tests SET late = 10 WHERE id = ?", [id]);
     expect(await report(START + DAY)).toMatchObject({ late: 10, late_many: false });
     await db.run("UPDATE tests SET late = 11 WHERE id = ?", [id]);
-    expect(await report(START + DAY)).toMatchObject({ late: 11, late_many: true });
+    // With cookies the versions count visitors, and someone who comes often has many visits.
+    expect(await report(START + DAY)).toMatchObject({ counts: "visitors", late: 11, late_many: false });
+    await changeSettings(db, "one", (s) => ({ ...s, cookieless: true }));
+    expect(await report(START + DAY)).toMatchObject({ counts: "visits", late: 11, late_many: true });
   });
 
   it("is settled by the scheduled jobs, which start nothing without a test", async () => {
