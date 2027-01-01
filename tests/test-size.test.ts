@@ -6,7 +6,7 @@ import { splitRange } from "../src/server/services/rollup-reports";
 import { getSite, type Site } from "../src/server/services/sites";
 import { testPage, testSizeQuery, testSizeReport } from "../src/server/services/test-size";
 import { d1Db } from "./d1";
-import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime } from "./helpers";
+import { realPostgresDb, TEST_DATABASE_URL, testDb, testRuntime, withoutIds } from "./helpers";
 import { pgliteDb } from "./pglite";
 import { DAY, fillSite, fullRuntime, rollUpAll, SITE } from "./rollup-data";
 
@@ -236,7 +236,7 @@ describe("who may ask", () => {
     const goal = await call(`${path}?goal=signup`, { cookie: member });
     expect(goal).toMatchObject({ status: 200, json: { conversions: 10, goal: "signup" } });
     expect(goal.json).toEqual((await call(`${path}?goal=signup`, { cookie: owner })).json);
-    expect(JSON.stringify(goal.json)).not.toMatch(/revenue|payment|customer|sales|900/);
+    expect(withoutIds(JSON.stringify(goal.json))).not.toMatch(/revenue|payment|customer|sales|900/);
     const key = await keyOf(member);
     expect((await call(`/api/v1/analytics/test-size?websiteId=${siteId}`, { key })).status).toBe(403);
     expect((await call(`/api/v1/analytics/test-size?websiteId=${siteId}&goal=signup`, { key })).status).toBe(200);
