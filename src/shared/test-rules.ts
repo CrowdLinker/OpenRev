@@ -1,6 +1,6 @@
 import { cleanPages, FormError } from "./forms";
 import { ChangeError, cleanChanges, type Changes } from "./test-changes";
-import { isOnPage, isTestKey, leavesOut, type Version, WHOLE } from "./tests";
+import { isOnPage, isTestKey, leavesOut, PREVIEW_PARAM, type Version, WHOLE } from "./tests";
 
 /** What a test or flag is made of, and the checks on it. For the server and the dashboard: a website's visitors never load this. */
 
@@ -91,9 +91,13 @@ const whole = (v: unknown, min: number, max: number, what: string): number => {
   if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) throw new TestError(`${what} must be a whole number from ${min} to ${max}`);
   return v;
 };
-const pages = (v: unknown, what: string): string[] => {
+export const cleanTestPages = (v: unknown, what: string): string[] => {
   try {
-    return [...new Set(cleanPages(v, what).map(plainPath))];
+    const clean = [...new Set(cleanPages(v, what).map(plainPath))];
+    // Paths are compared without it, so the test would never be on that page.
+    const query = clean.find((page) => page.includes("?"));
+    if (query) throw new TestError(`Leave out the ? and what comes after it in "${query}". A test is on a page whatever comes after the ?`);
+    return clean;
   } catch (err) {
     throw err instanceof FormError ? new TestError(err.message) : err;
   }
@@ -137,6 +141,15 @@ export const plainPath = (path: string): string => {
 /** Whether two paths are the same page. */
 export const samePath = (a: string, b: string): boolean => plainPath(a) === plainPath(b);
 
+/** The address that shows a version without counting it (PREVIEW_PARAM in tests.ts). `secret`: of a draft. */
+export function previewLink(domain: string, { key, config }: { key: string; config: Pick<TestConfig, "pages" | "changes"> }, version: string, secret: string | null): string {
+  const page = config.pages[0]?.replace(/\*.*/, "") || "/";
+  const show = `${PREVIEW_PARAM}=${[key, version, secret].filter(Boolean).join(":")}`;
+  const at = `https://${domain}${page.startsWith("/") ? page : "/"}`;
+  // What the website's own code shows, its server has to know, and nothing after a # reaches it.
+  return config.changes ? `${at}${at.includes("#") ? "&" : "#"}${show}` : at.replace(/(?=#)|$/, `?${show}`);
+}
+
 /** The changes as they're stored. */
 export function cleanTestChanges(v: unknown): Changes | null {
   if (v === null) return null;
@@ -158,8 +171,8 @@ export function cleanTest(kind: TestKind, input: Record<string, unknown>, before
     if (input.share !== undefined) next.share = whole(input.share, 0, WHOLE, "The share");
     return next;
   }
-  if (input.pages !== undefined) next.pages = pages(input.pages, "The test's pages");
-  if (input.not !== undefined) next.not = pages(input.not, "The pages without the test");
+  if (input.pages !== undefined) next.pages = cleanTestPages(input.pages, "The test's pages");
+  if (input.not !== undefined) next.not = cleanTestPages(input.not, "The pages without the test");
   if (input.goal !== undefined) {
     next.goal = input.goal === null ? null : goalOf(input.goal);
     if (input.goal !== null && !next.goal) throw new TestError("The goal must be a goal's name, or null for a purchase");
