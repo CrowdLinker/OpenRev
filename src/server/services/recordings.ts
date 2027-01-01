@@ -75,7 +75,7 @@ export async function listRecordings(db: Database, q: StatsQuery, filter: Record
   };
   if (filter.funnel) {
     const { step, left } = filter.funnel;
-    const funnel = funnelVisitors(q, filter.funnel.steps.slice(0, step + 2));
+    const funnel = funnelVisitors(db, q, filter.funnel.steps.slice(0, step + 2));
     if (step + (left ? 1 : 0) >= funnel.steps.length) return null;
     with_ = `WITH ${funnel.ctes.slice(0, step + 2).join(",\n")} `;
     params.push(...funnel.params);
@@ -94,7 +94,7 @@ export async function listRecordings(db: Database, q: StatsQuery, filter: Record
   if (filter.device) and("s.device = ?", filter.device);
   if (filter.goal) and("EXISTS (SELECT 1 FROM events e WHERE e.session_id = r.session_id AND e.site_id = r.site_id AND e.type = 'goal' AND e.name = ?)", filter.goal);
   if (filter.page) and("EXISTS (SELECT 1 FROM events e WHERE e.session_id = r.session_id AND e.site_id = r.site_id AND e.type = 'pageview' AND e.path = ?)", filter.page);
-  const f = sessionFilterSql(q.filters);
+  const f = sessionFilterSql(db, q.filters);
   if (params.length + f.params.length > MAX_PARAMS) return "too_many" as const;
   const rows = await db.all<Row>(
     `${with_}SELECT ${COLUMNS}${opts.revenue ? `, (SELECT SUM(p.revenue) FROM payments p WHERE ${PAID_BY}) AS revenue` : ""}
