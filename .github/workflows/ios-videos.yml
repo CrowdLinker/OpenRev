@@ -1,0 +1,85 @@
+name: iOS videos
+
+# Films the demo for the App Store's videos. It takes half an hour, and only a new look needs it: change
+# apps/ios/AppStore/film to start it. apps/ios/scripts/store-previews.mjs makes the videos from what it filmed.
+on:
+  push:
+    branches: [ios-app]
+    paths: [apps/ios/AppStore/film]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ios-videos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  film:
+    name: Film on the ${{ matrix.name }}
+    runs-on: macos-26
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Fewer points than the largest one, so everything is larger in the video. It's as sharp there.
+          - { name: iphone, device: "iPhone 17 Pro" }
+          - { name: ipad, device: "iPad Pro 13-inch (M5)" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the simulator
+        run: |
+          runtime=$(xcrun simctl list runtimes available -j | python3 -c "
+          import json, sys
+          print(max((r for r in json.load(sys.stdin)['runtimes'] if r['platform'] == 'iOS'), key=lambda r: [int(n) for n in r['version'].split('.')])['identifier'])")
+          id=$(xcrun simctl create Film "${{ matrix.device }}" "$runtime")
+          echo "SIMULATOR=$id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$id"
+      - name: Build
+        timeout-minutes: 20
+        run: |
+          xcodebuild build-for-testing -project apps/ios/OpenRev.xcodeproj -scheme OpenRev -destination "generic/platform=iOS Simulator" ARCHS=arm64 \
+            -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGN_IDENTITY=- > "$RUNNER_TEMP/build.log" 2>&1 ||
+            { grep -E "error:" "$RUNNER_TEMP/build.log" | sort -u | head -40 || true; tail -5 "$RUNNER_TEMP/build.log"; exit 1; }
+      - name: Wait for the simulator
+        timeout-minutes: 10
+        run: |
+          xcrun simctl bootstatus "$SIMULATOR"
+          sudo mdutil -a -i off || true
+          pkill -f "XCBBuildService|SWBBuildService|SourceKitService" || true
+          xcrun simctl status_bar "$SIMULATOR" override --time 18:41 --dataNetwork wifi --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100
+      - name: Film
+        timeout-minutes: 50
+        run: |
+          mkdir -p "$RUNNER_TEMP/film"
+          export TEST_RUNNER_PREVIEWS="$RUNNER_TEMP/film" TEST_RUNNER_SCREENSHOTS="$RUNNER_TEMP/film"
+          failed=0
+          for video in Money Earns Stuck; do
+            name=$(echo "$video" | tr '[:upper:]' '[:lower:]')
+            xcrun simctl io "$SIMULATOR" recordVideo --codec h264 --force "$RUNNER_TEMP/film/$name.mp4" 2> "$RUNNER_TEMP/film/$name.txt" &
+            camera=$!
+            for _ in $(seq 300); do if grep -q "Recording started" "$RUNNER_TEMP/film/$name.txt"; then break; fi; sleep 0.1; done
+            # The film begins with the first change on the screen, whenever that is. The moment it turns light again tells the time.
+            sleep 2; xcrun simctl ui "$SIMULATOR" appearance dark; sleep 5
+            python3 -c "import time; print(time.time())" > "$RUNNER_TEMP/film/$name.light"
+            xcrun simctl ui "$SIMULATOR" appearance light; sleep 4
+            xcodebuild test-without-building -project apps/ios/OpenRev.xcodeproj -scheme OpenRev -destination "platform=iOS Simulator,id=$SIMULATOR" \
+              -derivedDataPath "$RUNNER_TEMP/build" -parallel-testing-enabled NO -only-testing:"OpenRevUITests/PreviewUITests/test$video" \
+              > "$RUNNER_TEMP/film/$name.log" 2>&1 || failed=1
+            grep -E "error:|Test Case.*(passed|failed|skipped)" "$RUNNER_TEMP/film/$name.log" | sort -u || true
+            kill -INT $camera; wait $camera || true
+          done
+          ls -l "$RUNNER_TEMP/film"
+          exit $failed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: film-${{ matrix.name }}
+          path: ${{ runner.temp }}/film
+          retention-days: 14

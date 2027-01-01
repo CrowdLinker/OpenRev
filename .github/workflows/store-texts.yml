@@ -1,0 +1,43 @@
+name: App Store texts
+
+# Fills in the texts and pictures of the iPhone and iPad app in App Store Connect. It starts only with a push to ios-app
+# that changes apps/ios/AppStore/texts-upload, and waits for the approval of the "app-store-texts" environment:
+# apps/ios/AppStore/submit.md says how to set that up. It never submits anything to Apple.
+on:
+  push:
+    branches: [ios-app]
+    paths: [apps/ios/AppStore/texts-upload]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-texts
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      # So that what doesn't fit shows before anybody approves.
+      - run: node apps/ios/scripts/store-texts.mjs
+
+  upload:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: app-store-texts
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - run: node apps/ios/scripts/store-texts.mjs upload
+        env:
+          KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          BUNDLE_ID: com.crowdlinker.openrev
