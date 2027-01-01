@@ -102,8 +102,8 @@ jobs:
           - { name: Android 8 phone, id: android-8, api: 26, image: google_apis, device: pixel_2, options: -feature -Wifi }
           - { name: Android 16 phone, id: android-16, api: 36, image: google_apis, device: pixel_8 }
           - { name: Android 15 tablet, id: tablet, api: 35, image: google_apis, device: pixel_tablet }
-          # The same tablet with the newest web view: does it also say that a heatmap is empty? Only that test, until it's understood.
-          - { name: Newest web view, id: newest, api: 37.2, image: google_apis, device: pixel_tablet, only: -e class com.crowdlinker.openrev.device.ScreensTest#readsEveryHeatmap }
+          # The newest web view: does it also say that a page is empty? Only that, until it's understood. On a tablet, Android's own hints cover the app.
+          - { name: Newest web view, id: newest, api: 37.2, image: google_apis, device: pixel_8, only: "-e class com.crowdlinker.openrev.device.ScreensTest#readsEveryHeatmap,com.crowdlinker.openrev.device.ScreensTest#readsEveryRecording" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
