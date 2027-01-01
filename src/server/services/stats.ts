@@ -1,5 +1,7 @@
 import type { Database, SqlValue } from "../db/types";
 import { SESSION_DIMENSIONS, type SessionDimension } from "../lib/dimensions";
+import { hiddenFilter } from "../lib/link-privacy";
+import { withoutEmails } from "../lib/plain";
 import { formatLocalDate, planBuckets, type Interval, type ResolvedRange } from "../lib/time";
 import { bucketChannels, bucketGoals, bucketTotals, goalPropertyTotals, periodTotals, rawWindow, splitRange, valueTotals } from "./rollup-reports";
 import { OTHER } from "./rollups";
@@ -28,6 +30,8 @@ export interface Filter {
   dim: Dimension;
   op: FilterOp;
   values: string[];
+  /** On share links: it's about texts with their email addresses taken out (lib/link-privacy.ts), and so are its values. */
+  hideEmails?: boolean;
 }
 
 export function isDimension(d: string): d is Dimension {
@@ -91,6 +95,10 @@ interface SqlPart {
 
 export function valueCondition(column: string, f: Filter): SqlPart {
   const col = `COALESCE(${column}, '')`;
+  if (f.hideEmails) {
+    const { sql, params } = hiddenFilter(col, f.op === "is" || f.op === "is_not" ? "is" : "contains", f.values);
+    return { sql: f.op === "is" || f.op === "contains" ? sql : `NOT ${sql}`, params };
+  }
   if (f.op === "contains" || f.op === "not_contains") {
     // `%` and `_` in the text are matched as themselves, not as LIKE wildcards.
     const parts = f.values.map(() => `LOWER(${col}) LIKE ? ESCAPE '\\'`);
@@ -518,11 +526,30 @@ export interface BreakdownRow {
 
 export const UNATTRIBUTED = "__unattributed__";
 
+/** Rows with the email addresses taken out, and those that read the same then as one. Who visited two of them counts twice. */
+function withoutEmailRows(rows: BreakdownRow[]): BreakdownRow[] {
+  const merged = new Map<string, BreakdownRow>();
+  for (const row of rows) {
+    const value = withoutEmails(row.value);
+    const key = `${row.meta ?? ""}\u0000${value}`;
+    const r = merged.get(key);
+    if (!r) {
+      merged.set(key, { ...row, value });
+      continue;
+    }
+    const visits = (r.sessions ?? 0) + (row.sessions ?? 0);
+    for (const k of ["bounce_rate", "avg_session_duration"] as const) if (r[k] !== undefined) r[k] = visits ? (r[k] * (r.sessions ?? 0) + (row[k] ?? 0) * (row.sessions ?? 0)) / visits : 0;
+    for (const k of ["sessions", "pageviews", "completions"] as const) if (row[k] !== undefined) r[k] = (r[k] ?? 0) + row[k];
+    for (const k of ["visitors", "revenue", "new_revenue", "payments", "new_payments", "customers"] as const) r[k] += row[k];
+  }
+  return [...merged.values()];
+}
+
 export async function breakdown(
   db: Database,
   q: StatsQuery,
   dim: Dimension,
-  opts: { limit?: number; sort?: "visitors" | "revenue" | "conversion_rate" | "completions" } = {},
+  opts: { limit?: number; sort?: "visitors" | "revenue" | "conversion_rate" | "completions"; /** On share links: rows that only differ in an email address are one. */ hideEmails?: boolean } = {},
 ): Promise<BreakdownRow[]> {
   const limit = clampInt(opts.limit, 10, 1, 1000);
   if (q.filters.length) q = rawWindow(q);
@@ -737,7 +764,7 @@ export async function breakdown(
     }
   }
 
-  const out = [...rows.values()].map((r) => {
+  const out = (opts.hideEmails ? withoutEmailRows([...rows.values()]) : [...rows.values()]).map((r) => {
     r.conversion_rate = dim === "goal" ? (totalVisitors ? r.visitors / totalVisitors : 0) : r.visitors ? Math.min(1, r.customers / r.visitors) : 0;
     r.revenue_per_visitor = r.visitors ? r.revenue / r.visitors : 0;
     return r;

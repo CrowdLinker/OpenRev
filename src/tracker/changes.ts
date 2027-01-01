@@ -2,7 +2,7 @@
  * Puts the changes of a test on a page, and takes them back. The same code for visitors (tests-head.ts) and for the owner
  * who makes them (tests-edit.ts), so that a preview is what visitors get.
  */
-import { isPlace, mayChange, pictureAddress, squash, START, type PartChange } from "../shared/test-changes";
+import { codeIn, isPlace, mayChange, pictureAddress, squash, START, type PartChange } from "../shared/test-changes";
 
 const d = document;
 
@@ -124,7 +124,7 @@ function match(run: Changing, part: PartChange, place: string): Put | null {
   const to = part.to || "";
   if (part.is === "text") {
     const node = textsOf(el)[part.n || 0];
-    if (!node) return null;
+    if (!node || codeIn(to)) return null;
     const old = dataOf(node);
     if (isMine(node, old)) return THERE;
     if (!isWas(run, squash(old), part)) return null;

@@ -1,6 +1,7 @@
 import { Calendar, ChevronDown, Filter as FilterIcon, Pin, X } from "lucide-react";
 import { useState } from "react";
 import { useLocalStorage } from "../lib/api";
+import { useSite } from "../lib/context";
 import { DIM_LABELS, displayValue, OP_LABELS } from "../lib/dims";
 import { countryName } from "../lib/format";
 import { PERIODS, useDashQuery, type DashQuery } from "../lib/query";
@@ -128,7 +129,12 @@ export function FilterBar() {
   );
 }
 
+/** What a share link without the Dashboard can be filtered by: what its Revenue tab shows (REVENUE_DIMENSIONS on the server). */
+const WITHOUT_DASHBOARD = ["channel", "source", "utm_campaign", "entry_page", "country"];
+
 function AddFilterModal({ open, onClose, onAdd }: { open: boolean; onClose: () => void; onAdd: (f: Filter) => void }) {
+  const { isPublic, meta } = useSite();
+  const all = !isPublic || !!meta?.sections?.some((s) => s === "dashboard" || s === "visitors" || s === "recordings");
   const [dim, setDim] = useState("source");
   const [op, setOp] = useState<Filter["op"]>("is");
   const [value, setValue] = useState("");
@@ -147,7 +153,7 @@ function AddFilterModal({ open, onClose, onAdd }: { open: boolean; onClose: () =
         <div className="grid grid-cols-2 gap-3">
           <Field label="Dimension">
             <select className="input" value={dim} onChange={(e) => setDim(e.target.value)}>
-              {Object.entries(DIM_LABELS).map(([k, v]) => (
+              {Object.entries(DIM_LABELS).filter(([k]) => all || WITHOUT_DASHBOARD.includes(k)).map(([k, v]) => (
                 <option key={k} value={k}>
                   {v}
                 </option>
