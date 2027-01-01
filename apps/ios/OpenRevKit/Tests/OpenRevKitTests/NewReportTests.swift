@@ -121,6 +121,10 @@ struct NewReportTests {
             for question in results.questions where !question.isText {
                 #expect(abs(question.rows.reduce(0) { $0 + $1.share } - 1) < 1e-9 && question.rows.reduce(0) { $0 + ($1.people ?? 0) } == question.people)
             }
+            // What people said is told in words, not by its number.
+            for question in results.questions {
+                for tracked in question.tracked { #expect(question.rows.contains { $0.id == tracked.option && $0.label == question.label(of: tracked.option) && $0.label != tracked.option }) }
+            }
             // Read to the end, each answer comes once.
             var ids: [String] = []
             var next: String?

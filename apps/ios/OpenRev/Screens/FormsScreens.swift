@@ -182,7 +182,7 @@ struct FormScreen: View {
             } else if question.rows.isEmpty {
                 EmptyNote("No answers yet.")
             }
-            if !question.tracked.isEmpty { Divider(); tracked(question.tracked) }
+            if !question.tracked.isEmpty { Divider(); tracked(question) }
         }
     }
 
@@ -206,14 +206,15 @@ struct FormScreen: View {
     }
 
     /// What people said, next to where OpenRev saw them come from.
-    private func tracked(_ rows: [FormResults.Question.Tracked]) -> some View {
+    private func tracked(_ question: FormResults.Question) -> some View {
+        let rows = question.tracked
         let options = rows.reduce(into: [String]()) { if !$0.contains($1.option) { $0.append($1.option) } }
         return VStack(alignment: .leading, spacing: 10) {
             Text("Said and tracked").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
             ForEach(options, id: \.self) { option in
                 let sources = rows.filter { $0.option == option }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Said: \(option)").font(.footnote.weight(.medium))
+                    Text("Said: \(question.label(of: option))").font(.footnote.weight(.medium))
                     ForEach(Array(sources.prefix(3).enumerated()), id: \.offset) { _, row in
                         HStack(alignment: .firstTextBaseline) {
                             Text("Tracked: \(source(row))")

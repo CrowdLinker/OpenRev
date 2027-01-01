@@ -163,6 +163,9 @@ public struct FormResults: Decodable, Sendable {
             case recommendation = "nps"
         }
 
+        /// What `Tracked.option` stands for, in the form's words.
+        public func label(of option: String) -> String { rows.first { $0.id == option }?.label ?? option }
+
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decode(String.self, forKey: .id)
